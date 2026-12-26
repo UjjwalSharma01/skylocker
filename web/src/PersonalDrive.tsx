@@ -24,6 +24,8 @@ type SortMode = "newest" | "oldest" | "name" | "largest";
 type ViewMode = "list" | "grid";
 
 const FOLDERS_STORAGE_KEY = "skylocker_tg_folders";
+const VAULT_ENABLED_SESSION_KEY = "skylocker_vault_enabled";
+const VAULT_PASS_SESSION_KEY = "skylocker_vault_passphrase";
 const DRAG_FILE_MIME = "application/x-skylocker-tg-file-id";
 
 function loadLocalFolders(): string[] {
@@ -95,9 +97,41 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
   const [isDragging, setIsDragging] = useState(false);
   const [draggedFileId, setDraggedFileId] = useState<number | null>(null);
   const [dropTargetKey, setDropTargetKey] = useState<string | null>(null);
-  const [vaultPassphrase, setVaultPassphrase] = useState("");
+  const [vaultPassphrase, setVaultPassphrase] = useState<string>(() => {
+    try {
+      return sessionStorage.getItem(VAULT_PASS_SESSION_KEY) ?? "";
+    } catch {
+      return "";
+    }
+  });
   const [showSettings, setShowSettings] = useState(false);
-  const [encryptionEnabled, setEncryptionEnabled] = useState(false);
+  const [encryptionEnabled, setEncryptionEnabled] = useState<boolean>(() => {
+    try {
+      return sessionStorage.getItem(VAULT_ENABLED_SESSION_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+
+  function handleVaultToggle(next: boolean) {
+    setEncryptionEnabled(next);
+    try {
+      if (next) sessionStorage.setItem(VAULT_ENABLED_SESSION_KEY, "1");
+      else sessionStorage.removeItem(VAULT_ENABLED_SESSION_KEY);
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  function handleVaultPassphraseChange(next: string) {
+    setVaultPassphrase(next);
+    try {
+      if (next) sessionStorage.setItem(VAULT_PASS_SESSION_KEY, next);
+      else sessionStorage.removeItem(VAULT_PASS_SESSION_KEY);
+    } catch {
+      // ignore storage errors
+    }
+  }
   const [modal, setModal] = useState<PromptModalState | null>(null);
 
   const [preview, setPreview] = useState<{
@@ -842,33 +876,31 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
             </div>
           </div>
 
-          {/* Vault status card — glowing green when ON, glowing red when OFF */}
+          {/* Vault status card — glowing green when ON, normal neutral when OFF */}
           <button
             type="button"
             onClick={() => setShowSettings(true)}
             className={`w-full rounded-[16px] border p-3.5 text-left space-y-1 transition-all cursor-pointer ${
               encryptionEnabled && vaultPassphrase
                 ? "border-emerald-500/50 bg-emerald-500/10 shadow-[0_0_22px_rgba(16,185,129,0.22)]"
-                : "border-[#FF5C5C]/40 bg-[#FF5C5C]/8 shadow-[0_0_18px_rgba(255,92,92,0.16)]"
+                : "border-[var(--color-border-subtle)] bg-[var(--color-page)] hover:border-[#3A3A3A]"
             }`}
           >
             <div className="flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-2 text-xs font-medium text-[var(--color-ink)]">
-                <span
-                  aria-hidden="true"
-                  className={`h-2 w-2 rounded-full ${
-                    encryptionEnabled && vaultPassphrase
-                      ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]"
-                      : "bg-[#FF5C5C] shadow-[0_0_8px_rgba(255,92,92,0.85)]"
-                  }`}
-                />
+                {encryptionEnabled && vaultPassphrase ? (
+                  <span
+                    aria-hidden="true"
+                    className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]"
+                  />
+                ) : null}
                 <span>Vault</span>
               </span>
               <span
                 className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
                   encryptionEnabled && vaultPassphrase
                     ? "bg-emerald-500/20 text-emerald-300"
-                    : "bg-[#FF5C5C]/20 text-[#FF8A8A]"
+                    : "bg-[#2A2A2A] text-[var(--color-muted)]"
                 }`}
               >
                 {encryptionEnabled && vaultPassphrase ? "ON" : "OFF"}
@@ -1097,17 +1129,15 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
                   className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-medium transition-all cursor-pointer ${
                     encryptionEnabled && vaultPassphrase
                       ? "bg-emerald-500/15 border-emerald-500/50 text-emerald-300 shadow-[0_0_14px_rgba(16,185,129,0.28)]"
-                      : "bg-[#FF5C5C]/12 border-[#FF5C5C]/40 text-[#FF8A8A] shadow-[0_0_12px_rgba(255,92,92,0.18)]"
+                      : "bg-[#0B0B0B]/60 border-[#2A2A2A] text-[#9A9A9A] hover:text-[#F2F2F2]"
                   }`}
                 >
-                  <span
-                    aria-hidden="true"
-                    className={`h-1.5 w-1.5 rounded-full ${
-                      encryptionEnabled && vaultPassphrase
-                        ? "bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.9)]"
-                        : "bg-[#FF5C5C] shadow-[0_0_6px_rgba(255,92,92,0.85)]"
-                    }`}
-                  />
+                  {encryptionEnabled && vaultPassphrase ? (
+                    <span
+                      aria-hidden="true"
+                      className="h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.9)]"
+                    />
+                  ) : null}
                   <span>Vault: {encryptionEnabled && vaultPassphrase ? "ON" : "OFF"}</span>
                 </button>
               </div>
@@ -1582,9 +1612,9 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
           signingOut={loggingOut}
           vault={{
             enabled: encryptionEnabled,
-            onToggle: setEncryptionEnabled,
+            onToggle: handleVaultToggle,
             passphrase: vaultPassphrase,
-            onPassphraseChange: setVaultPassphrase,
+            onPassphraseChange: handleVaultPassphraseChange,
           }}
         />
       ) : null}
