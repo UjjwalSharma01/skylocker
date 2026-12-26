@@ -11,6 +11,7 @@ gsap.registerPlugin(ScrollTrigger, SplitText, useGSAP);
 
 interface LandingProps {
   onOpenLogin: () => void;
+  onOpenLegal: (doc: "privacy" | "terms") => void;
 }
 
 const FOUR_POINT_STAR = (
@@ -82,7 +83,7 @@ function renderBrickRow(
   );
 }
 
-export default function Landing({ onOpenLogin }: LandingProps) {
+export default function Landing({ onOpenLogin, onOpenLegal }: LandingProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const [wordIndex, setWordIndex] = useState(0);
 
@@ -685,6 +686,26 @@ export default function Landing({ onOpenLogin }: LandingProps) {
             </a>
             <a href="#security" className="hover:underline">
               <RollText>Security</RollText>
+            </a>
+            <a
+              href="/privacy"
+              onClick={(e) => {
+                e.preventDefault();
+                onOpenLegal("privacy");
+              }}
+              className="hover:underline"
+            >
+              <RollText>Privacy</RollText>
+            </a>
+            <a
+              href="/terms"
+              onClick={(e) => {
+                e.preventDefault();
+                onOpenLegal("terms");
+              }}
+              className="hover:underline"
+            >
+              <RollText>Terms</RollText>
             </a>
             <button
               type="button"

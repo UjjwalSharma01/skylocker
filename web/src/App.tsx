@@ -11,6 +11,7 @@ import Admin from "./Admin.tsx";
 import SharePage from "./SharePage.tsx";
 import Login from "./Login.tsx";
 import PersonalDrive from "./PersonalDrive.tsx";
+import LegalPage, { type LegalDoc } from "./LegalPage.tsx";
 import { LockerOpening } from "./ui/LockerOpening.tsx";
 import { LoadingDots } from "./ui/LoadingDots.tsx";
 
@@ -19,15 +20,36 @@ const Landing = lazy(() => import("./Landing.tsx"));
 type Mode = "landing" | "login" | "personal-drive";
 
 export default function App() {
-  const shareMatch = /^\/s\/([A-Za-z0-9_-]{32,})$/.exec(window.location.pathname);
+  const [pathname, setPathname] = useState(() => window.location.pathname);
+
+  useEffect(() => {
+    const onPopState = () => setPathname(window.location.pathname);
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
+  function navigate(nextPath: "/" | "/privacy" | "/terms") {
+    if (window.location.pathname !== nextPath) {
+      window.history.pushState({}, "", nextPath);
+      setPathname(nextPath);
+      window.scrollTo(0, 0);
+    }
+  }
+
+  const shareMatch = /^\/s\/([A-Za-z0-9_-]{32,})$/.exec(pathname);
   if (shareMatch) {
     return <SharePage token={shareMatch[1]} />;
   }
 
-  return <MainApp />;
+  if (pathname === "/privacy" || pathname === "/terms") {
+    const doc: LegalDoc = pathname === "/privacy" ? "privacy" : "terms";
+    return <LegalPage doc={doc} onNavigate={navigate} />;
+  }
+
+  return <MainApp onNavigate={navigate} />;
 }
 
-function MainApp() {
+function MainApp({ onNavigate }: { onNavigate: (path: "/" | "/privacy" | "/terms") => void }) {
   const [mode, setMode] = useState<Mode>("landing");
   const [user, setUser] = useState<UserProfile | null>(null);
   const [checkingSession, setCheckingSession] = useState(true);
@@ -202,7 +224,10 @@ function MainApp() {
           </div>
         }
       >
-        <Landing onOpenLogin={() => void handleOpenFromLanding()} />
+        <Landing
+          onOpenLogin={() => void handleOpenFromLanding()}
+          onOpenLegal={(doc) => onNavigate(doc === "privacy" ? "/privacy" : "/terms")}
+        />
       </Suspense>
     );
   }
