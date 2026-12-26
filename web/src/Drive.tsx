@@ -42,7 +42,7 @@ import { DriveMenu, type DriveMenuItem } from "./ui/DriveMenu.tsx";
 import { RollText } from "./ui/RollText.tsx";
 import { PromptModal, type PromptModalState } from "./ui/PromptModal.tsx";
 import { SettingsSheet } from "./ui/SettingsSheet.tsx";
-import { GitHubLink } from "./ui/GitHubLink.tsx";
+import { GitHubLink, GitHubSidebarLink } from "./ui/GitHubLink.tsx";
 
 const DRAG_FILE_MIME = "application/x-skylocker-file-id";
 
@@ -958,54 +958,57 @@ export default function Drive({ user, onLogout, onOpenAdmin, loggingOut }: Drive
         </div>
 
         {/* Bottom storage + account */}
-        <div className="space-y-4 pt-4 border-t border-[var(--color-border-subtle)]">
-          <div className="space-y-2 px-1">
-            <div className="flex justify-between text-xs">
-              <span className="text-[var(--color-muted)]">Storage</span>
-              <span className="text-[var(--color-ink)] tabular-nums">
-                {formatSize(totalUsed)} / {formatSize(quotaBytes)}
-              </span>
+        <div className="shrink-0 pt-3 space-y-3">
+          <GitHubSidebarLink />
+          <div className="space-y-4 pt-4 border-t border-[var(--color-border-subtle)]">
+            <div className="space-y-2 px-1">
+              <div className="flex justify-between text-xs">
+                <span className="text-[var(--color-muted)]">Storage</span>
+                <span className="text-[var(--color-ink)] tabular-nums">
+                  {formatSize(totalUsed)} / {formatSize(quotaBytes)}
+                </span>
+              </div>
+              <div className="h-1.5 w-full rounded-full bg-[#2A2A2A] overflow-hidden flex">
+                <div className="h-full bg-[#0A66F5]" style={{ width: `${savedPct}%` }} />
+                {trashBytes > 0 ? (
+                  <div className="h-full bg-[#FF5C5C]" style={{ width: `${trashPct}%` }} />
+                ) : null}
+                {pendingBytes > 0 ? (
+                  <div className="h-full bg-[#FFB020]" style={{ width: `${pendingPct}%` }} />
+                ) : null}
+              </div>
             </div>
-            <div className="h-1.5 w-full rounded-full bg-[#2A2A2A] overflow-hidden flex">
-              <div className="h-full bg-[#0A66F5]" style={{ width: `${savedPct}%` }} />
-              {trashBytes > 0 ? (
-                <div className="h-full bg-[#FF5C5C]" style={{ width: `${trashPct}%` }} />
-              ) : null}
-              {pendingBytes > 0 ? (
-                <div className="h-full bg-[#FFB020]" style={{ width: `${pendingPct}%` }} />
-              ) : null}
-            </div>
-          </div>
 
-          <div className="space-y-2">
-            <p className="px-1 text-xs text-[var(--color-muted)] truncate" title={user.email}>
-              {user.email}
-            </p>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setShowSettings(true)}
-                className="flex-1 rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-3 py-1.5 text-xs font-medium text-[var(--color-ink)] hover:bg-[#222222] transition-colors cursor-pointer"
-              >
-                Settings
-              </button>
-              {user.role === "owner" && onOpenAdmin ? (
+            <div className="space-y-2">
+              <p className="px-1 text-xs text-[var(--color-muted)] truncate" title={user.email}>
+                {user.email}
+              </p>
+              <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={onOpenAdmin}
+                  onClick={() => setShowSettings(true)}
                   className="flex-1 rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-3 py-1.5 text-xs font-medium text-[var(--color-ink)] hover:bg-[#222222] transition-colors cursor-pointer"
                 >
-                  Admin
+                  Settings
                 </button>
-              ) : null}
-              <button
-                type="button"
-                onClick={() => void onLogout()}
-                disabled={loggingOut}
-                className="flex-1 rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-3 py-1.5 text-xs font-medium text-[var(--color-muted)] hover:text-[var(--color-ink)] hover:bg-[#222222] disabled:opacity-50 transition-colors cursor-pointer"
-              >
-                Log out
-              </button>
+                {user.role === "owner" && onOpenAdmin ? (
+                  <button
+                    type="button"
+                    onClick={onOpenAdmin}
+                    className="flex-1 rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-3 py-1.5 text-xs font-medium text-[var(--color-ink)] hover:bg-[#222222] transition-colors cursor-pointer"
+                  >
+                    Admin
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={() => void onLogout()}
+                  disabled={loggingOut}
+                  className="flex-1 rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-3 py-1.5 text-xs font-medium text-[var(--color-muted)] hover:text-[var(--color-ink)] hover:bg-[#222222] disabled:opacity-50 transition-colors cursor-pointer"
+                >
+                  Log out
+                </button>
+              </div>
             </div>
           </div>
         </div>

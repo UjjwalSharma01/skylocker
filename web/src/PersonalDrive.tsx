@@ -14,7 +14,7 @@ import { EmptyState } from "./ui/EmptyState.tsx";
 import { DriveMenu, type DriveMenuItem } from "./ui/DriveMenu.tsx";
 import { RollText } from "./ui/RollText.tsx";
 import { SettingsSheet } from "./ui/SettingsSheet.tsx";
-import { GitHubLink } from "./ui/GitHubLink.tsx";
+import { GitHubLink, GitHubSidebarLink } from "./ui/GitHubLink.tsx";
 
 interface PersonalDriveProps {
   onLoggedOut: () => void;
@@ -918,32 +918,35 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
         </div>
 
         {/* Bottom storage + actions */}
-        <div className="space-y-4 pt-4 border-t border-[var(--color-border-subtle)]">
-          <div className="space-y-1 px-1">
-            <div className="flex justify-between text-xs">
-              <span className="text-[var(--color-muted)]">Saved</span>
-              <span className="text-[var(--color-ink)] tabular-nums">{formatSize(totalBytes)}</span>
+        <div className="shrink-0 pt-3 space-y-3">
+          <GitHubSidebarLink />
+          <div className="space-y-4 pt-4 border-t border-[var(--color-border-subtle)]">
+            <div className="space-y-1 px-1">
+              <div className="flex justify-between text-xs">
+                <span className="text-[var(--color-muted)]">Saved</span>
+                <span className="text-[var(--color-ink)] tabular-nums">{formatSize(totalBytes)}</span>
+              </div>
+              <p className="text-[11px] text-[var(--color-muted)]/75">
+                Synced in your Saved Messages
+              </p>
             </div>
-            <p className="text-[11px] text-[var(--color-muted)]/75">
-              Synced in your Saved Messages
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setShowSettings(true)}
-              className="flex-1 rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-3 py-1.5 text-xs font-medium text-[var(--color-ink)] hover:bg-[#222222] transition-colors cursor-pointer"
-            >
-              Settings
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleLogout()}
-              disabled={loggingOut}
-              className="flex-1 rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-3 py-1.5 text-xs font-medium text-[var(--color-muted)] hover:text-[var(--color-ink)] hover:bg-[#222222] disabled:opacity-50 transition-colors cursor-pointer"
-            >
-              Log out
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowSettings(true)}
+                className="flex-1 rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-3 py-1.5 text-xs font-medium text-[var(--color-ink)] hover:bg-[#222222] transition-colors cursor-pointer"
+              >
+                Settings
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleLogout()}
+                disabled={loggingOut}
+                className="flex-1 rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-3 py-1.5 text-xs font-medium text-[var(--color-muted)] hover:text-[var(--color-ink)] hover:bg-[#222222] disabled:opacity-50 transition-colors cursor-pointer"
+              >
+                Log out
+              </button>
+            </div>
           </div>
         </div>
       </aside>

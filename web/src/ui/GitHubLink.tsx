@@ -41,3 +41,24 @@ export function GitHubLink({
     </a>
   );
 }
+
+export function GitHubSidebarLink() {
+  return (
+    <a
+      href={GITHUB_REPO_URL}
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-label="SkyLocker is open source on GitHub — star the repository"
+      className="group flex items-center justify-between gap-2 rounded-[12px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-3 py-2 text-xs text-[var(--color-muted)] hover:border-[#3A3A3A] hover:text-[var(--color-ink)] transition-colors"
+    >
+      <span className="inline-flex items-center gap-2 min-w-0">
+        <GitHubIcon className="h-3.5 w-3.5 shrink-0" />
+        <span className="truncate font-medium">Open source</span>
+      </span>
+      <span className="shrink-0 inline-flex items-center gap-1 text-[11px] text-[var(--color-muted)] group-hover:text-[var(--color-ink)] transition-colors">
+        <span>Star</span>
+        <span aria-hidden="true">↗</span>
+      </span>
+    </a>
+  );
+}
