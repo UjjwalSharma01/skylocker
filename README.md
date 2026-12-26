@@ -35,7 +35,7 @@ We saw this meme floating around on X. **So we took it literally and built a who
 <div align="center">
   <img src="docs/tg-meme.png" alt="Parody tweet meme joking about Telegram being free storage" width="520" />
   <br />
-  <sub><em>The inspiration (a viral parody tweet — obviously not real advice from Telegram).</em></sub>
+  
 </div>
 
 <br />
