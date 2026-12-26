@@ -35,6 +35,18 @@ function formatSpeedEta(bytesDone: number, totalBytes: number, startedAt: number
   return ` · ${formatSize(bps)}/s · ~${eta} left`;
 }
 
+function getPersonalPreviewKind(
+  name: string,
+): "image" | "video" | "audio" | "pdf" | "text" | null {
+  const ext = name.includes(".") ? name.split(".").pop()!.toLowerCase() : "";
+  if (["jpg", "jpeg", "png", "gif", "webp"].includes(ext)) return "image";
+  if (["mp4", "webm", "mov"].includes(ext)) return "video";
+  if (["mp3", "wav", "ogg", "m4a", "flac"].includes(ext)) return "audio";
+  if (ext === "pdf") return "pdf";
+  if (["txt", "md", "json", "csv", "log"].includes(ext)) return "text";
+  return null;
+}
+
 export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
   const [files, setFiles] = useState<SavedFileItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -45,6 +57,15 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
   const [floodWaitSec, setFloodWaitSec] = useState<number>(0);
   const [loggingOut, setLoggingOut] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
+
+  const [preview, setPreview] = useState<{
+    item: SavedFileItem;
+    kind: "image" | "video" | "audio" | "pdf" | "text";
+    url: string | null;
+    text: string | null;
+    loading: boolean;
+    error: string | null;
+  } | null>(null);
 
   const [uploadState, setUploadState] = useState<{
     name: string;
@@ -86,6 +107,52 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
   useEffect(() => {
     void loadFiles();
   }, [loadFiles]);
+
+  const closePreview = useCallback(() => {
+    setPreview((prev) => {
+      if (prev?.url) URL.revokeObjectURL(prev.url);
+      return null;
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!preview) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") closePreview();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [preview, closePreview]);
+
+  async function openPreview(item: SavedFileItem) {
+    const kind = getPersonalPreviewKind(item.name);
+    if (!kind) return;
+    setPreview({ item, kind, url: null, text: null, loading: true, error: null });
+    try {
+      const mod = await import("./telegram/files.ts");
+      const { blob } = await mod.fetchSavedFileBlob(item, {
+        onFloodWait: (sec) => setFloodWaitSec(sec),
+      });
+      if (kind === "text") {
+        const text = (await blob.text()).slice(0, 100_000);
+        setPreview({ item, kind, url: null, text, loading: false, error: null });
+      } else {
+        const url = URL.createObjectURL(blob);
+        setPreview({ item, kind, url, text: null, loading: false, error: null });
+      }
+    } catch (err) {
+      setPreview({
+        item,
+        kind,
+        url: null,
+        text: null,
+        loading: false,
+        error: err instanceof Error ? err.message : "Could not load preview.",
+      });
+    } finally {
+      setFloodWaitSec(0);
+    }
+  }
 
   const visibleFiles = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -465,10 +532,23 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {visibleFiles.map((item) => (
+                  {visibleFiles.map((item) => {
+                    const previewKind = getPersonalPreviewKind(item.name);
+                    return (
                     <tr key={item.id} className="hover:bg-slate-50">
                       <td className="px-4 py-3 font-medium text-slate-900 max-w-[200px] sm:max-w-[340px] truncate">
-                        {item.name}
+                        {previewKind ? (
+                          <button
+                            type="button"
+                            onClick={() => void openPreview(item)}
+                            className="hover:text-sky-700 truncate max-w-full text-left cursor-pointer"
+                            title={item.name}
+                          >
+                            {item.name}
+                          </button>
+                        ) : (
+                          item.name
+                        )}
                       </td>
                       <td className="px-4 py-3 text-slate-600 whitespace-nowrap">
                         {formatSize(item.size)}
@@ -477,6 +557,15 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
                         {new Date(item.date).toLocaleString()}
                       </td>
                       <td className="px-4 py-3 text-right whitespace-nowrap space-x-2">
+                        {previewKind ? (
+                          <button
+                            type="button"
+                            onClick={() => void openPreview(item)}
+                            className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs font-medium text-sky-900 hover:bg-sky-100 cursor-pointer"
+                          >
+                            Preview
+                          </button>
+                        ) : null}
                         <button
                           type="button"
                           disabled={uploadState !== null || downloadState !== null}
@@ -494,7 +583,8 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
                         </button>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -507,6 +597,79 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
           SkyLocker uses the Telegram API and is not affiliated with Telegram. Personal mode stores your session in this browser only.
         </div>
       </footer>
+
+      {preview ? (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={closePreview}
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Preview ${preview.item.name}`}
+        >
+          <div
+            className="w-full max-w-4xl max-h-[90vh] rounded-2xl bg-white shadow-2xl overflow-hidden flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between gap-3">
+              <h2 className="text-sm font-semibold text-slate-950 truncate">
+                {preview.item.name}
+              </h2>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = preview.item;
+                    closePreview();
+                    void handleDownload(target);
+                  }}
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-1 text-xs font-medium text-slate-800 hover:bg-slate-100 cursor-pointer"
+                >
+                  Download
+                </button>
+                <button
+                  type="button"
+                  onClick={closePreview}
+                  className="rounded-lg bg-slate-900 px-3 py-1 text-xs font-semibold text-white hover:bg-slate-800 cursor-pointer"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+            <div className="flex-1 overflow-auto bg-slate-950 flex items-center justify-center p-4 min-h-[260px]">
+              {preview.loading ? (
+                <p className="text-sm text-slate-300">Loading preview from Saved Messages...</p>
+              ) : preview.error ? (
+                <p className="text-sm text-red-300">{preview.error}</p>
+              ) : preview.kind === "image" && preview.url ? (
+                <img
+                  src={preview.url}
+                  alt={preview.item.name}
+                  className="max-w-full max-h-[72vh] object-contain rounded"
+                />
+              ) : preview.kind === "video" && preview.url ? (
+                <video
+                  src={preview.url}
+                  controls
+                  playsInline
+                  className="w-full max-h-[72vh] rounded bg-black"
+                />
+              ) : preview.kind === "audio" && preview.url ? (
+                <audio src={preview.url} controls className="w-full max-w-md" />
+              ) : preview.kind === "pdf" && preview.url ? (
+                <iframe
+                  src={preview.url}
+                  title={preview.item.name}
+                  className="w-full h-[72vh] bg-white rounded"
+                />
+              ) : preview.kind === "text" && preview.text !== null ? (
+                <div className="w-full h-[70vh] overflow-auto rounded bg-white p-4 text-xs font-mono text-slate-900 whitespace-pre-wrap">
+                  {preview.text}
+                </div>
+              ) : null}
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

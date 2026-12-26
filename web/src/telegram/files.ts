@@ -240,6 +240,75 @@ export async function downloadSavedFile(
   }
 }
 
+export function getSavedFileMime(name: string): string | null {
+  const ext = name.includes(".") ? name.split(".").pop()!.toLowerCase() : "";
+  const map: Record<string, string> = {
+    jpg: "image/jpeg",
+    jpeg: "image/jpeg",
+    png: "image/png",
+    gif: "image/gif",
+    webp: "image/webp",
+    mp4: "video/mp4",
+    webm: "video/webm",
+    mov: "video/mp4",
+    mp3: "audio/mpeg",
+    wav: "audio/wav",
+    ogg: "audio/ogg",
+    m4a: "audio/mp4",
+    flac: "audio/flac",
+    pdf: "application/pdf",
+    txt: "text/plain; charset=utf-8",
+    md: "text/plain; charset=utf-8",
+    json: "text/plain; charset=utf-8",
+    csv: "text/plain; charset=utf-8",
+    log: "text/plain; charset=utf-8",
+  };
+  return map[ext] ?? null;
+}
+
+/**
+ * Fetches a Saved Messages file into a browser Blob for safe local preview.
+ * Caller must revoke the object URL when closing the preview.
+ */
+export async function fetchSavedFileBlob(
+  item: SavedFileItem,
+  options?: {
+    signal?: AbortSignal;
+    onFloodWait?: (secondsLeft: number) => void;
+  },
+): Promise<{ blob: Blob; mime: string }> {
+  const client = getActiveClient();
+  if (!client) throw new Error("Not signed in to Telegram.");
+
+  const mime = getSavedFileMime(item.name);
+  if (!mime) {
+    throw new Error("Preview is not available for this file type.");
+  }
+
+  const freshMsg = await withFloodWaitCountdown(
+    options?.onFloodWait,
+    options?.signal,
+    async () => {
+      const fetched = await client.getMessages("me", { ids: [item.id] });
+      return fetched[0];
+    },
+  );
+  if (!freshMsg || !freshMsg.media) {
+    throw new Error("Could not find this file in Saved Messages.");
+  }
+
+  const chunks: Uint8Array[] = [];
+  for await (const chunk of client.iterDownload(freshMsg, { signal: options?.signal })) {
+    if (options?.signal?.aborted) {
+      throw new DOMException("Preview canceled", "AbortError");
+    }
+    const bytes = new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength);
+    chunks.push(bytes.slice());
+  }
+
+  return { blob: new Blob(chunks as BlobPart[], { type: mime }), mime };
+}
+
 /**
  * Deletes a file from Saved Messages ONLY after verifying it is tagged #skylocker.
  */
