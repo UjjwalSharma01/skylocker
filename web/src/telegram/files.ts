@@ -61,9 +61,80 @@ export async function listSavedFiles(
 }
 
 /**
+ * teleproto's TL Writer.bytes() calls value.copy(target, offset), which exists
+ * on Node Buffers but not plain browser Uint8Arrays. Attach a tiny .copy() shim
+ * so SaveFilePart / SaveBigFilePart work cleanly in every browser.
+ */
+function toTlBytes(arrayBuf: ArrayBuffer): Uint8Array {
+  const u8 = new Uint8Array(arrayBuf) as Uint8Array & {
+    copy?: (
+      target: Uint8Array,
+      targetStart?: number,
+      start?: number,
+      end?: number,
+    ) => number;
+  };
+  if (typeof u8.copy !== "function") {
+    u8.copy = (target, targetStart = 0, start = 0, end = u8.length) => {
+      const slice = u8.subarray(start, end);
+      target.set(slice, targetStart);
+      return slice.length;
+    };
+  }
+  return u8;
+}
+
+const MIME_BY_EXT: Record<string, string> = {
+  pdf: "application/pdf",
+  mp4: "video/mp4",
+  m4v: "video/mp4",
+  mov: "video/quicktime",
+  webm: "video/webm",
+  mkv: "video/x-matroska",
+  avi: "video/x-msvideo",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  png: "image/png",
+  gif: "image/gif",
+  webp: "image/webp",
+  svg: "image/svg+xml",
+  mp3: "audio/mpeg",
+  wav: "audio/wav",
+  ogg: "audio/ogg",
+  m4a: "audio/mp4",
+  flac: "audio/flac",
+  zip: "application/zip",
+  rar: "application/vnd.rar",
+  "7z": "application/x-7z-compressed",
+  tar: "application/x-tar",
+  gz: "application/gzip",
+  txt: "text/plain",
+  md: "text/markdown",
+  json: "application/json",
+  csv: "text/csv",
+  doc: "application/msword",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  xls: "application/vnd.ms-excel",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  ppt: "application/vnd.ms-powerpoint",
+  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+};
+
+function resolveMimeType(file: File): string {
+  if (file.type && file.type.trim()) return file.type.trim();
+  const dot = file.name.lastIndexOf(".");
+  if (dot > 0 && dot < file.name.length - 1) {
+    const ext = file.name.slice(dot + 1).toLowerCase();
+    if (MIME_BY_EXT[ext]) return MIME_BY_EXT[ext];
+  }
+  return "application/octet-stream";
+}
+
+/**
  * Uploads a browser File straight to Saved Messages tagged #skylocker.
- * For files > 10 MiB, slices the File directly (512 KiB chunks) via upload.SaveBigFilePart
- * so large files (up to 2 GB / 4 GB Premium) never get buffered entirely into RAM.
+ * Uses sliced 512 KiB chunks for ALL file sizes (SaveFilePart <= 10 MiB,
+ * SaveBigFilePart > 10 MiB) and calls Api.messages.SendMedia directly with an
+ * explicit mimeType — avoiding teleproto's Buffer/mime.getType browser bugs.
  */
 export async function uploadSavedFile(
   file: File,
@@ -90,28 +161,13 @@ export async function uploadSavedFile(
     encrypted = true;
   }
 
-  options.onProgress(0, uploadTarget.size);
-
-  if (uploadTarget.size <= BIG_FILE_THRESHOLD) {
-    await withFloodWaitCountdown(options.onFloodWait, options.signal, async () => {
-      await client.sendFile("me", {
-        file: uploadTarget,
-        forceDocument: true,
-        caption,
-        attributes: [new Api.DocumentAttributeFilename({ fileName: uploadTarget.name })],
-        progressCallback: (fraction) => {
-          const clamped = Math.max(0, Math.min(1, Number(fraction) || 0));
-          options.onProgress(Math.round(clamped * uploadTarget.size), uploadTarget.size);
-        },
-      });
-    });
-    return { encrypted };
-  }
-
-  // Sliced big-file upload: reads only 512 KiB at a time from browser File.
+  const totalSize = uploadTarget.size;
+  const isBig = totalSize > BIG_FILE_THRESHOLD;
   const fileId = helpers.generateRandomLong(true);
-  const totalParts = Math.ceil(uploadTarget.size / UPLOAD_PART_SIZE);
-  let uploadedBytes = 0;
+  const totalParts = Math.ceil(totalSize / UPLOAD_PART_SIZE);
+  const mimeType = resolveMimeType(uploadTarget);
+
+  options.onProgress(0, totalSize);
 
   for (let partIndex = 0; partIndex < totalParts; partIndex++) {
     if (options.signal.aborted) {
@@ -119,41 +175,62 @@ export async function uploadSavedFile(
     }
 
     const offset = partIndex * UPLOAD_PART_SIZE;
-    const end = Math.min(offset + UPLOAD_PART_SIZE, uploadTarget.size);
+    const end = Math.min(offset + UPLOAD_PART_SIZE, totalSize);
     const arrayBuf = await uploadTarget.slice(offset, end).arrayBuffer();
-    const bytes = new Uint8Array(arrayBuf);
+    const bytes = toTlBytes(arrayBuf);
 
     await withFloodWaitCountdown(options.onFloodWait, options.signal, async () => {
       const ok = await client.invoke(
-        new Api.upload.SaveBigFilePart({
-          fileId,
-          filePart: partIndex,
-          fileTotalParts: totalParts,
-          bytes: bytes as never,
-        }),
+        isBig
+          ? new Api.upload.SaveBigFilePart({
+              fileId,
+              filePart: partIndex,
+              fileTotalParts: totalParts,
+              bytes: bytes as never,
+            })
+          : new Api.upload.SaveFilePart({
+              fileId,
+              filePart: partIndex,
+              bytes: bytes as never,
+            }),
       );
       if (!ok) {
         throw new Error(`Telegram refused upload part ${partIndex + 1}/${totalParts}.`);
       }
     });
 
-    uploadedBytes = end;
-    options.onProgress(uploadedBytes, uploadTarget.size);
+    options.onProgress(end, totalSize);
   }
 
-  const inputFile = new Api.InputFileBig({
-    id: fileId,
-    parts: totalParts,
-    name: uploadTarget.name,
-  });
+  const inputFile = isBig
+    ? new Api.InputFileBig({
+        id: fileId,
+        parts: totalParts,
+        name: uploadTarget.name,
+      })
+    : new Api.InputFile({
+        id: fileId,
+        parts: totalParts,
+        name: uploadTarget.name,
+        md5Checksum: "",
+      });
 
   await withFloodWaitCountdown(options.onFloodWait, options.signal, async () => {
-    await client.sendFile("me", {
-      file: inputFile,
-      forceDocument: true,
-      caption,
-      attributes: [new Api.DocumentAttributeFilename({ fileName: uploadTarget.name })],
-    });
+    await client.invoke(
+      new Api.messages.SendMedia({
+        peer: new Api.InputPeerSelf(),
+        media: new Api.InputMediaUploadedDocument({
+          file: inputFile,
+          mimeType,
+          forceFile: true,
+          attributes: [
+            new Api.DocumentAttributeFilename({ fileName: uploadTarget.name }),
+          ],
+        }),
+        message: caption,
+        randomId: helpers.generateRandomLong(true),
+      }),
+    );
   });
 
   return { encrypted };
