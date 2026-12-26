@@ -77,16 +77,19 @@ export interface FileItem {
   sha256: string | null;
   status: string;
   createdAt: number;
+  deletedAt?: number | null;
 }
 
 export interface FilesResponse {
   files: FileItem[];
   savedBytes: number;
+  trashBytes: number;
   pendingBytes: number;
   usedBytes: number;
   quotaBytes: number;
   remainingBytes: number;
   fileCount: number;
+  trashCount: number;
   maxFileSize: number;
 }
 
@@ -125,15 +128,38 @@ export async function deleteFolder(id: number): Promise<void> {
   });
 }
 
-export async function fetchFiles(folderFilter?: "all" | "root" | number): Promise<FilesResponse> {
+export async function fetchFiles(
+  folderFilter?: "all" | "root" | "trash" | number,
+): Promise<FilesResponse> {
   const query =
-    folderFilter === "root"
-      ? "?folderId=root"
-      : typeof folderFilter === "number"
-        ? `?folderId=${folderFilter}`
-        : "";
+    folderFilter === "trash"
+      ? "?folderId=trash"
+      : folderFilter === "root"
+        ? "?folderId=root"
+        : typeof folderFilter === "number"
+          ? `?folderId=${folderFilter}`
+          : "";
   return requestJson<FilesResponse>(`/api/files${query}`, {
     method: "GET",
+  });
+}
+
+export async function renameFile(fileId: number, name: string): Promise<void> {
+  await requestJson<{ ok: boolean }>(`/api/files/${fileId}`, {
+    method: "PATCH",
+    body: JSON.stringify({ name }),
+  });
+}
+
+export async function trashFile(fileId: number): Promise<void> {
+  await requestJson<{ ok: boolean }>(`/api/files/${fileId}/trash`, {
+    method: "POST",
+  });
+}
+
+export async function restoreFile(fileId: number): Promise<void> {
+  await requestJson<{ ok: boolean }>(`/api/files/${fileId}/restore`, {
+    method: "POST",
   });
 }
 
@@ -495,6 +521,7 @@ export interface CreatedShare {
   fileName: string;
   expiresAt: number;
   maxDownloads: number | null;
+  hasPassword?: boolean;
 }
 
 export interface ShareSummary {
@@ -504,12 +531,13 @@ export interface ShareSummary {
   downloadCount: number;
   revoked: boolean;
   expired: boolean;
+  hasPassword?: boolean;
   createdAt: number;
 }
 
 export async function createShareLink(
   fileId: number,
-  input: { expiresHours: number; maxDownloads: number | null },
+  input: { expiresHours: number; maxDownloads: number | null; password?: string },
 ): Promise<CreatedShare> {
   const data = await requestJson<{ share: CreatedShare }>(`/api/files/${fileId}/shares`, {
     method: "POST",
@@ -540,12 +568,27 @@ export interface PublicShareInfo {
   downloadCount: number;
 }
 
-export async function fetchPublicShare(token: string): Promise<PublicShareInfo> {
-  const data = await requestJson<{ file: PublicShareInfo }>(
+export interface PublicShareStatus {
+  requiresPassword: boolean;
+  unlocked: boolean;
+  file?: PublicShareInfo;
+}
+
+export async function fetchPublicShare(token: string): Promise<PublicShareStatus> {
+  return requestJson<PublicShareStatus>(
     `/api/shares/${encodeURIComponent(token)}`,
     { method: "GET" },
   );
-  return data.file;
+}
+
+export async function unlockPublicShare(token: string, password: string): Promise<void> {
+  await requestJson<{ ok: boolean }>(
+    `/api/shares/${encodeURIComponent(token)}/unlock`,
+    {
+      method: "POST",
+      body: JSON.stringify({ password }),
+    },
+  );
 }
 
 export async function reportShareLink(token: string, reason: string): Promise<string> {

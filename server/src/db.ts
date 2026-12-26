@@ -137,6 +137,18 @@ export function openDatabase(dataDir: string): DatabaseSync {
   if (!fileCols.has("share_blocked")) {
     db.exec("ALTER TABLE files ADD COLUMN share_blocked INTEGER NOT NULL DEFAULT 0");
   }
+  if (!fileCols.has("deleted_at")) {
+    db.exec("ALTER TABLE files ADD COLUMN deleted_at INTEGER");
+  }
+
+  const shareCols = new Set(
+    (
+      db.prepare("PRAGMA table_info(shares)").all() as Array<{ name: string }>
+    ).map((col) => col.name),
+  );
+  if (!shareCols.has("password_hash")) {
+    db.exec("ALTER TABLE shares ADD COLUMN password_hash TEXT");
+  }
 
   return db;
 }

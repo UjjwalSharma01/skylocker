@@ -1,11 +1,17 @@
-import { useEffect, useState, type FormEvent } from "react";
-import { fetchPublicShare, reportShareLink, type PublicShareInfo } from "./api.ts";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import {
+  fetchPublicShare,
+  reportShareLink,
+  unlockPublicShare,
+  type PublicShareInfo,
+} from "./api.ts";
 
 interface SharePageProps {
   token: string;
 }
 
 function formatSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
   if (bytes < 1024) return `${bytes} B`;
   const kb = bytes / 1024;
   if (kb < 1024) return `${kb.toFixed(1)} KB`;
@@ -16,6 +22,9 @@ function formatSize(bytes: number): string {
 
 export default function SharePage({ token }: SharePageProps) {
   const [info, setInfo] = useState<PublicShareInfo | null>(null);
+  const [needsPassword, setNeedsPassword] = useState(false);
+  const [password, setPassword] = useState("");
+  const [unlocking, setUnlocking] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -24,24 +33,42 @@ export default function SharePage({ token }: SharePageProps) {
   const [reporting, setReporting] = useState(false);
   const [reportDone, setReportDone] = useState<string | null>(null);
 
-  useEffect(() => {
-    let active = true;
-    fetchPublicShare(token)
-      .then((file) => {
-        if (active) setInfo(file);
-      })
-      .catch((err) => {
-        if (active) {
-          setError(err instanceof Error ? err.message : "Share link not available.");
-        }
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
+  const loadShare = useCallback(async () => {
+    try {
+      const status = await fetchPublicShare(token);
+      if (status.requiresPassword && !status.unlocked) {
+        setNeedsPassword(true);
+        setInfo(null);
+      } else {
+        setNeedsPassword(false);
+        setInfo(status.file ?? null);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Share link not available.");
+    } finally {
+      setLoading(false);
+    }
   }, [token]);
+
+  useEffect(() => {
+    void loadShare();
+  }, [loadShare]);
+
+  async function handleUnlock(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setUnlocking(true);
+    setError(null);
+    try {
+      await unlockPublicShare(token, password);
+      setPassword("");
+      setLoading(true);
+      await loadShare();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Wrong password.");
+    } finally {
+      setUnlocking(false);
+    }
+  }
 
   async function handleReport(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -52,6 +79,7 @@ export default function SharePage({ token }: SharePageProps) {
       const message = await reportShareLink(token, reason.trim());
       setReportDone(message);
       setInfo(null);
+      setNeedsPassword(false);
       setShowReport(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not send report.");
@@ -77,6 +105,35 @@ export default function SharePage({ token }: SharePageProps) {
             <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
               {reportDone}
             </div>
+          ) : needsPassword ? (
+            <form onSubmit={(e) => void handleUnlock(e)} className="space-y-3">
+              <p className="text-sm text-slate-700">
+                This shared file is protected with a password.
+              </p>
+              <input
+                type="password"
+                required
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Enter share password"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-sky-500 focus:outline-none"
+              />
+              {error ? (
+                <div
+                  role="alert"
+                  className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800"
+                >
+                  {error}
+                </div>
+              ) : null}
+              <button
+                type="submit"
+                disabled={unlocking}
+                className="w-full rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-60 cursor-pointer"
+              >
+                {unlocking ? "Unlocking..." : "Unlock file"}
+              </button>
+            </form>
           ) : error && !info ? (
             <div
               role="alert"
@@ -124,7 +181,10 @@ export default function SharePage({ token }: SharePageProps) {
                   Report abuse (disables link immediately)
                 </button>
               ) : (
-                <form onSubmit={(e) => void handleReport(e)} className="space-y-2.5 pt-2 border-t border-slate-100">
+                <form
+                  onSubmit={(e) => void handleReport(e)}
+                  className="space-y-2.5 pt-2 border-t border-slate-100"
+                >
                   <label
                     htmlFor="report-reason"
                     className="block text-xs font-medium text-slate-700"

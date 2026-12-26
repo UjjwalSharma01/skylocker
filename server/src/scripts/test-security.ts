@@ -323,7 +323,81 @@ async function main() {
     assert.equal(gone, undefined);
     console.log("PASS 4/4: Safe retryable dual-channel delete + retryPendingDeletes (revokes first, marks 'deleting', retries only missing side).");
 
-    console.log("\nALL 4 SECURITY TEST SUITES PASSED.");
+    // TEST 5: Metadata-only rename, Trash/Restore, and password-protected shares
+    const renameRes = await req(
+      "PATCH",
+      `/api/files/${fileBob}`,
+      { Cookie: cookieBob },
+      { name: "bob-renamed.bin" },
+    );
+    assert.equal(renameRes.status, 200);
+    assert.equal(renameRes.json.name, "bob-renamed.bin");
+    const aliceRenameBob = await req(
+      "PATCH",
+      `/api/files/${fileBob}`,
+      { Cookie: cookieAlice },
+      { name: "hijack.bin" },
+    );
+    assert.equal(aliceRenameBob.status, 404);
+
+    // Password-protected share link hides filename and blocks download until unlocked
+    const pwShareRes = await req(
+      "POST",
+      `/api/files/${fileBob}/shares`,
+      { Cookie: cookieBob },
+      { expiresHours: 24, password: "my-share-password" },
+    );
+    assert.equal(pwShareRes.status, 201);
+    const pwToken = (pwShareRes.json.share as { token: string }).token;
+
+    const lockedMeta = await req("GET", `/api/shares/${pwToken}`);
+    assert.equal(lockedMeta.status, 200);
+    assert.equal(lockedMeta.json.requiresPassword, true);
+    assert.equal(lockedMeta.json.unlocked, false);
+    assert.equal(lockedMeta.json.file, undefined);
+
+    const lockedDl = await req("GET", `/api/shares/${pwToken}/download`);
+    assert.equal(lockedDl.status, 403);
+
+    const wrongPw = await req(
+      "POST",
+      `/api/shares/${pwToken}/unlock`,
+      {},
+      { password: "wrong" },
+    );
+    assert.equal(wrongPw.status, 403);
+
+    const goodPw = await req(
+      "POST",
+      `/api/shares/${pwToken}/unlock`,
+      {},
+      { password: "my-share-password" },
+    );
+    assert.equal(goodPw.status, 200);
+    const setCookieHeader = goodPw.headers.get("set-cookie") ?? "";
+    const unlockCookie = setCookieHeader.split(";")[0];
+    assert.ok(unlockCookie.startsWith("sl_sa_"), "Expected share unlock HttpOnly cookie");
+
+    const unlockedMeta = await req("GET", `/api/shares/${pwToken}`, { Cookie: unlockCookie });
+    assert.equal(unlockedMeta.status, 200);
+    assert.equal(unlockedMeta.json.unlocked, true);
+    assert.equal((unlockedMeta.json.file as { name: string }).name, "bob-renamed.bin");
+
+    // Trash revokes active shares; cross-account trash/restore blocked; restore brings file back
+    assert.equal((await req("POST", `/api/files/${fileBob}/trash`, { Cookie: cookieAlice })).status, 404);
+    assert.equal((await req("POST", `/api/files/${fileBob}/trash`, { Cookie: cookieBob })).status, 200);
+
+    const afterTrashMeta = await req("GET", `/api/shares/${pwToken}`, { Cookie: unlockCookie });
+    assert.equal(afterTrashMeta.status, 410, "Trashed file share must be inactive");
+
+    assert.equal((await req("POST", `/api/files/${fileBob}/restore`, { Cookie: cookieAlice })).status, 404);
+    assert.equal((await req("POST", `/api/files/${fileBob}/restore`, { Cookie: cookieBob })).status, 200);
+
+    const bobFiles = await req("GET", "/api/files", { Cookie: cookieBob });
+    assert.equal((bobFiles.json.files as Array<{ id: number }>).length, 1);
+    console.log("PASS 5/5: Metadata rename, password-protected shares, and Trash/Restore.");
+
+    console.log("\nALL 5 SECURITY TEST SUITES PASSED.");
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     db.close();

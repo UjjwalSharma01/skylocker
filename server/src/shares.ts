@@ -2,10 +2,79 @@ import crypto from "node:crypto";
 import express, { type Request, type Response, type Router } from "express";
 import type { DatabaseSync } from "node:sqlite";
 import type { AppConfig } from "./config.js";
-import { createRateLimiter, parseCookies, requireAuth, sha256Hex } from "./auth.js";
+import {
+  createRateLimiter,
+  hashPassword,
+  parseCookies,
+  requireAuth,
+  sha256Hex,
+  verifyPassword,
+} from "./auth.js";
 import { parseSingleRange, streamTelegramFile } from "./streamDownload.js";
 
 const RESUME_GRANT_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours for resuming an allowed download
+const SHARE_AUTH_TTL_MS = 15 * 60 * 1000; // 15 minutes for unlocked password-protected shares
+
+function shareAuthCookieName(tokenHash: string): string {
+  return `sl_sa_${tokenHash.slice(0, 12)}`;
+}
+
+function signShareCookie(secret: string, tokenHash: string, expiresAt: number): string {
+  const payload = `${tokenHash.slice(0, 16)}.${expiresAt}`;
+  const sig = crypto.createHmac("sha256", secret).update(payload).digest("base64url");
+  return `${payload}.${sig}`;
+}
+
+function verifyShareCookie(
+  req: Request,
+  cookieName: string,
+  secret: string,
+  tokenHash: string,
+): boolean {
+  const cookies = parseCookies(req.headers.cookie);
+  const raw = cookies[cookieName];
+  if (!raw) return false;
+
+  const parts = raw.split(".");
+  if (parts.length !== 3) return false;
+  const [prefix, expiresStr, sig] = parts;
+  if (prefix !== tokenHash.slice(0, 16)) return false;
+
+  const expiresAt = Number(expiresStr);
+  if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) return false;
+
+  const expectedSig = crypto
+    .createHmac("sha256", secret)
+    .update(`${prefix}.${expiresStr}`)
+    .digest("base64url");
+
+  const sigBuf = Buffer.from(sig);
+  const expectedBuf = Buffer.from(expectedSig);
+  if (sigBuf.length !== expectedBuf.length) return false;
+  return crypto.timingSafeEqual(sigBuf, expectedBuf);
+}
+
+function hasValidShareAuthCookie(req: Request, secret: string, tokenHash: string): boolean {
+  return verifyShareCookie(req, shareAuthCookieName(tokenHash), secret, tokenHash);
+}
+
+function setShareAuthCookie(
+  req: Request,
+  res: Response,
+  secret: string,
+  tokenHash: string,
+  shareToken: string,
+): void {
+  const expiresAt = Date.now() + SHARE_AUTH_TTL_MS;
+  const isProduction = process.env.NODE_ENV === "production";
+  res.cookie(shareAuthCookieName(tokenHash), signShareCookie(secret, tokenHash, expiresAt), {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: isProduction || req.secure,
+    maxAge: SHARE_AUTH_TTL_MS,
+    path: `/api/shares/${encodeURIComponent(shareToken)}`,
+  });
+}
 
 function resumeCookieName(tokenHash: string): string {
   return `sl_dl_${tokenHash.slice(0, 12)}`;
@@ -82,7 +151,7 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
     message: "Too many reports from this address. Please wait a few minutes.",
   });
 
-  router.post("/files/:id/shares", auth, shareCreateLimiter, (req, res) => {
+  router.post("/files/:id/shares", auth, shareCreateLimiter, async (req, res) => {
     const user = req.user!;
     const fileId = Number(req.params.id);
     if (!Number.isInteger(fileId) || fileId <= 0) {
@@ -122,15 +191,22 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
       maxDownloads = parsed;
     }
 
+    const rawPassword = typeof req.body?.password === "string" ? req.body.password : "";
+    if (rawPassword && rawPassword.length > 200) {
+      res.status(400).json({ error: "Share password is too long." });
+      return;
+    }
+    const passwordHash = rawPassword ? await hashPassword(rawPassword) : null;
+
     const token = crypto.randomBytes(32).toString("base64url");
     const tokenHash = sha256Hex(token);
     const now = Date.now();
     const expiresAt = now + Math.round(expiresHours * 60 * 60 * 1000);
 
     db.prepare(
-      `INSERT INTO shares (token_hash, file_id, expires_at, max_downloads, download_count, revoked, created_at)
-       VALUES (?, ?, ?, ?, 0, 0, ?)`,
-    ).run(tokenHash, fileId, expiresAt, maxDownloads, now);
+      `INSERT INTO shares (token_hash, file_id, expires_at, max_downloads, download_count, revoked, password_hash, created_at)
+       VALUES (?, ?, ?, ?, 0, 0, ?, ?)`,
+    ).run(tokenHash, fileId, expiresAt, maxDownloads, passwordHash, now);
 
     res.status(201).json({
       share: {
@@ -140,6 +216,7 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
         fileName: fileRow.name,
         expiresAt,
         maxDownloads,
+        hasPassword: Boolean(passwordHash),
       },
     });
   });
@@ -163,7 +240,7 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
     const rows = db
       .prepare(
         `SELECT token_hash AS tokenHash, expires_at AS expiresAt, max_downloads AS maxDownloads,
-                download_count AS downloadCount, revoked, created_at AS createdAt
+                download_count AS downloadCount, revoked, password_hash AS passwordHash, created_at AS createdAt
          FROM shares
          WHERE file_id = ?
          ORDER BY created_at DESC`,
@@ -174,6 +251,7 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
       maxDownloads: number | null;
       downloadCount: number;
       revoked: number;
+      passwordHash: string | null;
       createdAt: number;
     }>;
 
@@ -186,6 +264,7 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
         downloadCount: r.downloadCount,
         revoked: Boolean(r.revoked),
         expired: r.expiresAt <= now,
+        hasPassword: Boolean(r.passwordHash),
         createdAt: r.createdAt,
       })),
     });
@@ -214,6 +293,45 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
     res.json({ ok: true });
   });
 
+  // Exchange share password for a 15-minute HttpOnly cookie (password never goes in the URL).
+  router.post("/shares/:token/unlock", shareAccessLimiter, async (req, res) => {
+    const token = String(req.params.token);
+    const password = typeof req.body?.password === "string" ? req.body.password : "";
+    if (!token || token.length < 32) {
+      res.status(404).json({ error: "Share link not found." });
+      return;
+    }
+
+    const tokenHash = sha256Hex(token);
+    const row = db
+      .prepare(
+        `SELECT s.expires_at, s.revoked, s.password_hash
+         FROM shares s
+         JOIN files f ON f.id = s.file_id
+         WHERE s.token_hash = ? AND f.status = 'saved'`,
+      )
+      .get(tokenHash) as
+      | { expires_at: number; revoked: number; password_hash: string | null }
+      | undefined;
+
+    if (!row || row.revoked || row.expires_at <= Date.now()) {
+      res.status(410).json({ error: "This share link is no longer active." });
+      return;
+    }
+    if (!row.password_hash) {
+      res.json({ ok: true });
+      return;
+    }
+    const ok = await verifyPassword(password, row.password_hash);
+    if (!ok) {
+      res.status(403).json({ error: "Wrong password." });
+      return;
+    }
+
+    setShareAuthCookie(req, res, config.sessionSecret, tokenHash, token);
+    res.json({ ok: true });
+  });
+
   router.get("/shares/:token", shareAccessLimiter, (req, res) => {
     const token = String(req.params.token);
     if (!token || token.length < 32) {
@@ -224,7 +342,7 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
     const tokenHash = sha256Hex(token);
     const row = db
       .prepare(
-        `SELECT s.expires_at, s.max_downloads, s.download_count, s.revoked,
+        `SELECT s.expires_at, s.max_downloads, s.download_count, s.revoked, s.password_hash,
                 f.name, COALESCE(SUM(p.size), 0) AS size
          FROM shares s
          JOIN files f ON f.id = s.file_id
@@ -238,6 +356,7 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
           max_downloads: number | null;
           download_count: number;
           revoked: number;
+          password_hash: string | null;
           name: string;
           size: number;
         }
@@ -256,7 +375,21 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
       return;
     }
 
+    const requiresPassword = Boolean(row.password_hash);
+    const unlocked =
+      !requiresPassword || hasValidShareAuthCookie(req, config.sessionSecret, tokenHash);
+
+    if (requiresPassword && !unlocked) {
+      res.json({
+        requiresPassword: true,
+        unlocked: false,
+      });
+      return;
+    }
+
     res.json({
+      requiresPassword,
+      unlocked: true,
       file: {
         name: row.name,
         size: Number(row.size),
@@ -277,7 +410,7 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
     const tokenHash = sha256Hex(token);
     const row = db
       .prepare(
-        `SELECT s.file_id, s.expires_at, s.max_downloads, s.download_count, s.revoked,
+        `SELECT s.file_id, s.expires_at, s.max_downloads, s.download_count, s.revoked, s.password_hash,
                 f.name, COALESCE(SUM(p.size), 0) AS size
          FROM shares s
          JOIN files f ON f.id = s.file_id
@@ -292,6 +425,7 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
           max_downloads: number | null;
           download_count: number;
           revoked: number;
+          password_hash: string | null;
           name: string;
           size: number;
         }
@@ -299,6 +433,11 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
 
     if (!row || row.revoked || row.expires_at <= Date.now()) {
       res.status(410).json({ error: "This share link is no longer active." });
+      return;
+    }
+
+    if (row.password_hash && !hasValidShareAuthCookie(req, config.sessionSecret, tokenHash)) {
+      res.status(403).json({ error: "Password required to download this shared file." });
       return;
     }
 

@@ -33,17 +33,20 @@ function sanitizeFolderName(raw: string): string {
 
 export interface UserStorageStats {
   savedBytes: number;
+  trashBytes: number;
   pendingBytes: number;
   usedBytes: number;
   quotaBytes: number;
   remainingBytes: number;
   fileCount: number;
+  trashCount: number;
 }
 
 /**
  * Computes exact storage directly from verified database rows:
  * - savedBytes: sum of confirmed parts.size for files marked 'saved'
- * - pendingBytes: sum of active non-expired upload sizes (uploading/hashing/uploading_main/copying_backup)
+ * - trashBytes: sum of confirmed parts.size for files in 'trash' (still in Telegram until purged)
+ * - pendingBytes: sum of active non-expired upload sizes
  * Failed or orphaned rows are never counted toward quota.
  */
 export function getUserStorageStats(
@@ -61,6 +64,16 @@ export function getUserStorageStats(
     )
     .get(userId) as { savedBytes: number; fileCount: number };
 
+  const trashRow = db
+    .prepare(
+      `SELECT COALESCE(SUM(p.size), 0) AS trashBytes,
+              COUNT(DISTINCT f.id) AS trashCount
+       FROM files f
+       JOIN parts p ON p.file_id = f.id
+       WHERE f.user_id = ? AND f.status = 'trash'`,
+    )
+    .get(userId) as { trashBytes: number; trashCount: number };
+
   const pendingRow = db
     .prepare(
       `SELECT COALESCE(SUM(u.total_size), 0) AS pendingBytes
@@ -72,17 +85,20 @@ export function getUserStorageStats(
     .get(userId, Date.now()) as { pendingBytes: number };
 
   const savedBytes = Number(savedRow.savedBytes ?? 0);
+  const trashBytes = Number(trashRow.trashBytes ?? 0);
   const pendingBytes = Number(pendingRow.pendingBytes ?? 0);
-  const usedBytes = savedBytes + pendingBytes;
+  const usedBytes = savedBytes + trashBytes + pendingBytes;
   const remainingBytes = Math.max(0, quotaBytes - usedBytes);
 
   return {
     savedBytes,
+    trashBytes,
     pendingBytes,
     usedBytes,
     quotaBytes,
     remainingBytes,
     fileCount: Number(savedRow.fileCount ?? 0),
+    trashCount: Number(trashRow.trashCount ?? 0),
   };
 }
 
@@ -414,7 +430,20 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
     const folderParam = typeof req.query.folderId === "string" ? req.query.folderId : "";
 
     let files;
-    if (folderParam === "root") {
+    if (folderParam === "trash") {
+      files = db
+        .prepare(
+          `SELECT f.id, f.folder_id AS folderId, f.name,
+                  SUM(p.size) AS size, f.sha256, f.status,
+                  f.created_at AS createdAt, f.deleted_at AS deletedAt
+           FROM files f
+           JOIN parts p ON p.file_id = f.id
+           WHERE f.user_id = ? AND f.status = 'trash'
+           GROUP BY f.id
+           ORDER BY COALESCE(f.deleted_at, f.created_at) DESC`,
+        )
+        .all(user.id);
+    } else if (folderParam === "root") {
       files = db
         .prepare(
           `SELECT f.id, f.folder_id AS folderId, f.name,
@@ -460,7 +489,7 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
     });
   });
 
-  // Move a saved file to another folder (or null for Root).
+  // Metadata-only rename and/or move a saved file (never re-uploads to Telegram).
   router.patch("/files/:id", auth, (req, res) => {
     const user = req.user!;
     const fileId = Number(req.params.id);
@@ -470,37 +499,102 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
     }
 
     const fileRow = db
-      .prepare("SELECT id FROM files WHERE id = ? AND user_id = ? AND status = 'saved'")
-      .get(fileId, user.id) as { id: number } | undefined;
+      .prepare("SELECT id, name, folder_id FROM files WHERE id = ? AND user_id = ? AND status = 'saved'")
+      .get(fileId, user.id) as { id: number; name: string; folder_id: number | null } | undefined;
     if (!fileRow) {
       res.status(404).json({ error: "File not found." });
       return;
     }
 
-    const rawFolderId = req.body?.folderId;
-    let folderId: number | null = null;
-    if (rawFolderId !== null && rawFolderId !== undefined && rawFolderId !== "") {
-      const parsed = Number(rawFolderId);
-      if (!Number.isInteger(parsed) || parsed <= 0) {
-        res.status(400).json({ error: "Invalid folder ID." });
+    let nextName = fileRow.name;
+    if (req.body?.name !== undefined) {
+      if (typeof req.body.name !== "string" || !req.body.name.trim()) {
+        res.status(400).json({ error: "Please enter a valid file name." });
         return;
       }
-      const folder = db
-        .prepare("SELECT id FROM folders WHERE id = ? AND user_id = ?")
-        .get(parsed, user.id) as { id: number } | undefined;
-      if (!folder) {
-        res.status(404).json({ error: "Target folder not found." });
-        return;
-      }
-      folderId = parsed;
+      nextName = sanitizeFileName(req.body.name);
     }
 
-    db.prepare("UPDATE files SET folder_id = ? WHERE id = ? AND user_id = ?").run(
-      folderId,
+    let nextFolderId: number | null = fileRow.folder_id;
+    if (Object.prototype.hasOwnProperty.call(req.body ?? {}, "folderId")) {
+      const rawFolderId = req.body?.folderId;
+      if (rawFolderId === null || rawFolderId === undefined || rawFolderId === "") {
+        nextFolderId = null;
+      } else {
+        const parsed = Number(rawFolderId);
+        if (!Number.isInteger(parsed) || parsed <= 0) {
+          res.status(400).json({ error: "Invalid folder ID." });
+          return;
+        }
+        const folder = db
+          .prepare("SELECT id FROM folders WHERE id = ? AND user_id = ?")
+          .get(parsed, user.id) as { id: number } | undefined;
+        if (!folder) {
+          res.status(404).json({ error: "Target folder not found." });
+          return;
+        }
+        nextFolderId = parsed;
+      }
+    }
+
+    db.prepare("UPDATE files SET name = ?, folder_id = ? WHERE id = ? AND user_id = ?").run(
+      nextName,
+      nextFolderId,
       fileId,
       user.id,
     );
-    res.json({ ok: true, id: fileId, folderId });
+    res.json({ ok: true, id: fileId, name: nextName, folderId: nextFolderId });
+  });
+
+  // Soft-delete: move file to Trash and revoke all active shares immediately.
+  router.post("/files/:id/trash", auth, (req, res) => {
+    const user = req.user!;
+    const fileId = Number(req.params.id);
+    if (!Number.isInteger(fileId) || fileId <= 0) {
+      res.status(400).json({ error: "Invalid file ID." });
+      return;
+    }
+
+    db.exec("BEGIN IMMEDIATE");
+    const fileRow = db
+      .prepare("SELECT id FROM files WHERE id = ? AND user_id = ? AND status = 'saved'")
+      .get(fileId, user.id) as { id: number } | undefined;
+    if (!fileRow) {
+      db.exec("ROLLBACK");
+      res.status(404).json({ error: "File not found." });
+      return;
+    }
+
+    db.prepare("UPDATE shares SET revoked = 1 WHERE file_id = ?").run(fileId);
+    db.prepare("UPDATE files SET status = 'trash', deleted_at = ? WHERE id = ?").run(
+      Date.now(),
+      fileId,
+    );
+    db.exec("COMMIT");
+
+    res.json({ ok: true });
+  });
+
+  // Restore a file from Trash back to active saved files.
+  router.post("/files/:id/restore", auth, (req, res) => {
+    const user = req.user!;
+    const fileId = Number(req.params.id);
+    if (!Number.isInteger(fileId) || fileId <= 0) {
+      res.status(400).json({ error: "Invalid file ID." });
+      return;
+    }
+
+    const result = db
+      .prepare(
+        "UPDATE files SET status = 'saved', deleted_at = NULL WHERE id = ? AND user_id = ? AND status = 'trash'",
+      )
+      .run(fileId, user.id);
+    if (Number(result.changes) === 0) {
+      res.status(404).json({ error: "File not found in Trash." });
+      return;
+    }
+
+    res.json({ ok: true });
   });
 
   // Delete a file safely: revoke shares + mark 'deleting' first, then delete from BOTH Telegram channels.

@@ -38,11 +38,13 @@ export async function deleteFileSafely(
   const fileRow = (
     ownerUserId === null
       ? db
-          .prepare("SELECT id, status FROM files WHERE id = ? AND status IN ('saved', 'deleting')")
+          .prepare(
+            "SELECT id, status FROM files WHERE id = ? AND status IN ('saved', 'trash', 'deleting')",
+          )
           .get(fileId)
       : db
           .prepare(
-            "SELECT id, status FROM files WHERE id = ? AND user_id = ? AND status IN ('saved', 'deleting')",
+            "SELECT id, status FROM files WHERE id = ? AND user_id = ? AND status IN ('saved', 'trash', 'deleting')",
           )
           .get(fileId, ownerUserId)
   ) as { id: number; status: string } | undefined;
