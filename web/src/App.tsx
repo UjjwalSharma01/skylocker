@@ -15,7 +15,7 @@ import { LockerOpening } from "./ui/LockerOpening.tsx";
 
 const Landing = lazy(() => import("./Landing.tsx"));
 
-type Mode = "landing" | "cloud" | "personal-login" | "personal-drive";
+type Mode = "landing" | "login" | "personal-drive";
 
 export default function App() {
   const shareMatch = /^\/s\/([A-Za-z0-9_-]{32,})$/.exec(window.location.pathname);
@@ -34,24 +34,64 @@ function MainApp() {
   const [loggingOut, setLoggingOut] = useState(false);
   const [showOpening, setShowOpening] = useState(false);
 
+  // On startup: check Cloud session first; if none, auto-resume saved Telegram session
+  // directly into Drive without asking for phone number again.
   useEffect(() => {
     let active = true;
-    fetchCurrentUser()
-      .then((found) => {
-        if (active) setUser(found);
-      })
-      .catch(() => {
-        if (active) setUser(null);
-      })
-      .finally(() => {
-        if (active) setCheckingSession(false);
-      });
+
+    async function checkSessions() {
+      let foundUser: UserProfile | null = null;
+      try {
+        foundUser = await fetchCurrentUser();
+      } catch {
+        foundUser = null;
+      }
+
+      if (!active) return;
+      if (foundUser) {
+        setUser(foundUser);
+        setCheckingSession(false);
+        return;
+      }
+
+      // Check for a saved browser-only Telegram session.
+      try {
+        const clientMod = await import("./telegram/client.ts");
+        clientMod.clearLegacyBrowserCreds();
+        if (clientMod.hasStoredBrowserSession()) {
+          const authMod = await import("./telegram/auth.ts");
+          const creds = authMod.getBundledApiCreds();
+          if (creds) {
+            await authMod.resumeBrowserSession(creds);
+            if (!active) return;
+            setMode("personal-drive");
+            setCheckingSession(false);
+            return;
+          }
+          // Keys missing — clear stale session and fall back to home.
+          clientMod.clearBrowserSessionStorage();
+        }
+      } catch {
+        // Session expired / revoked / unreachable — return cleanly to home.
+        try {
+          const clientMod = await import("./telegram/client.ts");
+          clientMod.clearBrowserSessionStorage();
+        } catch {
+          // ignore
+        }
+        if (active) setMode("landing");
+      }
+
+      if (active) setCheckingSession(false);
+    }
+
+    void checkSessions();
     return () => {
       active = false;
     };
   }, []);
 
-  // Auto-resume a previously saved browser-only Telegram session when switching to Own Telegram.
+  // Auto-resume a previously saved browser-only Telegram session when opening Login or switching tabs.
   async function tryResumePersonalSession(): Promise<boolean> {
     try {
       const clientMod = await import("./telegram/client.ts");
@@ -67,8 +107,19 @@ function MainApp() {
       }
       return false;
     } catch {
+      try {
+        const clientMod = await import("./telegram/client.ts");
+        clientMod.clearBrowserSessionStorage();
+      } catch {
+        // ignore
+      }
       return false;
     }
+  }
+
+  async function handleOpenFromLanding() {
+    const resumed = await tryResumePersonalSession();
+    if (!resumed) setMode("login");
   }
 
   async function handleCloudLogin(email: string, password: string) {
@@ -87,9 +138,10 @@ function MainApp() {
     setLoggingOut(true);
     try {
       await logOut();
-      setUser(null);
-      setMode("cloud");
     } finally {
+      setUser(null);
+      setShowAdmin(false);
+      setMode("landing");
       setLoggingOut(false);
     }
   }
@@ -97,7 +149,7 @@ function MainApp() {
   if (mode === "personal-drive") {
     return (
       <>
-        <PersonalDrive onLoggedOut={() => setMode("cloud")} />
+        <PersonalDrive onLoggedOut={() => setMode("landing")} />
         {showOpening ? <LockerOpening onDone={() => setShowOpening(false)} /> : null}
       </>
     );
@@ -143,7 +195,7 @@ function MainApp() {
           </div>
         }
       >
-        <Landing onOpenLogin={() => setMode("cloud")} />
+        <Landing onOpenLogin={() => void handleOpenFromLanding()} />
       </Suspense>
     );
   }

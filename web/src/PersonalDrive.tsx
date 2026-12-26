@@ -183,12 +183,28 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
         saveLocalFolders(merged);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not read Saved Messages.");
+      const msg = err instanceof Error ? err.message : "Could not read Saved Messages.";
+      if (
+        /AUTH_KEY_UNREGISTERED|AUTH_KEY_INVALID|SESSION_REVOKED|SESSION_EXPIRED|USER_DEACTIVATED|Not signed in/i.test(
+          msg,
+        )
+      ) {
+        try {
+          const clientMod = await import("./telegram/client.ts");
+          clientMod.clearBrowserSessionStorage();
+          clientMod.setActiveClient(null);
+        } catch {
+          // ignore
+        }
+        onLoggedOut();
+        return;
+      }
+      setError(msg);
     } finally {
       setFloodWaitSec(0);
       setLoading(false);
     }
-  }, []);
+  }, [onLoggedOut]);
 
   useEffect(() => {
     void loadFiles();
