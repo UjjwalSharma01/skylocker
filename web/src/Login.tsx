@@ -419,7 +419,7 @@ export default function Login({
               role="tab"
               aria-selected={storageMode === "telegram"}
               onClick={() => switchStorageMode("telegram")}
-              className={`relative z-10 rounded-[12px] py-2.5 text-sm font-medium transition-colors cursor-pointer ${
+              className={`relative z-10 rounded-[12px] py-2.5 text-sm font-medium transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#CFC6FF]/70 ${
                 storageMode === "telegram"
                   ? "text-[#F2F2F2]"
                   : "text-[var(--color-muted)] hover:text-[var(--color-ink)]"
@@ -432,13 +432,13 @@ export default function Login({
               role="tab"
               aria-selected={storageMode === "cloud"}
               onClick={() => switchStorageMode("cloud")}
-              className={`relative z-10 rounded-[12px] py-2.5 text-sm font-medium transition-colors cursor-pointer ${
+              className={`relative z-10 rounded-[12px] py-2.5 text-sm font-medium transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#CFC6FF]/70 ${
                 storageMode === "cloud"
                   ? "text-[#F2F2F2]"
                   : "text-[var(--color-muted)] hover:text-[var(--color-ink)]"
               }`}
             >
-              SkyLocker Cloud
+              {CLOUD_ENABLED ? "SkyLocker Cloud" : "Email / Free Cloud"}
             </button>
           </div>
 
@@ -692,7 +692,7 @@ export default function Login({
                 </div>
 
                 <p className="relative z-10 text-sm text-[var(--color-ink)]/90 leading-relaxed">
-                  A full Google Drive–style experience — free, with no Telegram account required.
+                  Free Google Drive–style cloud storage with shareable links — no Telegram account needed.
                 </p>
 
                 <ul className="relative z-10 space-y-2 text-xs text-[var(--color-muted)] leading-relaxed">
@@ -702,7 +702,7 @@ export default function Login({
                   </li>
                   <li className="flex items-start gap-2">
                     <span aria-hidden="true" className="mt-1.5 h-1.5 w-1.5 rounded-full bg-[#CFC6FF] shrink-0" />
-                    <span>Share links with passwords, expiry & download limits</span>
+                    <span>Shareable links with passwords, expiry & download limits</span>
                   </li>
                   <li className="flex items-start gap-2">
                     <span aria-hidden="true" className="mt-1.5 h-1.5 w-1.5 rounded-full bg-[#CFC6FF] shrink-0" />
@@ -712,7 +712,7 @@ export default function Login({
 
                 <div className="relative z-10 rounded-[14px] border border-[var(--color-border-subtle)] bg-[var(--color-page)]/90 p-3.5 space-y-3">
                   <p className="text-xs text-[var(--color-muted)] leading-relaxed">
-                    Solo indie project built on a small budget — we&rsquo;re raising server funds to launch Cloud as soon as possible.
+                    Currently <strong className="text-[#FFD59A]">under development</strong> due to server costs. Solo indie project on a small budget — optional support helps cover hosting so we can bring this live ASAP.
                   </p>
                   <div className="space-y-2">
                     <p className="text-[11px] font-medium text-[#CFC6FF]">
@@ -884,14 +884,14 @@ export default function Login({
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-[var(--color-ink)]">
-                  SkyLocker Cloud & share links
+                  Email / Free Cloud & share links
                 </span>
                 <span className="shrink-0 rounded-full border border-[#FFB020]/30 bg-[#FFB020]/10 px-2 py-0.5 text-[10px] font-medium text-[#FFD59A]">
                   Under development
                 </span>
               </div>
               <p className="text-[11px] text-[var(--color-muted)] leading-relaxed">
-                Free Drive-style cloud storage & share links coming soon. Tap to see details or support server costs via UPI.
+                Free Google Drive–style cloud storage & shareable links — paused for server costs. Tap to see details or support via UPI.
               </p>
             </button>
           ) : null}
