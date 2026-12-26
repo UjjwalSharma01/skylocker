@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { PromptModal, type PromptModalState } from "./ui/PromptModal.tsx";
 import {
   adminClearFileReview,
   adminCreateInvite,
@@ -30,6 +31,7 @@ export default function Admin({ onBack, onLogout, loggingOut }: AdminProps) {
   const [data, setData] = useState<AdminOverview | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [modal, setModal] = useState<PromptModalState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [newInviteCode, setNewInviteCode] = useState<string | null>(null);
@@ -65,51 +67,60 @@ export default function Admin({ onBack, onLogout, loggingOut }: AdminProps) {
     }
   }
 
-  async function handleChangeQuota(user: AdminUser) {
+  function handleChangeQuota(user: AdminUser) {
     const currentGb = Math.max(1, Math.round(user.quotaBytes / (1024 * 1024 * 1024)));
-    const raw = window.prompt(`New quota in GB for ${user.email} (1–1000):`, String(currentGb));
-    if (!raw) return;
-    const quotaGb = Number(raw);
-    if (!Number.isFinite(quotaGb) || quotaGb < 1 || quotaGb > 1000) {
-      setError("Quota must be between 1 and 1000 GB.");
-      return;
-    }
-    setError(null);
-    setNotice(null);
-    setBusy(true);
-    try {
-      await adminSetUserQuota(user.id, quotaGb);
-      setNotice(`Updated quota for ${user.email} to ${quotaGb} GB.`);
-      await load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not update quota.");
-    } finally {
-      setBusy(false);
-    }
+    setModal({
+      mode: "prompt",
+      title: `Change quota for ${user.email}`,
+      description: "Enter a new storage limit in GB (1–1000).",
+      initialValue: String(currentGb),
+      placeholder: "e.g. 20",
+      confirmLabel: "Update quota",
+      onSubmit: async (raw) => {
+        const quotaGb = Number(raw);
+        if (!Number.isFinite(quotaGb) || quotaGb < 1 || quotaGb > 1000) {
+          setError("Quota must be between 1 and 1000 GB.");
+          return;
+        }
+        setError(null);
+        setNotice(null);
+        setBusy(true);
+        try {
+          await adminSetUserQuota(user.id, quotaGb);
+          setNotice(`Updated quota for ${user.email} to ${quotaGb} GB.`);
+          await load();
+        } catch (err) {
+          setError(err instanceof Error ? err.message : "Could not update quota.");
+        } finally {
+          setBusy(false);
+        }
+      },
+    });
   }
 
-  async function handleToggleBlock(user: AdminUser) {
+  function handleToggleBlock(user: AdminUser) {
     const nextBlocked = !user.blocked;
-    const ok = window.confirm(
-      nextBlocked
-        ? `Block "${user.email}"? They will be logged out immediately.`
-        : `Unblock "${user.email}"?`,
-    );
-    if (!ok) return;
-    setError(null);
-    setNotice(null);
-    setBusy(true);
-    try {
-      await setUserBlocked(user.id, nextBlocked);
-      setNotice(
-        nextBlocked ? `Blocked ${user.email}.` : `Unblocked ${user.email}.`,
-      );
-      await load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Action failed.");
-    } finally {
-      setBusy(false);
-    }
+    setModal({
+      mode: "confirm",
+      title: nextBlocked ? `Block "${user.email}"?` : `Unblock "${user.email}"?`,
+      description: nextBlocked ? "They will be logged out immediately." : undefined,
+      confirmLabel: nextBlocked ? "Block user" : "Unblock user",
+      danger: nextBlocked,
+      onSubmit: async () => {
+        setError(null);
+        setNotice(null);
+        setBusy(true);
+        try {
+          await setUserBlocked(user.id, nextBlocked);
+          setNotice(nextBlocked ? `Blocked ${user.email}.` : `Unblocked ${user.email}.`);
+          await load();
+        } catch (err) {
+          setError(err instanceof Error ? err.message : "Action failed.");
+        } finally {
+          setBusy(false);
+        }
+      },
+    });
   }
 
   async function handleClearReview(file: AdminFile) {
@@ -127,23 +138,28 @@ export default function Admin({ onBack, onLogout, loggingOut }: AdminProps) {
     }
   }
 
-  async function handleDeleteFile(file: AdminFile) {
-    const ok = window.confirm(
-      `Delete "${file.name}" (owned by ${file.ownerEmail}) from BOTH Telegram channels?`,
-    );
-    if (!ok) return;
-    setError(null);
-    setNotice(null);
-    setBusy(true);
-    try {
-      await adminDeleteFile(file.id);
-      setNotice(`Deleted "${file.name}".`);
-      await load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not delete file.");
-    } finally {
-      setBusy(false);
-    }
+  function handleDeleteFile(file: AdminFile) {
+    setModal({
+      mode: "confirm",
+      title: `Delete "${file.name}"?`,
+      description: `Owned by ${file.ownerEmail}. This removes it from BOTH Telegram channels.`,
+      confirmLabel: "Delete file",
+      danger: true,
+      onSubmit: async () => {
+        setError(null);
+        setNotice(null);
+        setBusy(true);
+        try {
+          await adminDeleteFile(file.id);
+          setNotice(`Deleted "${file.name}".`);
+          await load();
+        } catch (err) {
+          setError(err instanceof Error ? err.message : "Could not delete file.");
+        } finally {
+          setBusy(false);
+        }
+      },
+    });
   }
 
   return (
@@ -424,6 +440,8 @@ export default function Admin({ onBack, onLogout, loggingOut }: AdminProps) {
           </>
         )}
       </main>
+
+      {modal ? <PromptModal state={modal} onClose={() => setModal(null)} /> : null}
     </div>
   );
 }

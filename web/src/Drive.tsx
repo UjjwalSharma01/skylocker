@@ -1047,18 +1047,18 @@ export default function Drive({ user, onLogout, onOpenAdmin, loggingOut }: Drive
                 {viewTitle}
               </h1>
               {activeFolder ? (
-                <div className="flex items-center gap-3 text-xs pt-1">
+                <div className="flex items-center gap-2 pt-1.5">
                   <button
                     type="button"
-                    onClick={() => void handleRenameFolder(activeFolder)}
-                    className="text-[var(--color-muted)] hover:text-[var(--color-ink)] underline cursor-pointer"
+                    onClick={() => handleRenameFolder(activeFolder)}
+                    className="rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] px-3 py-1.5 text-xs font-medium text-[var(--color-ink)] hover:bg-[#242424] transition-colors cursor-pointer"
                   >
                     Rename folder
                   </button>
                   <button
                     type="button"
-                    onClick={() => void handleDeleteFolder(activeFolder)}
-                    className="text-[#FF5C5C] hover:underline cursor-pointer"
+                    onClick={() => handleDeleteFolder(activeFolder)}
+                    className="rounded-[10px] border border-[#FF5C5C]/30 bg-[#FF5C5C]/10 px-3 py-1.5 text-xs font-medium text-[#FF8A8A] hover:bg-[#FF5C5C]/20 transition-colors cursor-pointer"
                   >
                     Delete folder
                   </button>

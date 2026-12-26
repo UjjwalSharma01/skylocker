@@ -8,6 +8,7 @@ import {
   type DragEvent,
 } from "react";
 import type { SavedFileItem } from "./telegram/files.ts";
+import { PromptModal, type PromptModalState } from "./ui/PromptModal.tsx";
 
 interface PersonalDriveProps {
   onLoggedOut: () => void;
@@ -61,6 +62,7 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
   const [showVaultKey, setShowVaultKey] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [encryptionEnabled, setEncryptionEnabled] = useState(false);
+  const [modal, setModal] = useState<PromptModalState | null>(null);
 
   const [preview, setPreview] = useState<{
     item: SavedFileItem;
@@ -296,23 +298,28 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
     }
   }
 
-  async function handleDelete(item: SavedFileItem) {
-    const ok = window.confirm(
-      `Delete "${item.name}" from your Saved Messages?\n\nOnly this #skylocker message will be removed.`,
-    );
-    if (!ok) return;
-    setError(null);
-    setNotice(null);
-    try {
-      const mod = await import("./telegram/files.ts");
-      await mod.deleteSavedFile(item, (sec) => setFloodWaitSec(sec));
-      setNotice(`Deleted "${item.name}" from Saved Messages.`);
-      await loadFiles();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not delete file.");
-    } finally {
-      setFloodWaitSec(0);
-    }
+  function handleDelete(item: SavedFileItem) {
+    setModal({
+      mode: "confirm",
+      title: `Delete "${item.name}"?`,
+      description: "This removes the message from your Telegram Saved Messages.",
+      confirmLabel: "Delete file",
+      danger: true,
+      onSubmit: async () => {
+        setError(null);
+        setNotice(null);
+        try {
+          const mod = await import("./telegram/files.ts");
+          await mod.deleteSavedFile(item, (sec) => setFloodWaitSec(sec));
+          setNotice(`Deleted "${item.name}" from Saved Messages.`);
+          await loadFiles();
+        } catch (err) {
+          setError(err instanceof Error ? err.message : "Could not delete file.");
+        } finally {
+          setFloodWaitSec(0);
+        }
+      },
+    });
   }
 
   async function handleLogout() {
@@ -827,6 +834,8 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
           </div>
         </div>
       ) : null}
+
+      {modal ? <PromptModal state={modal} onClose={() => setModal(null)} /> : null}
     </div>
   );
 }
