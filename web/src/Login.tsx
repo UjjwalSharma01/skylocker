@@ -71,7 +71,7 @@ function EyeIcon({ open }: { open: boolean }) {
   );
 }
 
-const CODE_BOX_COUNT = 5;
+const CODE_BOX_COUNT = 6;
 
 export default function Login({
   onBackToLanding,
