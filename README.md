@@ -185,6 +185,16 @@ When `web/dist` exists, Express serves both the API and frontend on port `3000`.
 
 <br />
 
+## Contributing & Support
+
+SkyLocker is a **solo indie project, built on a small budget**.
+
+- **Help wanted:** share links and affordable Cloud hosting — see [CONTRIBUTING.md](CONTRIBUTING.md).
+- **Optional support via UPI (India):** `xtanmay@fam`
+- **Licence:** Released under the [MIT License](LICENSE) — please keep the copyright credit (`Copyright (c) 2026 Tanmay Verma`).
+
+<br />
+
 <div align="center">
 
 ### Open source
