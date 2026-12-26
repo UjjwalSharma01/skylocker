@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 export interface DriveMenuItem {
   label: string;
@@ -14,27 +15,60 @@ interface DriveMenuProps {
 
 export function DriveMenu({ items, label = "More actions" }: DriveMenuProps) {
   const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
+  const [coords, setCoords] = useState<{ top: number; right: number; openUp: boolean }>({
+    top: 0,
+    right: 0,
+    openUp: false,
+  });
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    if (!open || !buttonRef.current) return;
+    const rect = buttonRef.current.getBoundingClientRect();
+    const estimatedHeight = items.length * 36 + 16;
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const openUp = spaceBelow < estimatedHeight && rect.top > estimatedHeight;
+    setCoords({
+      top: openUp ? rect.top - 6 : rect.bottom + 6,
+      right: Math.max(8, window.innerWidth - rect.right),
+      openUp,
+    });
+  }, [open, items.length]);
 
   useEffect(() => {
     if (!open) return;
     const onMouseDown = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+      const target = e.target as Node;
+      if (
+        menuRef.current?.contains(target) ||
+        buttonRef.current?.contains(target)
+      ) {
+        return;
+      }
+      setOpen(false);
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") setOpen(false);
     };
+    const onScrollOrResize = () => setOpen(false);
+
     document.addEventListener("mousedown", onMouseDown);
     document.addEventListener("keydown", onKeyDown);
+    window.addEventListener("scroll", onScrollOrResize, true);
+    window.addEventListener("resize", onScrollOrResize);
     return () => {
       document.removeEventListener("mousedown", onMouseDown);
       document.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("scroll", onScrollOrResize, true);
+      window.removeEventListener("resize", onScrollOrResize);
     };
   }, [open]);
 
   return (
-    <div ref={ref} className="relative">
+    <div className="relative inline-block">
       <button
+        ref={buttonRef}
         type="button"
         aria-label={label}
         aria-haspopup="menu"
@@ -52,33 +86,43 @@ export function DriveMenu({ items, label = "More actions" }: DriveMenuProps) {
         </svg>
       </button>
 
-      {open ? (
-        <div
-          role="menu"
-          className="absolute right-0 top-full mt-1.5 z-40 min-w-[160px] rounded-[14px] border border-[var(--color-border-subtle)] bg-[#161616] p-1.5 shadow-2xl sl-slide-in"
-        >
-          {items.map((item) => (
-            <button
-              key={item.label}
-              type="button"
-              role="menuitem"
-              disabled={item.disabled}
-              onClick={(e) => {
-                e.stopPropagation();
-                setOpen(false);
-                item.onClick();
+      {open
+        ? createPortal(
+            <div
+              ref={menuRef}
+              role="menu"
+              style={{
+                position: "fixed",
+                top: coords.top,
+                right: coords.right,
+                transform: coords.openUp ? "translateY(-100%)" : undefined,
               }}
-              className={`w-full rounded-[10px] px-3 py-2 text-left text-xs font-medium transition-colors cursor-pointer disabled:opacity-40 ${
-                item.danger
-                  ? "text-[#FF5C5C] hover:bg-[#FF5C5C]/15"
-                  : "text-[#F2F2F2]/90 hover:bg-[#242424]"
-              }`}
+              className="z-50 min-w-[180px] rounded-[14px] border border-[var(--color-border-subtle)] bg-[#161616] p-1.5 shadow-2xl sl-slide-in"
             >
-              {item.label}
-            </button>
-          ))}
-        </div>
-      ) : null}
+              {items.map((item) => (
+                <button
+                  key={item.label}
+                  type="button"
+                  role="menuitem"
+                  disabled={item.disabled}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setOpen(false);
+                    item.onClick();
+                  }}
+                  className={`w-full rounded-[10px] px-3 py-2 text-left text-xs font-medium whitespace-nowrap transition-colors cursor-pointer disabled:opacity-40 ${
+                    item.danger
+                      ? "text-[#FF5C5C] hover:bg-[#FF5C5C]/15"
+                      : "text-[#F2F2F2]/90 hover:bg-[#242424]"
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>,
+            document.body,
+          )
+        : null}
     </div>
   );
 }
