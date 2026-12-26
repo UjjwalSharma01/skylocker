@@ -842,19 +842,33 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
             </div>
           </div>
 
-          {/* Vault status card */}
+          {/* Vault status card — glowing green when ON, glowing red when OFF */}
           <button
             type="button"
             onClick={() => setShowSettings(true)}
-            className="w-full rounded-[16px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] p-3.5 text-left space-y-1 hover:border-[#3A3A3A] transition-colors cursor-pointer"
+            className={`w-full rounded-[16px] border p-3.5 text-left space-y-1 transition-all cursor-pointer ${
+              encryptionEnabled && vaultPassphrase
+                ? "border-emerald-500/50 bg-emerald-500/10 shadow-[0_0_22px_rgba(16,185,129,0.22)]"
+                : "border-[#FF5C5C]/40 bg-[#FF5C5C]/8 shadow-[0_0_18px_rgba(255,92,92,0.16)]"
+            }`}
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-medium text-[var(--color-ink)]">Vault</span>
+              <span className="inline-flex items-center gap-2 text-xs font-medium text-[var(--color-ink)]">
+                <span
+                  aria-hidden="true"
+                  className={`h-2 w-2 rounded-full ${
+                    encryptionEnabled && vaultPassphrase
+                      ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]"
+                      : "bg-[#FF5C5C] shadow-[0_0_8px_rgba(255,92,92,0.85)]"
+                  }`}
+                />
+                <span>Vault</span>
+              </span>
               <span
-                className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
                   encryptionEnabled && vaultPassphrase
-                    ? "bg-emerald-500/15 text-emerald-300"
-                    : "bg-[#2A2A2A] text-[var(--color-muted)]"
+                    ? "bg-emerald-500/20 text-emerald-300"
+                    : "bg-[#FF5C5C]/20 text-[#FF8A8A]"
                 }`}
               >
                 {encryptionEnabled && vaultPassphrase ? "ON" : "OFF"}
@@ -863,7 +877,9 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
             <p className="text-[11px] text-[var(--color-muted)]">
               {encryptionEnabled && vaultPassphrase
                 ? "Encrypting uploads in browser."
-                : "Optional passphrase encryption."}
+                : encryptionEnabled
+                  ? "Enter password in Settings."
+                  : "Optional passphrase encryption."}
             </p>
           </button>
         </div>
@@ -1078,9 +1094,21 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
                 <button
                   type="button"
                   onClick={() => setShowSettings(true)}
-                  className="rounded-full bg-[#0B0B0B]/60 border border-[#2A2A2A] px-3 py-1 text-[#FFD59A] hover:border-[#FFD59A]/50 transition-colors cursor-pointer"
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-medium transition-all cursor-pointer ${
+                    encryptionEnabled && vaultPassphrase
+                      ? "bg-emerald-500/15 border-emerald-500/50 text-emerald-300 shadow-[0_0_14px_rgba(16,185,129,0.28)]"
+                      : "bg-[#FF5C5C]/12 border-[#FF5C5C]/40 text-[#FF8A8A] shadow-[0_0_12px_rgba(255,92,92,0.18)]"
+                  }`}
                 >
-                  Vault: {encryptionEnabled && vaultPassphrase ? "ON" : "OFF"}
+                  <span
+                    aria-hidden="true"
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      encryptionEnabled && vaultPassphrase
+                        ? "bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.9)]"
+                        : "bg-[#FF5C5C] shadow-[0_0_6px_rgba(255,92,92,0.85)]"
+                    }`}
+                  />
+                  <span>Vault: {encryptionEnabled && vaultPassphrase ? "ON" : "OFF"}</span>
                 </button>
               </div>
             </div>
