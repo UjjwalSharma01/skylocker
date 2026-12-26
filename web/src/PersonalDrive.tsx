@@ -781,14 +781,6 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
             >
               <span>No folder</span>
             </button>
-            <button
-              type="button"
-              onClick={() => void loadFiles()}
-              disabled={loading}
-              className="w-full flex items-center justify-between rounded-[12px] px-3 py-2 font-medium text-[var(--color-muted)] hover:bg-[#222222] hover:text-[var(--color-ink)] transition-colors cursor-pointer"
-            >
-              <span>Refresh</span>
-            </button>
           </nav>
 
           {/* Folders */}
@@ -968,9 +960,21 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
                 type="button"
                 onClick={() => void loadFiles()}
                 disabled={loading}
-                className="lg:hidden rounded-[14px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] px-3.5 py-2.5 text-sm font-medium text-[var(--color-ink)]"
+                aria-label="Refresh files"
+                title="Refresh files"
+                className="inline-flex h-10 w-10 items-center justify-center rounded-[14px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] text-[var(--color-muted)] hover:text-[var(--color-ink)] hover:bg-[#222222] disabled:opacity-50 transition-colors cursor-pointer"
               >
-                Refresh
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.9"
+                  className={`h-4 w-4 ${loading ? "animate-spin" : ""}`}
+                  aria-hidden="true"
+                >
+                  <path d="M21 12a9 9 0 1 1-2.64-6.36L21 8" strokeLinecap="round" strokeLinejoin="round" />
+                  <path d="M21 3v5h-5" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
               </button>
               <input
                 ref={fileInputRef}
