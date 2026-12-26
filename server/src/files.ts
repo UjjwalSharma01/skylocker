@@ -345,6 +345,45 @@ async function runTelegramSaveJob(
   }
 }
 
+function getSafePreviewMime(name: string, detectedMime: string | null): string | null {
+  const mime = (detectedMime || "").toLowerCase();
+  const safeDirect = new Set([
+    "image/jpeg",
+    "image/png",
+    "image/gif",
+    "image/webp",
+    "video/mp4",
+    "video/webm",
+    "audio/mpeg",
+    "application/pdf",
+  ]);
+  if (safeDirect.has(mime)) return mime;
+
+  const ext = name.includes(".") ? name.split(".").pop()!.toLowerCase() : "";
+  const byExt: Record<string, string> = {
+    jpg: "image/jpeg",
+    jpeg: "image/jpeg",
+    png: "image/png",
+    gif: "image/gif",
+    webp: "image/webp",
+    mp4: "video/mp4",
+    webm: "video/webm",
+    mov: "video/mp4",
+    mp3: "audio/mpeg",
+    wav: "audio/wav",
+    ogg: "audio/ogg",
+    m4a: "audio/mp4",
+    flac: "audio/flac",
+    pdf: "application/pdf",
+    txt: "text/plain; charset=utf-8",
+    md: "text/plain; charset=utf-8",
+    csv: "text/plain; charset=utf-8",
+    json: "text/plain; charset=utf-8",
+    log: "text/plain; charset=utf-8",
+  };
+  return byExt[ext] ?? null;
+}
+
 export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
   const router = express.Router();
   const auth = requireAuth(db);
@@ -1068,6 +1107,75 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
       row.file_id,
     );
     res.json({ ok: true });
+  });
+
+  // Safe inline preview endpoint (images, video, audio, PDF, plain text only — never HTML/SVG).
+  router.get("/files/:id/preview", auth, async (req, res) => {
+    const user = req.user!;
+    const fileId = Number(req.params.id);
+    if (!Number.isInteger(fileId) || fileId <= 0) {
+      res.status(400).json({ error: "Invalid file ID." });
+      return;
+    }
+
+    const fileRow = db
+      .prepare(
+        `SELECT f.id, f.name, f.mime_type AS mimeType, SUM(p.size) AS size
+         FROM files f
+         JOIN parts p ON p.file_id = f.id
+         WHERE f.id = ? AND f.user_id = ? AND f.status = 'saved'
+         GROUP BY f.id`,
+      )
+      .get(fileId, user.id) as
+      | { id: number; name: string; mimeType: string | null; size: number }
+      | undefined;
+
+    if (!fileRow) {
+      res.status(404).json({ error: "File not found." });
+      return;
+    }
+
+    const safeMime = getSafePreviewMime(fileRow.name, fileRow.mimeType);
+    if (!safeMime) {
+      res.status(415).json({ error: "Preview is not available for this file type." });
+      return;
+    }
+
+    const part = db
+      .prepare(
+        `SELECT main_message_id, backup_message_id
+         FROM parts
+         WHERE file_id = ?
+         ORDER BY "index" ASC
+         LIMIT 1`,
+      )
+      .get(fileId) as { main_message_id: number; backup_message_id: number } | undefined;
+
+    if (!part) {
+      res.status(404).json({ error: "File data is missing." });
+      return;
+    }
+
+    const totalSize = Number(fileRow.size);
+    const parsedRange = parseSingleRange(req.headers.range, totalSize);
+    if (parsedRange === "invalid") {
+      res.setHeader("Content-Range", `bytes */${totalSize}`);
+      res.status(416).end();
+      return;
+    }
+
+    await streamTelegramFile({
+      req,
+      res,
+      config,
+      fileName: fileRow.name,
+      totalSize,
+      part,
+      parsedRange,
+      inline: true,
+      contentType: safeMime,
+      cacheControl: safeMime.startsWith("image/") ? "private, max-age=3600" : "no-store",
+    });
   });
 
   // Authenticated streaming download with HTTP Range support.

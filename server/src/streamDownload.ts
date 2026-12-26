@@ -58,9 +58,24 @@ export async function streamTelegramFile(options: {
   totalSize: number;
   part: PartRef;
   parsedRange: { start: number; end: number } | null;
+  inline?: boolean;
+  contentType?: string;
+  cacheControl?: string;
   onBeforeStream?: () => void;
 }): Promise<void> {
-  const { req, res, config, fileName, totalSize, part, parsedRange, onBeforeStream } = options;
+  const {
+    req,
+    res,
+    config,
+    fileName,
+    totalSize,
+    part,
+    parsedRange,
+    inline = false,
+    contentType = "application/octet-stream",
+    cacheControl = "no-store",
+    onBeforeStream,
+  } = options;
 
   const abortController = new AbortController();
   req.on("close", () => {
@@ -92,11 +107,19 @@ export async function streamTelegramFile(options: {
     const contentLength = end - start + 1;
 
     res.setHeader("Accept-Ranges", "bytes");
-    res.setHeader("Content-Type", "application/octet-stream");
+    res.setHeader("Content-Type", contentType);
     res.setHeader("Content-Length", String(contentLength));
-    res.setHeader("Content-Disposition", formatContentDisposition(fileName));
+    res.setHeader(
+      "Content-Disposition",
+      inline
+        ? formatContentDisposition(fileName).replace(/^attachment;/, "inline;")
+        : formatContentDisposition(fileName),
+    );
     res.setHeader("X-Content-Type-Options", "nosniff");
-    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("Cache-Control", cacheControl);
+    if (inline) {
+      res.setHeader("Content-Security-Policy", "sandbox");
+    }
 
     if (parsedRange) {
       res.status(206);

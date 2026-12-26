@@ -35,6 +35,7 @@ import {
   type UploadStage,
   type UserProfile,
 } from "./api.ts";
+import PreviewModal, { getPreviewKind } from "./PreviewModal.tsx";
 
 interface DriveProps {
   user: UserProfile;
@@ -123,6 +124,7 @@ export default function Drive({ user, onLogout, onOpenAdmin, loggingOut }: Drive
   const [viewMode, setViewMode] = useState<ViewMode>("list");
   const [isDragging, setIsDragging] = useState(false);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [previewFile, setPreviewFile] = useState<FileItem | null>(null);
   const [activity, setActivity] = useState<ActivityItem[]>([]);
   const [showActivity, setShowActivity] = useState(false);
 
@@ -555,6 +557,23 @@ export default function Drive({ user, onLogout, onOpenAdmin, loggingOut }: Drive
     setSelectedIds((prev) =>
       prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
     );
+  }
+
+  async function handleBulkMove(targetValue: string) {
+    if (selectedIds.length === 0) return;
+    const folderId = targetValue === "__root__" ? null : Number(targetValue);
+    setError(null);
+    setNotice(null);
+    setBusyId(-1);
+    try {
+      await Promise.all(selectedIds.map((id) => moveFile(id, folderId)));
+      setNotice(`Moved ${selectedIds.length} file(s).`);
+      await refresh(selectedFolder);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not move selected files.");
+    } finally {
+      setBusyId(null);
+    }
   }
 
   async function handleBulkAction() {
@@ -1132,11 +1151,33 @@ export default function Drive({ user, onLogout, onOpenAdmin, loggingOut }: Drive
         ) : null}
 
         {selectedIds.length > 0 ? (
-          <section className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 flex items-center justify-between gap-3 text-xs">
+          <section className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
             <span className="font-medium text-slate-800">
               {selectedIds.length} selected
             </span>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {!isTrashView ? (
+                <select
+                  aria-label="Move selected files to folder"
+                  defaultValue=""
+                  disabled={busyId !== null}
+                  onChange={(e) => {
+                    if (!e.target.value) return;
+                    const v = e.target.value;
+                    e.target.value = "";
+                    void handleBulkMove(v);
+                  }}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-medium text-slate-700 disabled:opacity-60"
+                >
+                  <option value="">Move to folder...</option>
+                  <option value="__root__">No folder</option>
+                  {folders.map((folder) => (
+                    <option key={folder.id} value={String(folder.id)}>
+                      {folder.name}
+                    </option>
+                  ))}
+                </select>
+              ) : null}
               <button
                 type="button"
                 disabled={busyId !== null}
@@ -1181,77 +1222,125 @@ export default function Drive({ user, onLogout, onOpenAdmin, loggingOut }: Drive
             </div>
           ) : viewMode === "grid" ? (
             <div className="p-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {visibleFiles.map((file) => (
+              {visibleFiles.map((file) => {
+                const previewKind = !isTrashView ? getPreviewKind(file) : null;
+                return (
                 <div
                   key={file.id}
-                  className="rounded-xl border border-slate-200 bg-slate-50/50 p-4 flex flex-col justify-between gap-3"
+                  className="rounded-xl border border-slate-200 bg-slate-50/50 overflow-hidden flex flex-col justify-between"
                 >
-                  <div className="space-y-1 min-w-0">
-                    <p className="font-medium text-sm text-slate-900 truncate" title={file.name}>
-                      {file.name}
-                    </p>
-                    <p className="text-xs text-slate-500">
-                      {formatSize(file.size)} · {formatDate(file.createdAt)}
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {isTrashView ? (
-                      <>
-                        <button
-                          type="button"
-                          disabled={busyId === file.id}
-                          onClick={() => void handleRestoreFile(file)}
-                          className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-800 hover:bg-slate-100 cursor-pointer"
-                        >
-                          Restore
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busyId === file.id}
-                          onClick={() => void handleDeleteFileForever(file)}
-                          className="rounded-lg border border-red-200 bg-white px-2.5 py-1 text-xs font-medium text-red-700 hover:bg-red-50 cursor-pointer"
-                        >
-                          Delete forever
-                        </button>
-                      </>
-                    ) : (
-                      <>
-                        <button
-                          type="button"
-                          disabled={download !== null}
-                          onClick={() => void handleDownloadFile(file)}
-                          className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-800 hover:bg-slate-100 cursor-pointer"
-                        >
-                          Download
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void openSharePanel(file)}
-                          className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-800 hover:bg-slate-100 cursor-pointer"
-                        >
-                          Share
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busyId === file.id}
-                          onClick={() => void handleRenameFile(file)}
-                          className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-800 hover:bg-slate-100 cursor-pointer"
-                        >
-                          Rename
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busyId === file.id}
-                          onClick={() => void handleTrashFile(file)}
-                          className="rounded-lg border border-red-200 bg-white px-2.5 py-1 text-xs font-medium text-red-700 hover:bg-red-50 cursor-pointer"
-                        >
-                          Trash
-                        </button>
-                      </>
-                    )}
+                  {previewKind === "image" ? (
+                    <button
+                      type="button"
+                      onClick={() => setPreviewFile(file)}
+                      className="block w-full h-36 bg-slate-200 overflow-hidden cursor-pointer"
+                    >
+                      <img
+                        src={`/api/files/${file.id}/preview`}
+                        alt={file.name}
+                        loading="lazy"
+                        className="w-full h-full object-cover hover:scale-105 transition-transform"
+                      />
+                    </button>
+                  ) : null}
+                  <div className="p-4 flex flex-col justify-between gap-3 flex-1">
+                    <div className="flex items-start gap-2 min-w-0">
+                      <input
+                        type="checkbox"
+                        aria-label={`Select ${file.name}`}
+                        checked={selectedIds.includes(file.id)}
+                        onChange={() => toggleSelected(file.id)}
+                        className="mt-1 shrink-0"
+                      />
+                      <div className="space-y-1 min-w-0">
+                        {previewKind ? (
+                          <button
+                            type="button"
+                            onClick={() => setPreviewFile(file)}
+                            className="font-medium text-sm text-slate-900 hover:text-sky-700 truncate block max-w-full text-left cursor-pointer"
+                            title={file.name}
+                          >
+                            {file.name}
+                          </button>
+                        ) : (
+                          <p className="font-medium text-sm text-slate-900 truncate" title={file.name}>
+                            {file.name}
+                          </p>
+                        )}
+                        <p className="text-xs text-slate-500">
+                          {formatSize(file.size)} · {formatDate(file.createdAt)}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {isTrashView ? (
+                        <>
+                          <button
+                            type="button"
+                            disabled={busyId === file.id}
+                            onClick={() => void handleRestoreFile(file)}
+                            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-800 hover:bg-slate-100 cursor-pointer"
+                          >
+                            Restore
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyId === file.id}
+                            onClick={() => void handleDeleteFileForever(file)}
+                            className="rounded-lg border border-red-200 bg-white px-2.5 py-1 text-xs font-medium text-red-700 hover:bg-red-50 cursor-pointer"
+                          >
+                            Delete forever
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          {previewKind ? (
+                            <button
+                              type="button"
+                              onClick={() => setPreviewFile(file)}
+                              className="rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1 text-xs font-medium text-sky-900 hover:bg-sky-100 cursor-pointer"
+                            >
+                              Preview
+                            </button>
+                          ) : null}
+                          <button
+                            type="button"
+                            disabled={download !== null}
+                            onClick={() => void handleDownloadFile(file)}
+                            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-800 hover:bg-slate-100 cursor-pointer"
+                          >
+                            Download
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void openSharePanel(file)}
+                            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-800 hover:bg-slate-100 cursor-pointer"
+                          >
+                            Share
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyId === file.id}
+                            onClick={() => void handleRenameFile(file)}
+                            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-800 hover:bg-slate-100 cursor-pointer"
+                          >
+                            Rename
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyId === file.id}
+                            onClick={() => void handleTrashFile(file)}
+                            className="rounded-lg border border-red-200 bg-white px-2.5 py-1 text-xs font-medium text-red-700 hover:bg-red-50 cursor-pointer"
+                          >
+                            Trash
+                          </button>
+                        </>
+                      )}
+                    </div>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           ) : (
             <div className="overflow-x-auto">
@@ -1294,7 +1383,18 @@ export default function Drive({ user, onLogout, onOpenAdmin, loggingOut }: Drive
                         />
                       </td>
                       <td className="px-4 py-3 font-medium text-slate-900 max-w-[180px] sm:max-w-[260px] truncate">
-                        {file.name}
+                        {!isTrashView && getPreviewKind(file) ? (
+                          <button
+                            type="button"
+                            onClick={() => setPreviewFile(file)}
+                            className="hover:text-sky-700 truncate max-w-full text-left cursor-pointer"
+                            title={file.name}
+                          >
+                            {file.name}
+                          </button>
+                        ) : (
+                          file.name
+                        )}
                       </td>
                       <td className="px-4 py-3 text-slate-600 whitespace-nowrap">
                         {formatSize(file.size)}
@@ -1420,6 +1520,17 @@ export default function Drive({ user, onLogout, onOpenAdmin, loggingOut }: Drive
           SkyLocker uses the Telegram API and is not affiliated with Telegram.
         </div>
       </footer>
+
+      {previewFile ? (
+        <PreviewModal
+          file={previewFile}
+          onClose={() => setPreviewFile(null)}
+          onDownload={(f) => {
+            setPreviewFile(null);
+            void handleDownloadFile(f);
+          }}
+        />
+      ) : null}
     </div>
   );
 }
