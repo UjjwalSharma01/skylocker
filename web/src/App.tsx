@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { lazy, Suspense, useEffect, useState, type FormEvent } from "react";
 import {
   fetchCurrentUser,
   logIn,
@@ -12,8 +12,10 @@ import SharePage from "./SharePage.tsx";
 import PersonalLogin from "./PersonalLogin.tsx";
 import PersonalDrive from "./PersonalDrive.tsx";
 
+const Landing = lazy(() => import("./Landing.tsx"));
+
 type AuthTab = "login" | "signup";
-type Mode = "cloud" | "personal-login" | "personal-drive";
+type Mode = "landing" | "cloud" | "personal-login" | "personal-drive";
 
 export default function App() {
   const shareMatch = /^\/s\/([A-Za-z0-9_-]{32,})$/.exec(window.location.pathname);
@@ -25,7 +27,7 @@ export default function App() {
 }
 
 function MainApp() {
-  const [mode, setMode] = useState<Mode>("cloud");
+  const [mode, setMode] = useState<Mode>("landing");
   const [user, setUser] = useState<UserProfile | null>(null);
   const [checkingSession, setCheckingSession] = useState(true);
   const [resumingPersonal, setResumingPersonal] = useState(false);
@@ -135,8 +137,8 @@ function MainApp() {
 
   if (checkingSession) {
     return (
-      <div className="min-h-screen bg-slate-50 text-slate-600 flex items-center justify-center px-5">
-        <p className="text-sm">Loading SkyLocker...</p>
+      <div className="min-h-screen bg-[#0B0B0B] text-[#9A9A9A] flex items-center justify-center px-5">
+        <p className="text-sm">Opening your locker</p>
       </div>
     );
   }
@@ -158,6 +160,20 @@ function MainApp() {
         onOpenAdmin={user.role === "owner" ? () => setShowAdmin(true) : undefined}
         loggingOut={submitting}
       />
+    );
+  }
+
+  if (mode === "landing") {
+    return (
+      <Suspense
+        fallback={
+          <div className="min-h-screen bg-[#0B0B0B] text-[#9A9A9A] flex items-center justify-center px-5">
+            <p className="text-sm">Opening your locker</p>
+          </div>
+        }
+      >
+        <Landing onOpenLogin={() => setMode("cloud")} />
+      </Suspense>
     );
   }
 
