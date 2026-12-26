@@ -438,7 +438,7 @@ export default function Login({
                   : "text-[var(--color-muted)] hover:text-[var(--color-ink)]"
               }`}
             >
-              {CLOUD_ENABLED ? "SkyLocker Cloud" : "Email / Free Cloud"}
+              {CLOUD_ENABLED ? "SkyLocker Cloud" : "Email"}
             </button>
           </div>
 
@@ -884,7 +884,7 @@ export default function Login({
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-[var(--color-ink)]">
-                  Email / Free Cloud & share links
+                  Email & share links
                 </span>
                 <span className="shrink-0 rounded-full border border-[#FFB020]/30 bg-[#FFB020]/10 px-2 py-0.5 text-[10px] font-medium text-[#FFD59A]">
                   Under development
