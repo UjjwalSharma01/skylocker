@@ -65,6 +65,25 @@ function EyeIcon({ open }: { open: boolean }) {
 
 const CODE_BOX_COUNT = 5;
 
+const COUNTRY_CODES = [
+  { label: "IN +91", dial: "+91" },
+  { label: "US/CA +1", dial: "+1" },
+  { label: "UK +44", dial: "+44" },
+  { label: "AE +971", dial: "+971" },
+  { label: "DE +49", dial: "+49" },
+  { label: "FR +33", dial: "+33" },
+  { label: "AU +61", dial: "+61" },
+  { label: "SG +65", dial: "+65" },
+  { label: "JP +81", dial: "+81" },
+  { label: "BR +55", dial: "+55" },
+  { label: "ID +62", dial: "+62" },
+  { label: "PK +92", dial: "+92" },
+  { label: "BD +880", dial: "+880" },
+  { label: "NG +234", dial: "+234" },
+  { label: "ZA +27", dial: "+27" },
+  { label: "Other +", dial: "+" },
+];
+
 export default function Login({
   onBackToLanding,
   onCloudLogin,
@@ -87,6 +106,7 @@ export default function Login({
   const [showPassword, setShowPassword] = useState(false);
 
   // Telegram form state — phone number shown upfront; API ID/Hash collapsed below
+  const [countryCode, setCountryCode] = useState("+91");
   const [phoneNumber, setPhoneNumber] = useState("");
   const [showApiCreds, setShowApiCreds] = useState(false);
   const [apiId, setApiId] = useState("");
@@ -221,9 +241,16 @@ export default function Login({
     e.preventDefault();
     setError(null);
 
-    const cleanedPhone = phoneNumber.trim();
-    if (!cleanedPhone) {
-      showError("Enter your phone number with country code, e.g. +919876543210.");
+    const rawPhone = phoneNumber.trim();
+    if (!rawPhone) {
+      showError("Enter your phone number to receive a Telegram code.");
+      return;
+    }
+    const cleanedPhone = rawPhone.startsWith("+")
+      ? rawPhone.replace(/[\s()-]/g, "")
+      : `${countryCode}${rawPhone.replace(/[\s()-]/g, "")}`.replace(/^\+\+/, "+");
+    if (!/^\+\d{6,16}$/.test(cleanedPhone)) {
+      showError("Enter a valid phone number including country code (e.g. +15551234567).");
       return;
     }
 
@@ -291,10 +318,14 @@ export default function Login({
     }
   }
 
+  const hasThirdStep = promptKind === "password" || promptKind === "email";
+  const tgSteps = hasThirdStep
+    ? ["1. Phone", "2. OTP code", "3. 2FA"]
+    : ["1. Phone", "2. OTP code"];
   const tgStepIndex =
     promptKind === "code" || promptKind === "emailCode"
       ? 2
-      : promptKind === "password" || promptKind === "email"
+      : hasThirdStep
         ? 3
         : 1;
 
@@ -437,22 +468,33 @@ export default function Login({
                   onSubmit={submitPrompt}
                   className="space-y-4 sl-slide-in"
                 >
-                  {/* Step indicator inside same card */}
-                  {tgStepIndex > 0 ? (
-                    <div
-                      className="flex items-center gap-2 text-xs text-[var(--color-muted)]"
-                      aria-label={`Step ${tgStepIndex} of 3`}
-                    >
-                      {[1, 2, 3].map((step) => (
+                  {/* Dynamic step indicator (adds 3. 2FA only if Telegram asks for it) */}
+                  <div className="space-y-1.5" aria-label={`Step ${tgStepIndex} of ${tgSteps.length}`}>
+                    <div className="flex items-center gap-2">
+                      {tgSteps.map((label, idx) => (
                         <span
-                          key={step}
+                          key={label}
                           className={`h-1.5 flex-1 rounded-full transition-colors ${
-                            step <= tgStepIndex ? "bg-[#0A66F5]" : "bg-[#2A2A2A]"
+                            idx + 1 <= tgStepIndex ? "bg-[#0A66F5]" : "bg-[#2A2A2A]"
                           }`}
                         />
                       ))}
                     </div>
-                  ) : null}
+                    <div className="flex justify-between text-[11px] text-[var(--color-muted)]">
+                      {tgSteps.map((label, idx) => (
+                        <span
+                          key={label}
+                          className={
+                            idx + 1 === tgStepIndex
+                              ? "text-[var(--color-ink)] font-medium"
+                              : undefined
+                          }
+                        >
+                          {label}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
 
                   <div className="space-y-1.5">
                     <label htmlFor="tg-prompt" className="block text-sm font-medium text-[var(--color-ink)]">
@@ -548,17 +590,15 @@ export default function Login({
                 </form>
               ) : (
                 <form onSubmit={(e) => void startTelegramLogin(e)} className="space-y-4">
-                  {/* Step indicator right on the phone step */}
-                  <div className="space-y-1.5" aria-label="Step 1 of 3: Phone">
+                  {/* 2-step indicator by default (3. 2FA appears only if Telegram asks) */}
+                  <div className="space-y-1.5" aria-label="Step 1 of 2: Phone">
                     <div className="flex items-center gap-2">
                       <span className="h-1.5 flex-1 rounded-full bg-[#0A66F5]" />
-                      <span className="h-1.5 flex-1 rounded-full bg-[#2A2A2A]" />
                       <span className="h-1.5 flex-1 rounded-full bg-[#2A2A2A]" />
                     </div>
                     <div className="flex justify-between text-[11px] text-[var(--color-muted)]">
                       <span className="text-[var(--color-ink)] font-medium">1. Phone</span>
                       <span>2. OTP code</span>
-                      <span>3. 2FA</span>
                     </div>
                   </div>
 
@@ -566,20 +606,34 @@ export default function Login({
                     <label htmlFor="tg-phone" className="block text-sm font-medium text-[var(--color-ink)]">
                       Phone number
                     </label>
-                    <input
-                      id="tg-phone"
-                      name="phone"
-                      type="tel"
-                      inputMode="tel"
-                      required
-                      autoComplete="tel"
-                      value={phoneNumber}
-                      onChange={(e) => setPhoneNumber(e.target.value)}
-                      placeholder="+91 98765 43210"
-                      className="w-full rounded-[14px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] px-4 py-3 text-base text-[var(--color-ink)] placeholder:text-[var(--color-muted)]/70 focus:border-[#0A66F5] focus:outline-none transition-colors"
-                    />
+                    <div className="flex items-stretch gap-2">
+                      <select
+                        aria-label="Country code"
+                        value={countryCode}
+                        onChange={(e) => setCountryCode(e.target.value)}
+                        className="rounded-[14px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] px-3 py-3 text-sm text-[var(--color-ink)] focus:border-[#0A66F5] focus:outline-none shrink-0"
+                      >
+                        {COUNTRY_CODES.map((c) => (
+                          <option key={c.label} value={c.dial} className="bg-[#161616] text-[#F2F2F2]">
+                            {c.label}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        id="tg-phone"
+                        name="phone"
+                        type="tel"
+                        inputMode="tel"
+                        required
+                        autoComplete="tel-national"
+                        value={phoneNumber}
+                        onChange={(e) => setPhoneNumber(e.target.value)}
+                        placeholder={countryCode === "+" ? "+44 7700 900077" : "98765 43210"}
+                        className="w-full min-w-0 rounded-[14px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] px-4 py-3 text-base text-[var(--color-ink)] placeholder:text-[var(--color-muted)]/70 focus:border-[#0A66F5] focus:outline-none transition-colors"
+                      />
+                    </div>
                     <p className="text-xs text-[var(--color-muted)]">
-                      Include your country code. Telegram sends a one-time code, then asks for 2FA if enabled.
+                      Works worldwide. Pick a country code or type a full <span className="font-mono">+</span> number.
                     </p>
                   </div>
 
