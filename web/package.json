@@ -10,7 +10,8 @@
   },
   "dependencies": {
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "teleproto": "1.237.1"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.2.2",

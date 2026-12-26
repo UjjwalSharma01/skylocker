@@ -1,0 +1,512 @@
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type DragEvent,
+} from "react";
+import type { SavedFileItem } from "./telegram/files.ts";
+
+interface PersonalDriveProps {
+  onLoggedOut: () => void;
+}
+
+type SortMode = "newest" | "oldest" | "name" | "largest";
+
+function formatSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  if (bytes < 1024) return `${bytes} B`;
+  const kb = bytes / 1024;
+  if (kb < 1024) return `${kb.toFixed(1)} KB`;
+  const mb = kb / 1024;
+  if (mb < 1024) return `${mb.toFixed(1)} MB`;
+  return `${(mb / 1024).toFixed(2)} GB`;
+}
+
+function formatSpeedEta(bytesDone: number, totalBytes: number, startedAt: number): string {
+  const elapsedSec = (Date.now() - startedAt) / 1000;
+  if (elapsedSec < 0.4 || bytesDone <= 0) return "";
+  const bps = bytesDone / elapsedSec;
+  if (!Number.isFinite(bps) || bps <= 0) return "";
+  const etaSec = Math.round(Math.max(0, totalBytes - bytesDone) / bps);
+  const eta = etaSec < 60 ? `${etaSec}s` : `${Math.floor(etaSec / 60)}m ${etaSec % 60}s`;
+  return ` · ${formatSize(bps)}/s · ~${eta} left`;
+}
+
+export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
+  const [files, setFiles] = useState<SavedFileItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [sortMode, setSortMode] = useState<SortMode>("newest");
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [floodWaitSec, setFloodWaitSec] = useState<number>(0);
+  const [loggingOut, setLoggingOut] = useState(false);
+  const [isDragging, setIsDragging] = useState(false);
+
+  const [uploadState, setUploadState] = useState<{
+    name: string;
+    done: number;
+    total: number;
+    startedAt: number;
+  } | null>(null);
+
+  const [downloadState, setDownloadState] = useState<{
+    name: string;
+    done: number;
+    total: number;
+    streamedToDisk: boolean;
+    startedAt: number;
+  } | null>(null);
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const transferAbortRef = useRef<AbortController | null>(null);
+  const dragDepthRef = useRef(0);
+
+  const canStreamToDisk =
+    typeof (window as { showSaveFilePicker?: unknown }).showSaveFilePicker === "function";
+
+  const loadFiles = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const mod = await import("./telegram/files.ts");
+      const list = await mod.listSavedFiles((sec) => setFloodWaitSec(sec));
+      setFiles(list);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not read Saved Messages.");
+    } finally {
+      setFloodWaitSec(0);
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadFiles();
+  }, [loadFiles]);
+
+  const visibleFiles = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const filtered = q ? files.filter((f) => f.name.toLowerCase().includes(q)) : files;
+    const sorted = [...filtered];
+    if (sortMode === "oldest") sorted.sort((a, b) => a.date - b.date);
+    else if (sortMode === "name") sorted.sort((a, b) => a.name.localeCompare(b.name));
+    else if (sortMode === "largest") sorted.sort((a, b) => b.size - a.size);
+    else sorted.sort((a, b) => b.date - a.date);
+    return sorted;
+  }, [files, searchQuery, sortMode]);
+
+  const totalBytes = useMemo(
+    () => files.reduce((sum, f) => sum + f.size, 0),
+    [files],
+  );
+
+  async function startUpload(file: File) {
+    if (uploadState || downloadState) return;
+    setError(null);
+    setNotice(null);
+
+    if (file.size <= 0) {
+      setError("Empty files cannot be uploaded.");
+      return;
+    }
+
+    const controller = new AbortController();
+    transferAbortRef.current = controller;
+    const startedAt = Date.now();
+    setUploadState({ name: file.name, done: 0, total: file.size, startedAt });
+
+    try {
+      const mod = await import("./telegram/files.ts");
+      await mod.uploadSavedFile(file, {
+        signal: controller.signal,
+        onProgress: (done, total) => setUploadState({ name: file.name, done, total, startedAt }),
+        onFloodWait: (sec) => setFloodWaitSec(sec),
+      });
+      setNotice(`Uploaded "${file.name}" to your Saved Messages (#skylocker).`);
+      await loadFiles();
+    } catch (err) {
+      if (controller.signal.aborted || (err instanceof DOMException && err.name === "AbortError")) {
+        setNotice("Upload canceled.");
+      } else {
+        setError(err instanceof Error ? err.message : "Upload failed.");
+      }
+    } finally {
+      setFloodWaitSec(0);
+      transferAbortRef.current = null;
+      setUploadState(null);
+    }
+  }
+
+  function handleFilePick(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (file) void startUpload(file);
+  }
+
+  async function handleDownload(item: SavedFileItem) {
+    if (uploadState || downloadState) return;
+    setError(null);
+    setNotice(null);
+
+    const controller = new AbortController();
+    transferAbortRef.current = controller;
+    const startedAt = Date.now();
+    setDownloadState({
+      name: item.name,
+      done: 0,
+      total: item.size,
+      streamedToDisk: canStreamToDisk,
+      startedAt,
+    });
+
+    try {
+      const mod = await import("./telegram/files.ts");
+      const res = await mod.downloadSavedFile(item, {
+        signal: controller.signal,
+        onProgress: (done, total, streamedToDisk) =>
+          setDownloadState({ name: item.name, done, total, streamedToDisk, startedAt }),
+        onFloodWait: (sec) => setFloodWaitSec(sec),
+      });
+      setNotice(
+        res.streamedToDisk
+          ? `Downloaded "${item.name}" straight to disk.`
+          : `Downloaded "${item.name}".`,
+      );
+    } catch (err) {
+      if (controller.signal.aborted || (err instanceof DOMException && err.name === "AbortError")) {
+        setNotice("Download canceled.");
+      } else {
+        setError(err instanceof Error ? err.message : "Download failed.");
+      }
+    } finally {
+      setFloodWaitSec(0);
+      transferAbortRef.current = null;
+      setDownloadState(null);
+    }
+  }
+
+  async function handleDelete(item: SavedFileItem) {
+    const ok = window.confirm(
+      `Delete "${item.name}" from your Saved Messages?\n\nOnly this #skylocker message will be removed.`,
+    );
+    if (!ok) return;
+    setError(null);
+    setNotice(null);
+    try {
+      const mod = await import("./telegram/files.ts");
+      await mod.deleteSavedFile(item, (sec) => setFloodWaitSec(sec));
+      setNotice(`Deleted "${item.name}" from Saved Messages.`);
+      await loadFiles();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not delete file.");
+    } finally {
+      setFloodWaitSec(0);
+    }
+  }
+
+  async function handleLogout() {
+    setLoggingOut(true);
+    try {
+      const auth = await import("./telegram/auth.ts");
+      await auth.logOutBrowser();
+      onLoggedOut();
+    } finally {
+      setLoggingOut(false);
+    }
+  }
+
+  function handleDragEnter(event: DragEvent<HTMLElement>) {
+    if (!event.dataTransfer.types.includes("Files")) return;
+    event.preventDefault();
+    dragDepthRef.current++;
+    setIsDragging(true);
+  }
+  function handleDragOver(event: DragEvent<HTMLElement>) {
+    if (!event.dataTransfer.types.includes("Files")) return;
+    event.preventDefault();
+  }
+  function handleDragLeave(event: DragEvent<HTMLElement>) {
+    if (!event.dataTransfer.types.includes("Files")) return;
+    event.preventDefault();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) setIsDragging(false);
+  }
+  function handleDrop(event: DragEvent<HTMLElement>) {
+    event.preventDefault();
+    dragDepthRef.current = 0;
+    setIsDragging(false);
+    const file = event.dataTransfer.files?.[0];
+    if (file) void startUpload(file);
+  }
+
+  const uploadPct =
+    uploadState && uploadState.total > 0
+      ? Math.min(100, Math.round((uploadState.done / uploadState.total) * 100))
+      : 0;
+  const downloadPct =
+    downloadState && downloadState.total > 0
+      ? Math.min(100, Math.round((downloadState.done / downloadState.total) * 100))
+      : 0;
+
+  return (
+    <div
+      className="min-h-screen bg-slate-50 text-slate-900 flex flex-col"
+      onDragEnter={handleDragEnter}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+    >
+      {isDragging ? (
+        <div className="fixed inset-0 z-50 bg-sky-900/30 backdrop-blur-[1px] flex items-center justify-center p-6 pointer-events-none">
+          <div className="rounded-2xl border-2 border-dashed border-sky-500 bg-white px-10 py-8 text-center shadow-lg">
+            <p className="text-lg font-semibold text-slate-950">Drop file to save in Saved Messages</p>
+            <p className="text-xs text-slate-600 mt-1">
+              Uploads straight from your browser · tagged #skylocker
+            </p>
+          </div>
+        </div>
+      ) : null}
+
+      <header className="border-b border-slate-200 bg-white">
+        <div className="max-w-5xl mx-auto px-5 py-4 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-2.5">
+            <span className="font-semibold tracking-tight text-lg text-slate-950">
+              SkyLocker
+            </span>
+            <span className="rounded-full bg-sky-50 border border-sky-200 px-2.5 py-0.5 text-[11px] font-medium text-sky-800">
+              Personal · Saved Messages
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void loadFiles()}
+              disabled={loading}
+              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+            >
+              Refresh
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleLogout()}
+              disabled={loggingOut}
+              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60 cursor-pointer"
+            >
+              {loggingOut ? "Logging out..." : "Log out"}
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="flex-1 max-w-5xl w-full mx-auto px-5 py-8 space-y-5">
+        {!canStreamToDisk ? (
+          <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900 leading-relaxed">
+            <strong>Mobile / browser note:</strong> This browser cannot stream
+            downloads straight to disk (desktop Chrome/Edge/Brave can). Large
+            downloads are held in memory until finished — please{" "}
+            <strong>keep this tab open and don&rsquo;t lock your screen</strong>{" "}
+            during big uploads or downloads.
+          </div>
+        ) : null}
+
+        <section className="rounded-xl border border-slate-200 bg-white p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <h1 className="text-lg font-semibold text-slate-950">
+              Your Saved Messages (<code className="font-mono text-sm">#skylocker</code>)
+            </h1>
+            <p className="text-xs text-slate-600">
+              {files.length} file(s) · {formatSize(totalBytes)} · Zero server
+              storage. To share a file, download it or forward it in Telegram.
+            </p>
+          </div>
+          <div className="shrink-0">
+            <input
+              ref={fileInputRef}
+              type="file"
+              className="sr-only"
+              onChange={handleFilePick}
+              disabled={uploadState !== null || downloadState !== null}
+            />
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={uploadState !== null || downloadState !== null}
+              className="w-full sm:w-auto rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-60 cursor-pointer"
+            >
+              Upload file
+            </button>
+          </div>
+        </section>
+
+        {floodWaitSec > 0 ? (
+          <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950">
+            Telegram asked to slow down — waiting <strong>{floodWaitSec}s</strong> automatically...
+          </div>
+        ) : null}
+
+        {uploadState ? (
+          <section className="rounded-xl border border-sky-200 bg-sky-50 p-4 space-y-2">
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-sky-950 truncate">
+                  Uploading {uploadState.name}
+                </p>
+                <p className="text-xs text-sky-800">
+                  {formatSize(uploadState.done)} / {formatSize(uploadState.total)} ({uploadPct}%)
+                  {formatSpeedEta(uploadState.done, uploadState.total, uploadState.startedAt)}
+                  {" · Keep this tab open"}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => transferAbortRef.current?.abort()}
+                className="rounded-lg border border-sky-300 bg-white px-3 py-1 text-xs font-medium text-sky-900 cursor-pointer"
+              >
+                Cancel
+              </button>
+            </div>
+            <div className="h-2 w-full rounded-full bg-sky-100 overflow-hidden">
+              <div className="h-full bg-sky-600 transition-all" style={{ width: `${uploadPct}%` }} />
+            </div>
+          </section>
+        ) : null}
+
+        {downloadState ? (
+          <section className="rounded-xl border border-indigo-200 bg-indigo-50 p-4 space-y-2">
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-indigo-950 truncate">
+                  Downloading {downloadState.name}
+                </p>
+                <p className="text-xs text-indigo-800">
+                  {formatSize(downloadState.done)} / {formatSize(downloadState.total)} ({downloadPct}%)
+                  {formatSpeedEta(downloadState.done, downloadState.total, downloadState.startedAt)}
+                  {downloadState.streamedToDisk
+                    ? " · streaming to disk"
+                    : " · in memory (keep tab open)"}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => transferAbortRef.current?.abort()}
+                className="rounded-lg border border-indigo-300 bg-white px-3 py-1 text-xs font-medium text-indigo-900 cursor-pointer"
+              >
+                Cancel
+              </button>
+            </div>
+            <div className="h-2 w-full rounded-full bg-indigo-100 overflow-hidden">
+              <div className="h-full bg-indigo-600 transition-all" style={{ width: `${downloadPct}%` }} />
+            </div>
+          </section>
+        ) : null}
+
+        {notice ? (
+          <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
+            {notice}
+          </div>
+        ) : null}
+
+        {error ? (
+          <div
+            role="alert"
+            className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
+          >
+            {error}
+          </div>
+        ) : null}
+
+        <section className="flex flex-wrap items-center gap-2.5">
+          <input
+            type="search"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search Saved Messages files..."
+            className="flex-1 min-w-[180px] rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm"
+          />
+          <select
+            aria-label="Sort files"
+            value={sortMode}
+            onChange={(e) => setSortMode(e.target.value as SortMode)}
+            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700"
+          >
+            <option value="newest">Newest</option>
+            <option value="oldest">Oldest</option>
+            <option value="name">Name A–Z</option>
+            <option value="largest">Largest</option>
+          </select>
+        </section>
+
+        <section className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+          {loading ? (
+            <div className="p-8 text-center text-sm text-slate-500">
+              Reading #skylocker files from Saved Messages...
+            </div>
+          ) : visibleFiles.length === 0 ? (
+            <div className="p-8 text-center space-y-1">
+              <p className="text-sm font-medium text-slate-800">
+                No #skylocker files yet
+              </p>
+              <p className="text-xs text-slate-500">
+                Upload a file above — it goes directly to your Telegram Saved Messages.
+              </p>
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-sm">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50 text-xs font-medium text-slate-600">
+                    <th className="px-4 py-3">Name</th>
+                    <th className="px-4 py-3 whitespace-nowrap">Size</th>
+                    <th className="px-4 py-3 whitespace-nowrap hidden sm:table-cell">Saved</th>
+                    <th className="px-4 py-3 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {visibleFiles.map((item) => (
+                    <tr key={item.id} className="hover:bg-slate-50">
+                      <td className="px-4 py-3 font-medium text-slate-900 max-w-[200px] sm:max-w-[340px] truncate">
+                        {item.name}
+                      </td>
+                      <td className="px-4 py-3 text-slate-600 whitespace-nowrap">
+                        {formatSize(item.size)}
+                      </td>
+                      <td className="px-4 py-3 text-slate-500 whitespace-nowrap hidden sm:table-cell">
+                        {new Date(item.date).toLocaleString()}
+                      </td>
+                      <td className="px-4 py-3 text-right whitespace-nowrap space-x-2">
+                        <button
+                          type="button"
+                          disabled={uploadState !== null || downloadState !== null}
+                          onClick={() => void handleDownload(item)}
+                          className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-100 disabled:opacity-60 cursor-pointer"
+                        >
+                          Download
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleDelete(item)}
+                          className="rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50 cursor-pointer"
+                        >
+                          Delete
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      </main>
+
+      <footer className="border-t border-slate-200 bg-white">
+        <div className="max-w-5xl mx-auto px-5 py-4 text-xs text-slate-500">
+          SkyLocker uses the Telegram API and is not affiliated with Telegram. Personal mode stores your session in this browser only.
+        </div>
+      </footer>
+    </div>
+  );
+}
