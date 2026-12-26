@@ -9,12 +9,18 @@ import {
 } from "react";
 import type { SavedFileItem } from "./telegram/files.ts";
 import { PromptModal, type PromptModalState } from "./ui/PromptModal.tsx";
+import { FileIcon } from "./ui/FileIcon.tsx";
+import { EmptyState } from "./ui/EmptyState.tsx";
+import { DriveMenu, type DriveMenuItem } from "./ui/DriveMenu.tsx";
+import { RollText } from "./ui/RollText.tsx";
+import { SettingsSheet } from "./ui/SettingsSheet.tsx";
 
 interface PersonalDriveProps {
   onLoggedOut: () => void;
 }
 
 type SortMode = "newest" | "oldest" | "name" | "largest";
+type ViewMode = "list" | "grid";
 
 function formatSize(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
@@ -53,13 +59,13 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
   const [sortMode, setSortMode] = useState<SortMode>("newest");
+  const [viewMode, setViewMode] = useState<ViewMode>("list");
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [floodWaitSec, setFloodWaitSec] = useState<number>(0);
   const [loggingOut, setLoggingOut] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [vaultPassphrase, setVaultPassphrase] = useState("");
-  const [showVaultKey, setShowVaultKey] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [encryptionEnabled, setEncryptionEnabled] = useState(false);
   const [modal, setModal] = useState<PromptModalState | null>(null);
@@ -89,11 +95,24 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
   } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const transferAbortRef = useRef<AbortController | null>(null);
   const dragDepthRef = useRef(0);
 
   const canStreamToDisk =
     typeof (window as { showSaveFilePicker?: unknown }).showSaveFilePicker === "function";
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      e.preventDefault();
+      searchInputRef.current?.focus();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   const loadFiles = useCallback(async () => {
     setLoading(true);
@@ -134,7 +153,8 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
     const initialKind = item.encrypted ? "image" : getPersonalPreviewKind(item.name);
     if (!initialKind) return;
     if (item.encrypted && !vaultPassphrase) {
-      setError("Enter your Vault passphrase above to preview this encrypted file.");
+      setShowSettings(true);
+      setError("Enter your Vault passphrase in Settings to open this encrypted file.");
       return;
     }
     setPreview({
@@ -230,8 +250,8 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
       });
       setNotice(
         res.encrypted
-          ? `Encrypted (AES-256-GCM) & uploaded "${file.name}" to Saved Messages.`
-          : `Uploaded "${file.name}" to your Saved Messages (#skylocker).`,
+          ? `Encrypted with Vault & uploaded "${file.name}".`
+          : `Uploaded "${file.name}" to Saved Messages.`,
       );
       await loadFiles();
     } catch (err) {
@@ -350,11 +370,31 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
     if (dragDepthRef.current === 0) setIsDragging(false);
   }
   function handleDrop(event: DragEvent<HTMLElement>) {
+    if (!event.dataTransfer.types.includes("Files")) return;
     event.preventDefault();
     dragDepthRef.current = 0;
     setIsDragging(false);
     const file = event.dataTransfer.files?.[0];
     if (file) void startUpload(file);
+  }
+
+  function buildMenuItems(item: SavedFileItem): DriveMenuItem[] {
+    const items: DriveMenuItem[] = [];
+    const previewKind = item.encrypted ? "encrypted" : getPersonalPreviewKind(item.name);
+    if (previewKind) {
+      items.push({ label: "Preview", onClick: () => void openPreview(item) });
+    }
+    items.push({
+      label: "Download",
+      onClick: () => void handleDownload(item),
+      disabled: uploadState !== null || downloadState !== null,
+    });
+    items.push({
+      label: "Delete",
+      onClick: () => handleDelete(item),
+      danger: true,
+    });
+    return items;
   }
 
   const uploadPct =
@@ -368,266 +408,358 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
 
   return (
     <div
-      className="min-h-screen bg-slate-50 text-slate-900 flex flex-col"
+      className="min-h-screen bg-[var(--color-page)] text-[var(--color-ink)] flex flex-col lg:flex-row"
       onDragEnter={handleDragEnter}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
     >
+      {/* Drag-and-drop overlay */}
       {isDragging ? (
-        <div className="fixed inset-0 z-50 bg-sky-900/30 backdrop-blur-[1px] flex items-center justify-center p-6 pointer-events-none">
-          <div className="rounded-2xl border-2 border-dashed border-sky-500 bg-white px-10 py-8 text-center shadow-lg">
-            <p className="text-lg font-semibold text-slate-950">Drop file to save in Saved Messages</p>
-            <p className="text-xs text-slate-600 mt-1">
-              Uploads straight from your browser · tagged #skylocker
+        <div className="fixed inset-0 z-50 bg-[#0B0B0B]/75 backdrop-blur-xs flex items-center justify-center p-6 pointer-events-none">
+          <div className="rounded-[28px] border-2 border-dashed border-[#0A66F5] bg-[#161616] px-12 py-10 text-center shadow-2xl space-y-2">
+            <p className="font-display font-semibold text-2xl text-[#F2F2F2]">
+              Drop file to upload
+            </p>
+            <p className="text-xs text-[#9A9A9A]">
+              Straight from your browser to Saved Messages
             </p>
           </div>
         </div>
       ) : null}
 
-      <header className="border-b border-slate-200 bg-white">
-        <div className="max-w-5xl mx-auto px-5 py-4 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-2.5">
-            <span className="font-semibold tracking-tight text-lg text-slate-950">
+      {/* Desktop Sidebar */}
+      <aside className="hidden lg:flex lg:w-[248px] lg:shrink-0 lg:sticky lg:top-0 lg:h-screen flex-col justify-between border-r border-[var(--color-border-subtle)] bg-[var(--color-panel)]/70 p-4">
+        <div className="space-y-6">
+          <div className="flex items-center gap-2.5 px-2 pt-1">
+            <span
+              className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-[#0A66F5] text-[#F2F2F2]"
+              aria-hidden="true"
+            >
+              <svg viewBox="0 0 24 24" fill="currentColor" className="h-3.5 w-3.5">
+                <path d="M12 2a5 5 0 0 0-5 5v3H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-1V7a5 5 0 0 0-5-5Zm-3 8V7a3 3 0 1 1 6 0v3H9Z" />
+              </svg>
+            </span>
+            <span className="font-display font-semibold text-base tracking-tight text-[var(--color-ink)]">
               SkyLocker
             </span>
-            <span className="rounded-full bg-sky-50 border border-sky-200 px-2.5 py-0.5 text-[11px] font-medium text-sky-800">
-              Personal · Saved Messages
+            <span className="ml-auto rounded-full bg-[#FFD59A]/15 px-2 py-0.5 text-[10px] font-medium text-[#FFD59A]">
+              Telegram
             </span>
+          </div>
+
+          <nav className="space-y-1 text-sm" aria-label="Personal Drive navigation">
+            <div className="w-full flex items-center justify-between rounded-[12px] px-3 py-2 font-medium bg-[#0A66F5]/18 text-[#F2F2F2]">
+              <span>Saved Messages</span>
+              <span className="text-xs opacity-70 tabular-nums">{files.length}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => void loadFiles()}
+              disabled={loading}
+              className="w-full flex items-center justify-between rounded-[12px] px-3 py-2 font-medium text-[var(--color-muted)] hover:bg-[#222222] hover:text-[var(--color-ink)] transition-colors cursor-pointer"
+            >
+              <span>Refresh</span>
+            </button>
+          </nav>
+
+          {/* Vault status card */}
+          <button
+            type="button"
+            onClick={() => setShowSettings(true)}
+            className="w-full rounded-[16px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] p-3.5 text-left space-y-1 hover:border-[#3A3A3A] transition-colors cursor-pointer"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-[var(--color-ink)]">Vault</span>
+              <span
+                className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                  encryptionEnabled && vaultPassphrase
+                    ? "bg-emerald-500/15 text-emerald-300"
+                    : "bg-[#2A2A2A] text-[var(--color-muted)]"
+                }`}
+              >
+                {encryptionEnabled && vaultPassphrase ? "ON" : "OFF"}
+              </span>
+            </div>
+            <p className="text-[11px] text-[var(--color-muted)]">
+              {encryptionEnabled && vaultPassphrase
+                ? "Encrypting uploads in browser."
+                : "Optional passphrase encryption."}
+            </p>
+          </button>
+        </div>
+
+        {/* Bottom storage + actions */}
+        <div className="space-y-4 pt-4 border-t border-[var(--color-border-subtle)]">
+          <div className="space-y-1 px-1">
+            <div className="flex justify-between text-xs">
+              <span className="text-[var(--color-muted)]">Saved</span>
+              <span className="text-[var(--color-ink)] tabular-nums">{formatSize(totalBytes)}</span>
+            </div>
+            <p className="text-[11px] text-[var(--color-muted)]/75">
+              Stored in your Telegram
+            </p>
           </div>
           <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() => setShowSettings(true)}
-              className={`rounded-lg border px-3 py-1.5 text-xs font-medium cursor-pointer ${
-                encryptionEnabled && vaultPassphrase
-                  ? "border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
-                  : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
-              }`}
+              className="flex-1 rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-3 py-1.5 text-xs font-medium text-[var(--color-ink)] hover:bg-[#222222] transition-colors cursor-pointer"
             >
-              {encryptionEnabled && vaultPassphrase ? "Settings · E2EE ON" : "Settings"}
-            </button>
-            <button
-              type="button"
-              onClick={() => void loadFiles()}
-              disabled={loading}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
-            >
-              Refresh
+              Settings
             </button>
             <button
               type="button"
               onClick={() => void handleLogout()}
               disabled={loggingOut}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60 cursor-pointer"
+              className="flex-1 rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-3 py-1.5 text-xs font-medium text-[var(--color-muted)] hover:text-[var(--color-ink)] hover:bg-[#222222] disabled:opacity-50 transition-colors cursor-pointer"
             >
-              {loggingOut ? "Logging out..." : "Log out"}
+              Log out
             </button>
           </div>
         </div>
-      </header>
+      </aside>
 
-      <main className="flex-1 max-w-5xl w-full mx-auto px-5 py-8 space-y-5">
-        {!canStreamToDisk ? (
-          <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900 leading-relaxed">
-            <strong>Mobile / browser note:</strong> This browser cannot stream
-            downloads straight to disk (desktop Chrome/Edge/Brave can). Large
-            downloads are held in memory until finished — please{" "}
-            <strong>keep this tab open and don&rsquo;t lock your screen</strong>{" "}
-            during big uploads or downloads.
+      {/* Main area */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        {/* Mobile header */}
+        <header className="lg:hidden border-b border-[var(--color-border-subtle)] bg-[var(--color-panel)] px-4 py-3 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 min-w-0">
+            <span
+              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#0A66F5] text-[#F2F2F2]"
+              aria-hidden="true"
+            >
+              <svg viewBox="0 0 24 24" fill="currentColor" className="h-3.5 w-3.5">
+                <path d="M12 2a5 5 0 0 0-5 5v3H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-1V7a5 5 0 0 0-5-5Zm-3 8V7a3 3 0 1 1 6 0v3H9Z" />
+              </svg>
+            </span>
+            <span className="font-display font-semibold text-base tracking-tight truncate">
+              SkyLocker
+            </span>
           </div>
-        ) : null}
-
-        <section className="rounded-xl border border-slate-200 bg-white p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="space-y-1">
-            <h1 className="text-lg font-semibold text-slate-950">
-              Your Saved Messages (<code className="font-mono text-sm">#skylocker</code>)
-            </h1>
-            <p className="text-xs text-slate-600">
-              {files.length} file(s) · {formatSize(totalBytes)} · Zero server
-              storage. To share a file, download it or forward it in Telegram.
-            </p>
-          </div>
-          <div className="shrink-0">
-            <input
-              ref={fileInputRef}
-              type="file"
-              className="sr-only"
-              onChange={handleFilePick}
-              disabled={uploadState !== null || downloadState !== null}
-            />
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => fileInputRef.current?.click()}
-              disabled={uploadState !== null || downloadState !== null}
-              className="w-full sm:w-auto rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-60 cursor-pointer"
+              onClick={() => setShowSettings(true)}
+              className="rounded-[10px] border border-[var(--color-border-subtle)] px-2.5 py-1.5 text-xs font-medium text-[var(--color-ink)]"
             >
-              Upload file
+              Settings
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleLogout()}
+              disabled={loggingOut}
+              className="rounded-[10px] border border-[var(--color-border-subtle)] px-2.5 py-1.5 text-xs font-medium text-[var(--color-muted)]"
+            >
+              Log out
             </button>
           </div>
-        </section>
+        </header>
 
-        {floodWaitSec > 0 ? (
-          <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950">
-            Telegram asked to slow down — waiting <strong>{floodWaitSec}s</strong> automatically...
-          </div>
-        ) : null}
-
-        {uploadState ? (
-          <section className="rounded-xl border border-sky-200 bg-sky-50 p-4 space-y-2">
-            <div className="flex items-center justify-between gap-3">
-              <div className="min-w-0">
-                <p className="text-sm font-medium text-sky-950 truncate">
-                  Uploading {uploadState.name}
-                </p>
-                <p className="text-xs text-sky-800">
-                  {formatSize(uploadState.done)} / {formatSize(uploadState.total)} ({uploadPct}%)
-                  {formatSpeedEta(uploadState.done, uploadState.total, uploadState.startedAt)}
-                  {" · Keep this tab open"}
-                </p>
-              </div>
+        <main className="flex-1 max-w-[1160px] w-full mx-auto px-4 sm:px-8 py-6 sm:py-8 space-y-6 pb-28">
+          {/* Heading + Upload */}
+          <section className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+            <div className="space-y-1">
+              <h1 className="font-display font-semibold text-3xl sm:text-4xl text-[var(--color-ink)]">
+                Your own Telegram
+              </h1>
+              <p className="text-xs text-[var(--color-muted)]">
+                Straight from your browser to Saved Messages. To share a file, download or forward it in Telegram.
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
-                onClick={() => transferAbortRef.current?.abort()}
-                className="rounded-lg border border-sky-300 bg-white px-3 py-1 text-xs font-medium text-sky-900 cursor-pointer"
+                onClick={() => void loadFiles()}
+                disabled={loading}
+                className="lg:hidden rounded-[14px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] px-3.5 py-2.5 text-sm font-medium text-[var(--color-ink)]"
               >
-                Cancel
+                Refresh
               </button>
-            </div>
-            <div className="h-2 w-full rounded-full bg-sky-100 overflow-hidden">
-              <div className="h-full bg-sky-600 transition-all" style={{ width: `${uploadPct}%` }} />
-            </div>
-          </section>
-        ) : null}
-
-        {downloadState ? (
-          <section className="rounded-xl border border-indigo-200 bg-indigo-50 p-4 space-y-2">
-            <div className="flex items-center justify-between gap-3">
-              <div className="min-w-0">
-                <p className="text-sm font-medium text-indigo-950 truncate">
-                  Downloading {downloadState.name}
-                </p>
-                <p className="text-xs text-indigo-800">
-                  {formatSize(downloadState.done)} / {formatSize(downloadState.total)} ({downloadPct}%)
-                  {formatSpeedEta(downloadState.done, downloadState.total, downloadState.startedAt)}
-                  {downloadState.streamedToDisk
-                    ? " · streaming to disk"
-                    : " · in memory (keep tab open)"}
-                </p>
-              </div>
+              <input
+                ref={fileInputRef}
+                type="file"
+                className="sr-only"
+                onChange={handleFilePick}
+                disabled={uploadState !== null || downloadState !== null}
+              />
               <button
                 type="button"
-                onClick={() => transferAbortRef.current?.abort()}
-                className="rounded-lg border border-indigo-300 bg-white px-3 py-1 text-xs font-medium text-indigo-900 cursor-pointer"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={uploadState !== null || downloadState !== null}
+                className="flex-1 sm:flex-none rounded-[14px] bg-[#0A66F5] px-5 py-2.5 text-sm font-medium text-[#F2F2F2] hover:bg-[#0A66F5]/90 disabled:opacity-50 transition-colors cursor-pointer"
               >
-                Cancel
+                <RollText>Upload file</RollText>
               </button>
             </div>
-            <div className="h-2 w-full rounded-full bg-indigo-100 overflow-hidden">
-              <div className="h-full bg-indigo-600 transition-all" style={{ width: `${downloadPct}%` }} />
+          </section>
+
+          {/* Slim static gradient storage card */}
+          <section className="relative rounded-[20px] border border-[var(--color-border-subtle)] bg-[#161616] overflow-hidden p-5">
+            <div
+              aria-hidden="true"
+              className="absolute inset-0 opacity-20 pointer-events-none"
+              style={{
+                background:
+                  "linear-gradient(120deg, #FF7DA8 0%, #FF8A2A 50%, #FFD59A 100%)",
+              }}
+            />
+            <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <p className="text-xs text-[var(--color-muted)]">Saved Messages storage</p>
+                <p className="font-display font-semibold text-2xl text-[#F2F2F2] tabular-nums">
+                  {formatSize(totalBytes)}{" "}
+                  <span className="text-sm font-sans font-normal text-[#9A9A9A]">
+                    · {files.length} {files.length === 1 ? "file" : "files"}
+                  </span>
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2 text-xs">
+                <span className="rounded-full bg-[#0B0B0B]/60 border border-[#2A2A2A] px-3 py-1 text-[#F2F2F2]">
+                  Browser only · Zero server storage
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowSettings(true)}
+                  className="rounded-full bg-[#0B0B0B]/60 border border-[#2A2A2A] px-3 py-1 text-[#FFD59A] hover:border-[#FFD59A]/50 transition-colors cursor-pointer"
+                >
+                  Vault: {encryptionEnabled && vaultPassphrase ? "ON" : "OFF"}
+                </button>
+              </div>
             </div>
           </section>
-        ) : null}
 
-        {notice ? (
-          <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
-            {notice}
-          </div>
-        ) : null}
+          {!canStreamToDisk ? (
+            <div className="rounded-[14px] border border-[#FFB020]/30 bg-[#FFB020]/10 px-4 py-3 text-xs text-[#FFD59A] leading-relaxed">
+              <strong>Browser note:</strong> Keep this tab open and don&rsquo;t lock your screen during large uploads or downloads.
+            </div>
+          ) : null}
 
-        {error ? (
-          <div
-            role="alert"
-            className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
-          >
-            {error}
-          </div>
-        ) : null}
+          {floodWaitSec > 0 ? (
+            <div className="rounded-[14px] border border-[#FFB020]/40 bg-[#FFB020]/15 px-4 py-3 text-xs text-[#FFD59A]">
+              Telegram asked to slow down — waiting <strong>{floodWaitSec}s</strong> automatically...
+            </div>
+          ) : null}
 
-        <section className="flex flex-wrap items-center gap-2.5">
-          <input
-            type="search"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search Saved Messages files..."
-            className="flex-1 min-w-[180px] rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm"
-          />
-          <select
-            aria-label="Sort files"
-            value={sortMode}
-            onChange={(e) => setSortMode(e.target.value as SortMode)}
-            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700"
-          >
-            <option value="newest">Newest</option>
-            <option value="oldest">Oldest</option>
-            <option value="name">Name A–Z</option>
-            <option value="largest">Largest</option>
-          </select>
-        </section>
+          {notice ? (
+            <div className="rounded-[14px] border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-300">
+              {notice}
+            </div>
+          ) : null}
 
-        <section className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+          {error ? (
+            <div
+              role="alert"
+              className="rounded-[14px] border border-[#FF5C5C]/40 bg-[#FF5C5C]/10 px-4 py-3 text-sm text-[#FF9B9B]"
+            >
+              {error}
+            </div>
+          ) : null}
+
+          {/* Search, sort, view mode */}
+          <section className="flex flex-wrap items-center gap-2.5">
+            <div className="relative flex-1 min-w-[180px]">
+              <input
+                ref={searchInputRef}
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search files... (press /)"
+                className="w-full rounded-[14px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] px-4 py-2.5 text-sm text-[var(--color-ink)] placeholder:text-[var(--color-muted)]/70 focus:border-[#0A66F5] focus:outline-none transition-colors"
+              />
+            </div>
+            <select
+              aria-label="Sort files"
+              value={sortMode}
+              onChange={(e) => setSortMode(e.target.value as SortMode)}
+              className="rounded-[14px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] px-3 py-2.5 text-xs font-medium text-[var(--color-ink)] focus:border-[#0A66F5] focus:outline-none"
+            >
+              <option value="newest" className="bg-[#161616]">Newest</option>
+              <option value="oldest" className="bg-[#161616]">Oldest</option>
+              <option value="name" className="bg-[#161616]">Name A–Z</option>
+              <option value="largest" className="bg-[#161616]">Largest</option>
+            </select>
+            <div className="inline-flex rounded-[14px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] p-1">
+              <button
+                type="button"
+                onClick={() => setViewMode("list")}
+                className={`rounded-[10px] px-3 py-1.5 text-xs font-medium cursor-pointer transition-colors ${
+                  viewMode === "list"
+                    ? "bg-[#2A2A2A] text-[#F2F2F2]"
+                    : "text-[var(--color-muted)] hover:text-[var(--color-ink)]"
+                }`}
+              >
+                List
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode("grid")}
+                className={`rounded-[10px] px-3 py-1.5 text-xs font-medium cursor-pointer transition-colors ${
+                  viewMode === "grid"
+                    ? "bg-[#2A2A2A] text-[#F2F2F2]"
+                    : "text-[var(--color-muted)] hover:text-[var(--color-ink)]"
+                }`}
+              >
+                Grid
+              </button>
+            </div>
+          </section>
+
+          {/* Files */}
           {loading ? (
-            <div className="p-8 text-center text-sm text-slate-500">
-              Reading #skylocker files from Saved Messages...
+            <div className="rounded-[24px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] p-12 text-center text-sm text-[var(--color-muted)]">
+              Reading your files from Saved Messages...
             </div>
           ) : visibleFiles.length === 0 ? (
-            <div className="p-8 text-center space-y-1">
-              <p className="text-sm font-medium text-slate-800">
-                No #skylocker files yet
-              </p>
-              <p className="text-xs text-slate-500">
-                Upload a file above — it goes directly to your Telegram Saved Messages.
-              </p>
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-sm">
-                <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50 text-xs font-medium text-slate-600">
-                    <th className="px-4 py-3">Name</th>
-                    <th className="px-4 py-3 whitespace-nowrap">Size</th>
-                    <th className="px-4 py-3 whitespace-nowrap hidden sm:table-cell">Saved</th>
-                    <th className="px-4 py-3 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {visibleFiles.map((item) => {
-                    const previewKind = item.encrypted
-                      ? "encrypted"
-                      : getPersonalPreviewKind(item.name);
-                    return (
-                    <tr key={item.id} className="hover:bg-slate-50">
-                      <td className="px-4 py-3 font-medium text-slate-900 max-w-[200px] sm:max-w-[340px] truncate">
+            <EmptyState
+              title={searchQuery.trim() ? "No files match your search" : "No files here yet"}
+              actionLabel={!searchQuery.trim() ? "Upload file" : undefined}
+              onAction={!searchQuery.trim() ? () => fileInputRef.current?.click() : undefined}
+            />
+          ) : viewMode === "grid" ? (
+            <section className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
+              {visibleFiles.map((item) => {
+                const previewKind = item.encrypted
+                  ? "encrypted"
+                  : getPersonalPreviewKind(item.name);
+                return (
+                  <div
+                    key={item.id}
+                    className="rounded-[20px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] overflow-hidden flex flex-col justify-between transition-transform duration-200 hover:-translate-y-0.5"
+                  >
+                    <div className="h-28 bg-[#0B0B0B]/60 flex items-center justify-center">
+                      <FileIcon name={item.name} size="lg" />
+                    </div>
+                    <div className="p-4 space-y-3">
+                      <div className="flex items-start justify-between gap-2 min-w-0">
+                        <div className="min-w-0 flex-1">
+                          {previewKind ? (
+                            <button
+                              type="button"
+                              onClick={() => void openPreview(item)}
+                              className="font-medium text-sm text-[var(--color-ink)] hover:text-[#CFC6FF] truncate block max-w-full text-left cursor-pointer"
+                              title={item.name}
+                            >
+                              {item.name}
+                            </button>
+                          ) : (
+                            <p className="font-medium text-sm text-[var(--color-ink)] truncate" title={item.name}>
+                              {item.name}
+                            </p>
+                          )}
+                          <p className="text-xs text-[var(--color-muted)] tabular-nums mt-0.5">
+                            {formatSize(item.size)} · {new Date(item.date).toLocaleDateString()}
+                            {item.encrypted ? " · Vault" : ""}
+                          </p>
+                        </div>
+                        <DriveMenu items={buildMenuItems(item)} label={`More actions for ${item.name}`} />
+                      </div>
+                      <div className="flex items-center gap-2">
                         {previewKind ? (
                           <button
                             type="button"
                             onClick={() => void openPreview(item)}
-                            className="hover:text-sky-700 truncate max-w-full text-left cursor-pointer"
-                            title={item.name}
-                          >
-                            {item.name}
-                          </button>
-                        ) : (
-                          item.name
-                        )}
-                        {item.encrypted ? (
-                          <span className="ml-2 rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-medium text-emerald-800">
-                            E2EE
-                          </span>
-                        ) : null}
-                      </td>
-                      <td className="px-4 py-3 text-slate-600 whitespace-nowrap">
-                        {formatSize(item.size)}
-                      </td>
-                      <td className="px-4 py-3 text-slate-500 whitespace-nowrap hidden sm:table-cell">
-                        {new Date(item.date).toLocaleString()}
-                      </td>
-                      <td className="px-4 py-3 text-right whitespace-nowrap space-x-2">
-                        {previewKind ? (
-                          <button
-                            type="button"
-                            onClick={() => void openPreview(item)}
-                            className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs font-medium text-sky-900 hover:bg-sky-100 cursor-pointer"
+                            className="flex-1 rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-3 py-1.5 text-xs font-medium text-[var(--color-ink)] hover:bg-[#242424] cursor-pointer"
                           >
                             Preview
                           </button>
@@ -636,146 +768,193 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
                           type="button"
                           disabled={uploadState !== null || downloadState !== null}
                           onClick={() => void handleDownload(item)}
-                          className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-100 disabled:opacity-60 cursor-pointer"
+                          className="flex-1 rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-3 py-1.5 text-xs font-medium text-[var(--color-ink)] hover:bg-[#242424] disabled:opacity-50 cursor-pointer"
                         >
                           Download
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => void handleDelete(item)}
-                          className="rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50 cursor-pointer"
-                        >
-                          Delete
-                        </button>
-                      </td>
-                    </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </section>
-      </main>
-
-      <footer className="border-t border-slate-200 bg-white">
-        <div className="max-w-5xl mx-auto px-5 py-4 text-xs text-slate-500">
-          SkyLocker uses the Telegram API and is not affiliated with Telegram. Personal mode stores your session in this browser only.
-        </div>
-      </footer>
-
-      {showSettings ? (
-        <div
-          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
-          onClick={() => setShowSettings(false)}
-          role="dialog"
-          aria-modal="true"
-          aria-label="Personal Drive Settings"
-        >
-          <div
-            className="w-full max-w-md rounded-2xl bg-white shadow-2xl p-6 space-y-5"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between gap-3">
-              <h2 className="text-base font-semibold text-slate-950">Settings</h2>
-              <button
-                type="button"
-                onClick={() => setShowSettings(false)}
-                className="rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
-              >
-                Done
-              </button>
-            </div>
-
-            <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3">
-              <label className="flex items-start justify-between gap-3 cursor-pointer">
-                <div>
-                  <p className="text-sm font-semibold text-slate-900">
-                    End-to-end encryption (AES-256-GCM)
-                  </p>
-                  <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
-                    Encrypts both file names and file bytes inside your browser before
-                    uploading to Saved Messages. Not even Telegram can read them.
-                  </p>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={encryptionEnabled}
-                  onChange={(e) => setEncryptionEnabled(e.target.checked)}
-                  className="mt-1 h-4 w-4 shrink-0"
-                />
-              </label>
-
-              {encryptionEnabled ? (
-                <div className="space-y-2 pt-2 border-t border-slate-200">
-                  <label
-                    htmlFor="settings-vault-pass"
-                    className="block text-xs font-medium text-slate-800"
-                  >
-                    Vault passphrase (kept in memory only)
-                  </label>
-                  <div className="flex gap-2">
-                    <input
-                      id="settings-vault-pass"
-                      type={showVaultKey ? "text" : "password"}
-                      value={vaultPassphrase}
-                      onChange={(e) => setVaultPassphrase(e.target.value)}
-                      placeholder="Enter passphrase"
-                      autoComplete="off"
-                      className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowVaultKey((v) => !v)}
-                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
-                    >
-                      {showVaultKey ? "Hide" : "Show"}
-                    </button>
+                      </div>
+                    </div>
                   </div>
-                  <p className="text-[11px] text-amber-800 leading-relaxed">
-                    <strong>Warning:</strong> Never stored on any server or in{" "}
-                    <code className="font-mono">localStorage</code>. If you forget it,
-                    encrypted <code className="font-mono">#e2ee</code> files cannot be recovered.
-                  </p>
+                );
+              })}
+            </section>
+          ) : (
+            <section className="rounded-[20px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-sm">
+                  <thead>
+                    <tr className="border-b border-[var(--color-border-subtle)] text-xs font-medium text-[var(--color-muted)]">
+                      <th className="px-4 py-3">Name</th>
+                      <th className="px-3 py-3 whitespace-nowrap">Size</th>
+                      <th className="px-3 py-3 whitespace-nowrap hidden sm:table-cell">Saved</th>
+                      <th className="px-4 py-3 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--color-border-subtle)]">
+                    {visibleFiles.map((item) => {
+                      const previewKind = item.encrypted
+                        ? "encrypted"
+                        : getPersonalPreviewKind(item.name);
+                      return (
+                        <tr key={item.id} className="hover:bg-[#1E1E1E] transition-colors">
+                          <td className="px-4 py-3 max-w-[200px] sm:max-w-[340px]">
+                            <div className="flex items-center gap-3 min-w-0">
+                              <FileIcon name={item.name} size="sm" showExt />
+                              <div className="min-w-0">
+                                {previewKind ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => void openPreview(item)}
+                                    className="font-medium text-[var(--color-ink)] hover:text-[#CFC6FF] truncate block max-w-full text-left cursor-pointer"
+                                    title={item.name}
+                                  >
+                                    {item.name}
+                                  </button>
+                                ) : (
+                                  <span className="font-medium text-[var(--color-ink)] truncate block" title={item.name}>
+                                    {item.name}
+                                  </span>
+                                )}
+                                {item.encrypted ? (
+                                  <span className="inline-block mt-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
+                                    Vault
+                                  </span>
+                                ) : null}
+                              </div>
+                            </div>
+                          </td>
+                          <td className="px-3 py-3 text-[var(--color-muted)] whitespace-nowrap tabular-nums text-xs">
+                            {formatSize(item.size)}
+                          </td>
+                          <td className="px-3 py-3 text-[var(--color-muted)] whitespace-nowrap hidden sm:table-cell text-xs">
+                            {new Date(item.date).toLocaleString()}
+                          </td>
+                          <td className="px-4 py-3 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center justify-end gap-1.5">
+                              {previewKind ? (
+                                <button
+                                  type="button"
+                                  onClick={() => void openPreview(item)}
+                                  className="hidden sm:inline-flex rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-2.5 py-1.5 text-xs font-medium text-[var(--color-ink)] hover:bg-[#242424] cursor-pointer"
+                                >
+                                  Preview
+                                </button>
+                              ) : null}
+                              <button
+                                type="button"
+                                disabled={uploadState !== null || downloadState !== null}
+                                onClick={() => void handleDownload(item)}
+                                className="hidden sm:inline-flex rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-2.5 py-1.5 text-xs font-medium text-[var(--color-ink)] hover:bg-[#242424] disabled:opacity-50 cursor-pointer"
+                              >
+                                Download
+                              </button>
+                              <DriveMenu items={buildMenuItems(item)} label={`More actions for ${item.name}`} />
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
+
+          <p className="text-center text-xs text-[var(--color-muted)]">
+            Uses the Telegram API. Not affiliated with Telegram.
+          </p>
+        </main>
+      </div>
+
+      {/* Progress dock at bottom-right */}
+      {uploadState || downloadState ? (
+        <div className="fixed bottom-4 right-4 z-40 w-[min(360px,calc(100vw-2rem))] space-y-2.5">
+          {uploadState ? (
+            <section className="rounded-[18px] border border-[var(--color-border-subtle)] bg-[#161616] p-4 shadow-2xl space-y-2.5 sl-slide-in">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <FileIcon name={uploadState.name} size="sm" />
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-[#F2F2F2] truncate">{uploadState.name}</p>
+                    <p className="text-[11px] text-[#9A9A9A] truncate">
+                      Uploading {uploadPct}%{formatSpeedEta(uploadState.done, uploadState.total, uploadState.startedAt)}
+                    </p>
+                  </div>
                 </div>
-              ) : (
-                <div className="space-y-1.5 pt-2 border-t border-slate-200">
-                  <label
-                    htmlFor="settings-decrypt-pass"
-                    className="block text-xs font-medium text-slate-700"
-                  >
-                    Passphrase for older encrypted (<code className="font-mono">#e2ee</code>) files
-                  </label>
-                  <input
-                    id="settings-decrypt-pass"
-                    type={showVaultKey ? "text" : "password"}
-                    value={vaultPassphrase}
-                    onChange={(e) => setVaultPassphrase(e.target.value)}
-                    placeholder="Only needed to open #e2ee files"
-                    autoComplete="off"
-                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900"
-                  />
+                <button
+                  type="button"
+                  onClick={() => transferAbortRef.current?.abort()}
+                  className="rounded-lg border border-[var(--color-border-subtle)] px-2.5 py-1 text-[11px] text-[#9A9A9A] hover:text-[#F2F2F2] cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+              <div className="h-1.5 w-full rounded-full bg-[#2A2A2A] overflow-hidden">
+                <div className="h-full bg-[#0A66F5] transition-all" style={{ width: `${uploadPct}%` }} />
+              </div>
+            </section>
+          ) : null}
+
+          {downloadState ? (
+            <section className="rounded-[18px] border border-[var(--color-border-subtle)] bg-[#161616] p-4 shadow-2xl space-y-2.5 sl-slide-in">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <FileIcon name={downloadState.name} size="sm" />
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-[#F2F2F2] truncate">{downloadState.name}</p>
+                    <p className="text-[11px] text-[#9A9A9A] truncate">
+                      Downloading {downloadPct}%{formatSpeedEta(downloadState.done, downloadState.total, downloadState.startedAt)}
+                    </p>
+                  </div>
                 </div>
-              )}
-            </div>
-          </div>
+                <button
+                  type="button"
+                  onClick={() => transferAbortRef.current?.abort()}
+                  className="rounded-lg border border-[var(--color-border-subtle)] px-2.5 py-1 text-[11px] text-[#9A9A9A] hover:text-[#F2F2F2] cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+              <div className="h-1.5 w-full rounded-full bg-[#2A2A2A] overflow-hidden">
+                <div className="h-full bg-[#CFC6FF] transition-all" style={{ width: `${downloadPct}%` }} />
+              </div>
+            </section>
+          ) : null}
         </div>
       ) : null}
 
+      {/* Settings side sheet */}
+      {showSettings ? (
+        <SettingsSheet
+          onClose={() => setShowSettings(false)}
+          storageLabel={`${formatSize(totalBytes)} across ${files.length} ${files.length === 1 ? "file" : "files"}`}
+          storageDetail="Stored in your Telegram Saved Messages."
+          onSignOut={() => void handleLogout()}
+          signingOut={loggingOut}
+          vault={{
+            enabled: encryptionEnabled,
+            onToggle: setEncryptionEnabled,
+            passphrase: vaultPassphrase,
+            onPassphraseChange: setVaultPassphrase,
+          }}
+        />
+      ) : null}
+
+      {/* Dark Preview Modal */}
       {preview ? (
         <div
-          className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-[#0B0B0B]/85 backdrop-blur-xs flex items-center justify-center p-4"
           onClick={closePreview}
           role="dialog"
           aria-modal="true"
           aria-label={`Preview ${preview.item.name}`}
         >
           <div
-            className="w-full max-w-4xl max-h-[90vh] rounded-2xl bg-white shadow-2xl overflow-hidden flex flex-col"
+            className="w-full max-w-4xl max-h-[90vh] rounded-[24px] border border-[var(--color-border-subtle)] bg-[#161616] shadow-2xl overflow-hidden flex flex-col"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between gap-3">
-              <h2 className="text-sm font-semibold text-slate-950 truncate">
+            <div className="px-5 py-3.5 border-b border-[var(--color-border-subtle)] flex items-center justify-between gap-3">
+              <h2 className="text-sm font-semibold text-[#F2F2F2] truncate">
                 {preview.item.name}
               </h2>
               <div className="flex items-center gap-2 shrink-0">
@@ -786,36 +965,36 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
                     closePreview();
                     void handleDownload(target);
                   }}
-                  className="rounded-lg border border-slate-300 bg-white px-3 py-1 text-xs font-medium text-slate-800 hover:bg-slate-100 cursor-pointer"
+                  className="rounded-[10px] border border-[var(--color-border-subtle)] bg-[#0B0B0B] px-3 py-1.5 text-xs font-medium text-[#F2F2F2] hover:bg-[#242424] cursor-pointer"
                 >
                   Download
                 </button>
                 <button
                   type="button"
                   onClick={closePreview}
-                  className="rounded-lg bg-slate-900 px-3 py-1 text-xs font-semibold text-white hover:bg-slate-800 cursor-pointer"
+                  className="rounded-[10px] bg-[#F2F2F2] px-3 py-1.5 text-xs font-medium text-[#0B0B0B] hover:bg-[#CFC6FF] cursor-pointer"
                 >
                   Close
                 </button>
               </div>
             </div>
-            <div className="flex-1 overflow-auto bg-slate-950 flex items-center justify-center p-4 min-h-[260px]">
+            <div className="flex-1 overflow-auto bg-[#0B0B0B] flex items-center justify-center p-4 min-h-[260px]">
               {preview.loading ? (
-                <p className="text-sm text-slate-300">Loading preview from Saved Messages...</p>
+                <p className="text-sm text-[#9A9A9A]">Loading preview...</p>
               ) : preview.error ? (
-                <p className="text-sm text-red-300">{preview.error}</p>
+                <p className="text-sm text-[#FF9B9B]">{preview.error}</p>
               ) : preview.kind === "image" && preview.url ? (
                 <img
                   src={preview.url}
                   alt={preview.item.name}
-                  className="max-w-full max-h-[72vh] object-contain rounded"
+                  className="max-w-full max-h-[72vh] object-contain rounded-[12px]"
                 />
               ) : preview.kind === "video" && preview.url ? (
                 <video
                   src={preview.url}
                   controls
                   playsInline
-                  className="w-full max-h-[72vh] rounded bg-black"
+                  className="w-full max-h-[72vh] rounded-[12px] bg-black"
                 />
               ) : preview.kind === "audio" && preview.url ? (
                 <audio src={preview.url} controls className="w-full max-w-md" />
@@ -823,10 +1002,10 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
                 <iframe
                   src={preview.url}
                   title={preview.item.name}
-                  className="w-full h-[72vh] bg-white rounded"
+                  className="w-full h-[72vh] bg-white rounded-[12px]"
                 />
               ) : preview.kind === "text" && preview.text !== null ? (
-                <div className="w-full h-[70vh] overflow-auto rounded bg-white p-4 text-xs font-mono text-slate-900 whitespace-pre-wrap">
+                <div className="w-full h-[70vh] overflow-auto rounded-[12px] bg-[#161616] border border-[#2A2A2A] p-4 text-xs font-mono text-[#F2F2F2] whitespace-pre-wrap">
                   {preview.text}
                 </div>
               ) : null}

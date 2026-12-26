@@ -41,6 +41,7 @@ import { EmptyState } from "./ui/EmptyState.tsx";
 import { DriveMenu, type DriveMenuItem } from "./ui/DriveMenu.tsx";
 import { RollText } from "./ui/RollText.tsx";
 import { PromptModal, type PromptModalState } from "./ui/PromptModal.tsx";
+import { SettingsSheet } from "./ui/SettingsSheet.tsx";
 
 const DRAG_FILE_MIME = "application/x-skylocker-file-id";
 
@@ -134,6 +135,7 @@ export default function Drive({ user, onLogout, onOpenAdmin, loggingOut }: Drive
   const [previewFile, setPreviewFile] = useState<FileItem | null>(null);
   const [activity, setActivity] = useState<ActivityItem[]>([]);
   const [showActivity, setShowActivity] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
   const [modal, setModal] = useState<PromptModalState | null>(null);
   const [draggedFileId, setDraggedFileId] = useState<number | null>(null);
   const [dropTargetKey, setDropTargetKey] = useState<string | null>(null);
@@ -979,6 +981,13 @@ export default function Drive({ user, onLogout, onOpenAdmin, loggingOut }: Drive
               {user.email}
             </p>
             <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowSettings(true)}
+                className="flex-1 rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-3 py-1.5 text-xs font-medium text-[var(--color-ink)] hover:bg-[#222222] transition-colors cursor-pointer"
+              >
+                Settings
+              </button>
               {user.role === "owner" && onOpenAdmin ? (
                 <button
                   type="button"
@@ -1019,6 +1028,13 @@ export default function Drive({ user, onLogout, onOpenAdmin, loggingOut }: Drive
             </span>
           </div>
           <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowSettings(true)}
+              className="rounded-[10px] border border-[var(--color-border-subtle)] px-2.5 py-1.5 text-xs font-medium text-[var(--color-ink)]"
+            >
+              Settings
+            </button>
             {user.role === "owner" && onOpenAdmin ? (
               <button
                 type="button"
@@ -1881,6 +1897,16 @@ export default function Drive({ user, onLogout, onOpenAdmin, loggingOut }: Drive
             </section>
           ) : null}
         </div>
+      ) : null}
+
+      {showSettings ? (
+        <SettingsSheet
+          onClose={() => setShowSettings(false)}
+          storageLabel={`${formatSize(totalUsed)} / ${formatSize(quotaBytes)}`}
+          storageDetail={`${fileCount} saved file(s)${trashCount > 0 ? ` · ${trashCount} in Trash` : ""}`}
+          onSignOut={() => void onLogout()}
+          signingOut={loggingOut}
+        />
       ) : null}
 
       {modal ? <PromptModal state={modal} onClose={() => setModal(null)} /> : null}

@@ -7,6 +7,9 @@ import "@fontsource/inter/500.css";
 import "@fontsource/inter/600.css";
 import "./index.css";
 import App from "./App.tsx";
+import { applyTheme, getSavedTheme } from "./ui/SettingsSheet.tsx";
+
+applyTheme(getSavedTheme());
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
