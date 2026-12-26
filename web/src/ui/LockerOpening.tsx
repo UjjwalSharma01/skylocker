@@ -1,6 +1,7 @@
 import { useRef } from "react";
 import gsap from "gsap";
 import { useGSAP } from "@gsap/react";
+import { LoadingDots } from "./LoadingDots";
 
 gsap.registerPlugin(useGSAP);
 
@@ -66,8 +67,9 @@ export function LockerOpening({ onDone }: LockerOpeningProps) {
             <path d="M12 2a5 5 0 0 0-5 5v3H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-1V7a5 5 0 0 0-5-5Zm-3 8V7a3 3 0 1 1 6 0v3H9Z" />
           </svg>
         </span>
-        <span className="font-display font-semibold text-lg tracking-tight text-[#F2F2F2]">
-          Opening your locker
+        <span className="font-display font-semibold text-lg tracking-tight text-[#F2F2F2] inline-flex items-center gap-2">
+          <span>Opening your locker</span>
+          <LoadingDots label="Opening your locker" className="text-[#0A66F5]" />
         </span>
       </div>
     </div>

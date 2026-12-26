@@ -12,6 +12,7 @@ import SharePage from "./SharePage.tsx";
 import Login from "./Login.tsx";
 import PersonalDrive from "./PersonalDrive.tsx";
 import { LockerOpening } from "./ui/LockerOpening.tsx";
+import { LoadingDots } from "./ui/LoadingDots.tsx";
 
 const Landing = lazy(() => import("./Landing.tsx"));
 
@@ -158,7 +159,10 @@ function MainApp() {
   if (checkingSession) {
     return (
       <div className="min-h-screen bg-[var(--color-page)] text-[var(--color-muted)] flex items-center justify-center px-5">
-        <p className="text-sm">Opening your locker</p>
+        <p className="text-sm inline-flex items-center gap-2">
+          <span>Opening your locker</span>
+          <LoadingDots label="Opening your locker" className="text-[#0A66F5]" />
+        </p>
       </div>
     );
   }
@@ -191,7 +195,10 @@ function MainApp() {
       <Suspense
         fallback={
           <div className="min-h-screen bg-[var(--color-page)] text-[var(--color-muted)] flex items-center justify-center px-5">
-            <p className="text-sm">Opening your locker</p>
+            <p className="text-sm inline-flex items-center gap-2">
+              <span>Opening your locker</span>
+              <LoadingDots label="Opening your locker" className="text-[#0A66F5]" />
+            </p>
           </div>
         }
       >
