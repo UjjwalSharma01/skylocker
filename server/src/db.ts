@@ -50,6 +50,7 @@ export function openDatabase(dataDir: string): DatabaseSync {
       size INTEGER NOT NULL,
       sha256 TEXT,
       status TEXT NOT NULL,
+      share_blocked INTEGER NOT NULL DEFAULT 0,
       created_at INTEGER NOT NULL
     );
 
@@ -58,6 +59,8 @@ export function openDatabase(dataDir: string): DatabaseSync {
       "index" INTEGER NOT NULL,
       main_message_id INTEGER NOT NULL,
       backup_message_id INTEGER NOT NULL,
+      main_deleted INTEGER NOT NULL DEFAULT 0,
+      backup_deleted INTEGER NOT NULL DEFAULT 0,
       size INTEGER NOT NULL,
       PRIMARY KEY (file_id, "index")
     );
@@ -112,6 +115,27 @@ export function openDatabase(dataDir: string): DatabaseSync {
   }
   if (!uploadCols.has("error_message")) {
     db.exec("ALTER TABLE uploads ADD COLUMN error_message TEXT");
+  }
+
+  const partCols = new Set(
+    (
+      db.prepare("PRAGMA table_info(parts)").all() as Array<{ name: string }>
+    ).map((col) => col.name),
+  );
+  if (!partCols.has("main_deleted")) {
+    db.exec("ALTER TABLE parts ADD COLUMN main_deleted INTEGER NOT NULL DEFAULT 0");
+  }
+  if (!partCols.has("backup_deleted")) {
+    db.exec("ALTER TABLE parts ADD COLUMN backup_deleted INTEGER NOT NULL DEFAULT 0");
+  }
+
+  const fileCols = new Set(
+    (
+      db.prepare("PRAGMA table_info(files)").all() as Array<{ name: string }>
+    ).map((col) => col.name),
+  );
+  if (!fileCols.has("share_blocked")) {
+    db.exec("ALTER TABLE files ADD COLUMN share_blocked INTEGER NOT NULL DEFAULT 0");
   }
 
   return db;

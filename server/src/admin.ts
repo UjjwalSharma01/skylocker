@@ -2,7 +2,7 @@ import express, { type NextFunction, type Request, type Response, type Router } 
 import type { DatabaseSync } from "node:sqlite";
 import type { AppConfig } from "./config.js";
 import { requireAuth } from "./auth.js";
-import { getSharedBotClient, withFloodWaitOnce } from "./telegram/client.js";
+import { deleteFileSafely } from "./deleteFile.js";
 
 function requireOwner(req: Request, res: Response, next: NextFunction) {
   if (!req.user || req.user.role !== "owner") {
@@ -39,11 +39,12 @@ export function createAdminRouter(db: DatabaseSync, config: AppConfig): Router {
 
     const files = db
       .prepare(
-        `SELECT f.id, f.name, SUM(p.size) AS size, f.status, f.created_at AS createdAt, u.email AS ownerEmail
+        `SELECT f.id, f.name, SUM(p.size) AS size, f.status,
+                f.share_blocked AS shareBlocked, f.created_at AS createdAt, u.email AS ownerEmail
          FROM files f
          JOIN parts p ON p.file_id = f.id
          JOIN users u ON u.id = f.user_id
-         WHERE f.status = 'saved'
+         WHERE f.status IN ('saved', 'deleting')
          GROUP BY f.id
          ORDER BY f.created_at DESC`,
       )
@@ -95,6 +96,24 @@ export function createAdminRouter(db: DatabaseSync, config: AppConfig): Router {
     res.json({ ok: true, id: targetId, blocked });
   });
 
+  // Owner clears the report hold so a reviewed file can be shared again.
+  router.patch("/admin/files/:id/review", auth, requireOwner, (req, res) => {
+    const fileId = Number(req.params.id);
+    if (!Number.isInteger(fileId) || fileId <= 0) {
+      res.status(400).json({ error: "Invalid file ID." });
+      return;
+    }
+
+    const result = db
+      .prepare("UPDATE files SET share_blocked = 0 WHERE id = ?")
+      .run(fileId);
+    if (Number(result.changes) === 0) {
+      res.status(404).json({ error: "File not found." });
+      return;
+    }
+    res.json({ ok: true, id: fileId, shareBlocked: false });
+  });
+
   router.delete("/admin/files/:id", auth, requireOwner, async (req, res) => {
     const fileId = Number(req.params.id);
     if (!Number.isInteger(fileId) || fileId <= 0) {
@@ -102,50 +121,18 @@ export function createAdminRouter(db: DatabaseSync, config: AppConfig): Router {
       return;
     }
 
-    const fileRow = db
-      .prepare("SELECT id FROM files WHERE id = ?")
-      .get(fileId) as { id: number } | undefined;
-    if (!fileRow) {
-      res.status(404).json({ error: "File not found." });
-      return;
-    }
-
-    const parts = db
-      .prepare("SELECT main_message_id, backup_message_id FROM parts WHERE file_id = ?")
-      .all(fileId) as Array<{ main_message_id: number; backup_message_id: number }>;
-
     try {
-      const mainIds = parts.map((p) => p.main_message_id);
-      const backupIds = parts.map((p) => p.backup_message_id);
-
-      if (mainIds.length > 0 || backupIds.length > 0) {
-        const client = await getSharedBotClient(config);
-        if (mainIds.length > 0) {
-          await withFloodWaitOnce("admin delete main", () =>
-            client.deleteMessages(config.mainChannelId, mainIds, { revoke: true }),
-          );
-        }
-        if (backupIds.length > 0) {
-          await withFloodWaitOnce("admin delete backup", () =>
-            client.deleteMessages(config.backupChannelId, backupIds, { revoke: true }),
-          );
-        }
+      const outcome = await deleteFileSafely(db, config, fileId, null);
+      if (outcome === "not_found") {
+        res.status(404).json({ error: "File not found." });
+        return;
       }
-
-      db.exec("BEGIN IMMEDIATE");
-      db.prepare("UPDATE shares SET revoked = 1 WHERE file_id = ?").run(fileId);
-      db.prepare("DELETE FROM files WHERE id = ?").run(fileId);
-      db.exec("COMMIT");
-
       res.json({ ok: true });
     } catch (err) {
-      try {
-        db.exec("ROLLBACK");
-      } catch {
-        // ignore
-      }
       console.error("[admin delete] error:", err instanceof Error ? err.message : err);
-      res.status(502).json({ error: "Could not delete file from Telegram." });
+      res.status(502).json({
+        error: "File shares were revoked and deletion started, but Telegram failed. Safe to retry delete.",
+      });
     }
   });
 

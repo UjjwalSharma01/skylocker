@@ -8,6 +8,7 @@
     "dev": "tsx src/index.ts",
     "start": "node dist/index.js",
     "test:transfer": "tsx src/scripts/test-transfer.ts",
+    "test:security": "tsx src/scripts/test-security.ts",
     "invite:create": "tsx src/scripts/create-invite.ts",
     "backup:now": "tsx src/scripts/backup-now.ts",
     "backup:restore": "tsx src/scripts/restore-backup.ts"

@@ -575,6 +575,7 @@ export interface AdminFile {
   name: string;
   size: number;
   status: string;
+  shareBlocked: number;
   createdAt: number;
   ownerEmail: string;
 }
@@ -608,5 +609,11 @@ export async function setUserBlocked(userId: number, blocked: boolean): Promise<
 export async function adminDeleteFile(fileId: number): Promise<void> {
   await requestJson<{ ok: boolean }>(`/api/admin/files/${fileId}`, {
     method: "DELETE",
+  });
+}
+
+export async function adminClearFileReview(fileId: number): Promise<void> {
+  await requestJson<{ ok: boolean }>(`/api/admin/files/${fileId}/review`, {
+    method: "PATCH",
   });
 }

@@ -1,9 +1,64 @@
 import crypto from "node:crypto";
-import express, { type Router } from "express";
+import express, { type Request, type Response, type Router } from "express";
 import type { DatabaseSync } from "node:sqlite";
 import type { AppConfig } from "./config.js";
-import { createRateLimiter, requireAuth, sha256Hex } from "./auth.js";
+import { createRateLimiter, parseCookies, requireAuth, sha256Hex } from "./auth.js";
 import { parseSingleRange, streamTelegramFile } from "./streamDownload.js";
+
+const RESUME_GRANT_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours for resuming an allowed download
+
+function resumeCookieName(tokenHash: string): string {
+  return `sl_dl_${tokenHash.slice(0, 12)}`;
+}
+
+function signResumeGrant(secret: string, tokenHash: string, expiresAt: number): string {
+  const payload = `${tokenHash.slice(0, 16)}.${expiresAt}`;
+  const sig = crypto.createHmac("sha256", secret).update(payload).digest("base64url");
+  return `${payload}.${sig}`;
+}
+
+function hasValidResumeGrant(req: Request, secret: string, tokenHash: string): boolean {
+  const cookies = parseCookies(req.headers.cookie);
+  const raw = cookies[resumeCookieName(tokenHash)];
+  if (!raw) return false;
+
+  const parts = raw.split(".");
+  if (parts.length !== 3) return false;
+  const [prefix, expiresStr, sig] = parts;
+  if (prefix !== tokenHash.slice(0, 16)) return false;
+
+  const expiresAt = Number(expiresStr);
+  if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) return false;
+
+  const expectedSig = crypto
+    .createHmac("sha256", secret)
+    .update(`${prefix}.${expiresStr}`)
+    .digest("base64url");
+
+  const sigBuf = Buffer.from(sig);
+  const expectedBuf = Buffer.from(expectedSig);
+  if (sigBuf.length !== expectedBuf.length) return false;
+  return crypto.timingSafeEqual(sigBuf, expectedBuf);
+}
+
+function setResumeGrantCookie(
+  req: Request,
+  res: Response,
+  secret: string,
+  tokenHash: string,
+  shareToken: string,
+): void {
+  const expiresAt = Date.now() + RESUME_GRANT_TTL_MS;
+  const value = signResumeGrant(secret, tokenHash, expiresAt);
+  const isProduction = process.env.NODE_ENV === "production";
+  res.cookie(resumeCookieName(tokenHash), value, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: isProduction || req.secure,
+    maxAge: RESUME_GRANT_TTL_MS,
+    path: `/api/shares/${encodeURIComponent(shareToken)}/download`,
+  });
+}
 
 export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router {
   const router = express.Router();
@@ -36,10 +91,18 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
     }
 
     const fileRow = db
-      .prepare("SELECT id, name FROM files WHERE id = ? AND user_id = ? AND status = 'saved'")
-      .get(fileId, user.id) as { id: number; name: string } | undefined;
+      .prepare(
+        "SELECT id, name, share_blocked FROM files WHERE id = ? AND user_id = ? AND status = 'saved'",
+      )
+      .get(fileId, user.id) as { id: number; name: string; share_blocked: number } | undefined;
     if (!fileRow) {
       res.status(404).json({ error: "File not found." });
+      return;
+    }
+    if (fileRow.share_blocked) {
+      res.status(403).json({
+        error: "This file was reported and cannot get new share links until the owner reviews it.",
+      });
       return;
     }
 
@@ -247,7 +310,6 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
       return;
     }
 
-    const isFullStart = parsedRange === null || parsedRange.start === 0;
     const part = db
       .prepare(
         `SELECT main_message_id, backup_message_id
@@ -263,24 +325,34 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
       return;
     }
 
-    // Reserve download slot atomically before streaming starts.
-    if (isFullStart) {
-      db.exec("BEGIN IMMEDIATE");
-      const fresh = db
-        .prepare("SELECT revoked, expires_at, max_downloads, download_count FROM shares WHERE token_hash = ?")
-        .get(tokenHash) as {
+    const isResumeRequest = hasValidResumeGrant(req, config.sessionSecret, tokenHash);
+    const isInitialRange = parsedRange === null || parsedRange.start === 0;
+    let shouldGrantResume = false;
+
+    // Atomically enforce revoked/expired/download-limit for ALL requests (including Range start > 0).
+    db.exec("BEGIN IMMEDIATE");
+    const fresh = db
+      .prepare("SELECT revoked, expires_at, max_downloads, download_count FROM shares WHERE token_hash = ?")
+      .get(tokenHash) as
+      | {
           revoked: number;
           expires_at: number;
           max_downloads: number | null;
           download_count: number;
-        } | undefined;
+        }
+      | undefined;
 
-      if (!fresh || fresh.revoked || fresh.expires_at <= Date.now()) {
-        db.exec("ROLLBACK");
-        res.status(410).json({ error: "This share link is no longer active." });
-        return;
-      }
-      if (fresh.max_downloads !== null && fresh.download_count >= fresh.max_downloads) {
+    if (!fresh || fresh.revoked || fresh.expires_at <= Date.now()) {
+      db.exec("ROLLBACK");
+      res.status(410).json({ error: "This share link is no longer active." });
+      return;
+    }
+
+    const limitExhausted =
+      fresh.max_downloads !== null && fresh.download_count >= fresh.max_downloads;
+
+    if (isInitialRange && !isResumeRequest) {
+      if (limitExhausted) {
         db.exec("ROLLBACK");
         res.status(410).json({ error: "This share link has reached its download limit." });
         return;
@@ -288,7 +360,17 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
       db.prepare("UPDATE shares SET download_count = download_count + 1 WHERE token_hash = ?").run(
         tokenHash,
       );
-      db.exec("COMMIT");
+      shouldGrantResume = true;
+    } else if (limitExhausted && !isResumeRequest) {
+      // Request starting after byte 0 without a prior allowed download grant cannot bypass the limit.
+      db.exec("ROLLBACK");
+      res.status(410).json({ error: "This share link has reached its download limit." });
+      return;
+    }
+    db.exec("COMMIT");
+
+    if (shouldGrantResume) {
+      setResumeGrantCookie(req, res, config.sessionSecret, tokenHash, token);
     }
 
     await streamTelegramFile({
@@ -318,8 +400,8 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
 
     const tokenHash = sha256Hex(token);
     const exists = db
-      .prepare("SELECT token_hash FROM shares WHERE token_hash = ?")
-      .get(tokenHash) as { token_hash: string } | undefined;
+      .prepare("SELECT token_hash, file_id FROM shares WHERE token_hash = ?")
+      .get(tokenHash) as { token_hash: string; file_id: number } | undefined;
     if (!exists) {
       res.status(404).json({ error: "Share link not found." });
       return;
@@ -327,6 +409,7 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
 
     db.exec("BEGIN IMMEDIATE");
     db.prepare("UPDATE shares SET revoked = 1 WHERE token_hash = ?").run(tokenHash);
+    db.prepare("UPDATE files SET share_blocked = 1 WHERE id = ?").run(exists.file_id);
     db.prepare(
       "INSERT INTO reports (share_token_hash, reason, created_at) VALUES (?, ?, ?)",
     ).run(tokenHash, reason, Date.now());

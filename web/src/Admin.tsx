@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import {
+  adminClearFileReview,
   adminDeleteFile,
   fetchAdminOverview,
   setUserBlocked,
@@ -64,6 +65,21 @@ export default function Admin({ onBack, onLogout, loggingOut }: AdminProps) {
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Action failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleClearReview(file: AdminFile) {
+    setError(null);
+    setNotice(null);
+    setBusy(true);
+    try {
+      await adminClearFileReview(file.id);
+      setNotice(`Marked "${file.name}" as reviewed. Sharing is allowed again.`);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not clear review hold.");
     } finally {
       setBusy(false);
     }
@@ -270,6 +286,16 @@ export default function Admin({ onBack, onLogout, loggingOut }: AdminProps) {
                         <tr key={f.id}>
                           <td className="px-4 py-2.5 font-medium text-slate-900 max-w-[260px] truncate">
                             {f.name}
+                            {f.status === "deleting" ? (
+                              <span className="ml-2 rounded-full bg-amber-50 border border-amber-200 px-2 py-0.5 text-[10px] font-medium text-amber-800">
+                                Deleting
+                              </span>
+                            ) : null}
+                            {f.shareBlocked ? (
+                              <span className="ml-2 rounded-full bg-red-50 border border-red-200 px-2 py-0.5 text-[10px] font-medium text-red-700">
+                                Reported
+                              </span>
+                            ) : null}
                           </td>
                           <td className="px-4 py-2.5 text-slate-600">
                             {f.ownerEmail}
@@ -277,14 +303,24 @@ export default function Admin({ onBack, onLogout, loggingOut }: AdminProps) {
                           <td className="px-4 py-2.5 text-slate-600 whitespace-nowrap">
                             {formatSize(f.size)}
                           </td>
-                          <td className="px-4 py-2.5 text-right">
+                          <td className="px-4 py-2.5 text-right whitespace-nowrap space-x-2">
+                            {f.shareBlocked ? (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void handleClearReview(f)}
+                                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-800 hover:bg-slate-100 cursor-pointer disabled:opacity-60"
+                              >
+                                Allow sharing
+                              </button>
+                            ) : null}
                             <button
                               type="button"
                               disabled={busy}
                               onClick={() => void handleDeleteFile(f)}
                               className="rounded-lg border border-red-200 bg-white px-2.5 py-1 text-xs font-medium text-red-700 hover:bg-red-50 cursor-pointer disabled:opacity-60"
                             >
-                              Delete
+                              {f.status === "deleting" ? "Retry delete" : "Delete"}
                             </button>
                           </td>
                         </tr>

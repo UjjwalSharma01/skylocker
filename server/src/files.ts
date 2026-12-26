@@ -9,6 +9,7 @@ import type { AppConfig } from "./config.js";
 import { createRateLimiter, requireAuth } from "./auth.js";
 import { getSharedBotClient, withFloodWaitOnce } from "./telegram/client.js";
 import { parseSingleRange, streamTelegramFile } from "./streamDownload.js";
+import { deleteFileSafely } from "./deleteFile.js";
 
 const MAX_FILE_SIZE = 2 * 1024 * 1024 * 1024; // 2 GB in v1
 const CHUNK_SIZE = 4 * 1024 * 1024; // 4 MiB per HTTP chunk
@@ -502,7 +503,7 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
     res.json({ ok: true, id: fileId, folderId });
   });
 
-  // Delete a file from BOTH Telegram channels, disable shares, and remove DB rows.
+  // Delete a file safely: revoke shares + mark 'deleting' first, then delete from BOTH Telegram channels.
   router.delete("/files/:id", auth, async (req, res) => {
     const user = req.user!;
     const fileId = Number(req.params.id);
@@ -511,51 +512,17 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
       return;
     }
 
-    const fileRow = db
-      .prepare("SELECT id, name FROM files WHERE id = ? AND user_id = ? AND status = 'saved'")
-      .get(fileId, user.id) as { id: number; name: string } | undefined;
-    if (!fileRow) {
-      res.status(404).json({ error: "File not found." });
-      return;
-    }
-
-    const parts = db
-      .prepare("SELECT main_message_id, backup_message_id FROM parts WHERE file_id = ?")
-      .all(fileId) as Array<{ main_message_id: number; backup_message_id: number }>;
-
     try {
-      const mainIds = parts.map((p) => p.main_message_id);
-      const backupIds = parts.map((p) => p.backup_message_id);
-
-      if (mainIds.length > 0 || backupIds.length > 0) {
-        const client = await getSharedBotClient(config);
-        if (mainIds.length > 0) {
-          await withFloodWaitOnce("delete main", () =>
-            client.deleteMessages(config.mainChannelId, mainIds, { revoke: true }),
-          );
-        }
-        if (backupIds.length > 0) {
-          await withFloodWaitOnce("delete backup", () =>
-            client.deleteMessages(config.backupChannelId, backupIds, { revoke: true }),
-          );
-        }
+      const outcome = await deleteFileSafely(db, config, fileId, user.id);
+      if (outcome === "not_found") {
+        res.status(404).json({ error: "File not found." });
+        return;
       }
-
-      db.exec("BEGIN IMMEDIATE");
-      db.prepare("UPDATE shares SET revoked = 1 WHERE file_id = ?").run(fileId);
-      db.prepare("DELETE FROM files WHERE id = ? AND user_id = ?").run(fileId, user.id);
-      db.exec("COMMIT");
-
       res.json({ ok: true });
     } catch (err) {
-      try {
-        db.exec("ROLLBACK");
-      } catch {
-        // ignore
-      }
       console.error("[delete] error:", err instanceof Error ? err.message : err);
       res.status(502).json({
-        error: "Could not delete file from Telegram. Please try again.",
+        error: "File shares were revoked and deletion started, but Telegram failed. Safe to retry delete.",
       });
     }
   });
