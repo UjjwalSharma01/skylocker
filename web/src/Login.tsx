@@ -239,6 +239,70 @@ export default function Login({
     if (focusIdx >= 0) codeRefs.current[focusIdx]?.focus();
   }
 
+  async function runTelegramSignIn(opts: {
+    apiId: number;
+    apiHash: string;
+    useCustom: boolean;
+    prefilledPhone?: string;
+  }) {
+    setError(null);
+    if (opts.useCustom && staySignedIn) {
+      try {
+        localStorage.setItem(
+          "skylocker_browser_creds",
+          JSON.stringify({ apiId: opts.apiId, apiHash: opts.apiHash }),
+        );
+      } catch {
+        // ignore storage errors
+      }
+    }
+
+    setSubmitting(true);
+    try {
+      const auth = await import("./telegram/auth.ts");
+      await auth.signInBrowser({
+        apiId: opts.apiId,
+        apiHash: opts.apiHash,
+        staySignedIn,
+        saveCustomCreds: opts.useCustom,
+        callbacks: {
+          phoneNumber: () =>
+            opts.prefilledPhone
+              ? Promise.resolve(opts.prefilledPhone)
+              : ask("phone", "Include country code, e.g. +919876543210 or +15551234567"),
+          phoneCode: (delivery) =>
+            ask(
+              "code",
+              delivery
+                ? `Enter the login code sent via ${delivery}.`
+                : "Enter the login code sent by Telegram.",
+            ),
+          password: (hint) =>
+            ask(
+              "password",
+              hint
+                ? `Two-step verification password (hint: ${hint}).`
+                : "Enter your Telegram two-step verification (2FA) password.",
+            ),
+          emailAddress: () => ask("email", "Telegram requested a login email address."),
+          emailVerification: () =>
+            ask("emailCode", "Enter the verification code sent to your email."),
+        },
+      });
+      onTelegramSignedIn();
+    } catch (err) {
+      setPromptKind(null);
+      resolverRef.current = null;
+      showError(
+        err instanceof Error
+          ? err.message
+          : "Could not sign in to Telegram. Please check your details and try again.",
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
   async function startTelegramLogin(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setError(null);
@@ -278,47 +342,41 @@ export default function Login({
       }
     }
 
-    setSubmitting(true);
-    try {
-      const auth = await import("./telegram/auth.ts");
-      await auth.signInBrowser({
-        apiId: chosenApiId,
-        apiHash: chosenApiHash,
-        staySignedIn,
-        saveCustomCreds: useCustom,
-        callbacks: {
-          phoneNumber: () => Promise.resolve(cleanedPhone),
-          phoneCode: (delivery) =>
-            ask(
-              "code",
-              delivery
-                ? `Enter the login code sent via ${delivery}.`
-                : "Enter the login code sent by Telegram.",
-            ),
-          password: (hint) =>
-            ask(
-              "password",
-              hint
-                ? `Two-step verification password (hint: ${hint}).`
-                : "Enter your Telegram two-step verification (2FA) password.",
-            ),
-          emailAddress: () => ask("email", "Telegram requested a login email address."),
-          emailVerification: () =>
-            ask("emailCode", "Enter the verification code sent to your email."),
-        },
-      });
-      onTelegramSignedIn();
-    } catch (err) {
-      setPromptKind(null);
-      resolverRef.current = null;
-      showError(
-        err instanceof Error
-          ? err.message
-          : "Could not sign in to Telegram. Please check your details and try again.",
-      );
-    } finally {
-      setSubmitting(false);
+    await runTelegramSignIn({
+      apiId: chosenApiId,
+      apiHash: chosenApiHash,
+      useCustom,
+      prefilledPhone: cleanedPhone,
+    });
+  }
+
+  async function connectWithCustomKeys() {
+    setError(null);
+    const parsedId = Number(apiId.trim());
+    const cleanedHash = apiHash.trim();
+    if (!Number.isInteger(parsedId) || parsedId <= 0 || !cleanedHash) {
+      showError("Enter a valid numeric API ID and API Hash from my.telegram.org.");
+      return;
     }
+
+    const rawPhone = phoneNumber.trim();
+    let prefilledPhone: string | undefined;
+    if (rawPhone) {
+      const candidate = rawPhone.startsWith("+")
+        ? rawPhone.replace(/[\s()-]/g, "")
+        : `${countryCode}${rawPhone.replace(/[\s()-]/g, "")}`.replace(/^\+\+/, "+");
+      if (/^\+\d{6,16}$/.test(candidate)) {
+        prefilledPhone = candidate;
+      }
+    }
+
+    setShowApiCreds(false);
+    await runTelegramSignIn({
+      apiId: parsedId,
+      apiHash: cleanedHash,
+      useCustom: true,
+      prefilledPhone,
+    });
   }
 
   const hasThirdStep = promptKind === "password" || promptKind === "email";
@@ -742,29 +800,18 @@ export default function Login({
                         </div>
                         <button
                           type="button"
-                          onClick={() => {
-                            const parsedId = Number(apiId.trim());
-                            if (!Number.isInteger(parsedId) || parsedId <= 0 || !apiHash.trim()) {
-                              showError("Enter a valid numeric API ID and API Hash from my.telegram.org.");
-                              return;
-                            }
-                            if (staySignedIn) {
-                              try {
-                                localStorage.setItem(
-                                  "skylocker_browser_creds",
-                                  JSON.stringify({ apiId: parsedId, apiHash: apiHash.trim() }),
-                                );
-                              } catch {
-                                // ignore storage errors
-                              }
-                            }
-                            setError(null);
-                            setShowApiCreds(false);
-                            document.getElementById("tg-phone")?.focus();
-                          }}
-                          className="w-full rounded-[12px] bg-[#0A66F5] text-[#F2F2F2] px-4 py-2.5 text-sm font-medium hover:bg-[#0A66F5]/90 transition-colors cursor-pointer"
+                          disabled={submitting}
+                          onClick={() => void connectWithCustomKeys()}
+                          className="w-full rounded-[12px] bg-[#0A66F5] text-[#F2F2F2] px-4 py-2.5 text-sm font-medium hover:bg-[#0A66F5]/90 transition-colors cursor-pointer inline-flex items-center justify-center gap-2"
                         >
-                          Save keys
+                          {submitting ? (
+                            <>
+                              <span>Connecting</span>
+                              <LoadingDots label="Connecting to Telegram" />
+                            </>
+                          ) : (
+                            <RollText>Connect with these keys</RollText>
+                          )}
                         </button>
                       </div>
                     ) : null}
