@@ -11,6 +11,16 @@
 Open-source web drive with **two modes**: straight from your browser to your own Saved Messages, or an invite-only Cloud drive backed by dual private channels.
 
 <p>
+  <a href="https://skylocker.pages.dev">
+    <img src="https://img.shields.io/badge/Open%20SkyLocker%20%E2%86%92-0A66F5?style=for-the-badge&logo=cloudflare&logoColor=F2F2F2" alt="Open SkyLocker" />
+  </a>
+  &nbsp;
+  <a href="https://github.com/tanmayxverma/skylocker">
+    <img src="https://img.shields.io/badge/Star%20on%20GitHub-161616?style=for-the-badge&logo=github&logoColor=F2F2F2" alt="Star on GitHub" />
+  </a>
+</p>
+
+<p>
   <a href="https://github.com/tanmayxverma/skylocker/stargazers">
     <img src="https://img.shields.io/github/stars/tanmayxverma/skylocker?style=flat-square&color=0A66F5&labelColor=161616" alt="GitHub stars" />
   </a>
@@ -22,7 +32,9 @@ Open-source web drive with **two modes**: straight from your browser to your own
 
 <br />
 
-<img src="docs/hero.png" alt="SkyLocker landing page preview" width="100%" />
+<a href="https://skylocker.pages.dev">
+  <img src="docs/hero.png" alt="SkyLocker landing page preview" width="100%" />
+</a>
 
 </div>
 
