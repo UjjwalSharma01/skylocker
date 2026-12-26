@@ -1,5 +1,6 @@
 import { Api, helpers } from "teleproto";
 import { getActiveClient, withFloodWaitCountdown } from "./client.ts";
+import { E2EE_TAG, decryptBytesInBrowser, encryptFileInBrowser } from "./e2ee.ts";
 
 export const SKYLOCKER_TAG = "#skylocker";
 const BIG_FILE_THRESHOLD = 10 * 1024 * 1024; // 10 MiB
@@ -11,6 +12,7 @@ export interface SavedFileItem {
   size: number;
   date: number;
   caption: string;
+  encrypted: boolean;
   message: Api.Message;
 }
 
@@ -43,12 +45,14 @@ export async function listSavedFiles(
       if (!(msg.media.document instanceof Api.Document)) continue;
 
       const doc = msg.media.document;
+      const encrypted = text.includes(E2EE_TAG);
       items.push({
         id: msg.id,
         name: getDocumentFileName(doc, msg.id),
         size: Number(doc.size.toString()),
         date: msg.date * 1000,
         caption: text,
+        encrypted,
         message: msg,
       });
     }
@@ -67,32 +71,46 @@ export async function uploadSavedFile(
     signal: AbortSignal;
     onProgress: (uploadedBytes: number, totalBytes: number) => void;
     onFloodWait?: (secondsLeft: number) => void;
+    passphrase?: string;
   },
-): Promise<void> {
+): Promise<{ encrypted: boolean }> {
   const client = getActiveClient();
   if (!client) throw new Error("Not signed in to Telegram.");
 
-  options.onProgress(0, file.size);
+  let uploadTarget: File = file;
+  let caption = SKYLOCKER_TAG;
+  let encrypted = false;
 
-  if (file.size <= BIG_FILE_THRESHOLD) {
+  if (options.passphrase) {
+    const enc = await encryptFileInBrowser(file, options.passphrase);
+    uploadTarget = new File([enc.blob], enc.opaqueName, {
+      type: "application/octet-stream",
+    });
+    caption = `${SKYLOCKER_TAG} ${E2EE_TAG}`;
+    encrypted = true;
+  }
+
+  options.onProgress(0, uploadTarget.size);
+
+  if (uploadTarget.size <= BIG_FILE_THRESHOLD) {
     await withFloodWaitCountdown(options.onFloodWait, options.signal, async () => {
       await client.sendFile("me", {
-        file,
+        file: uploadTarget,
         forceDocument: true,
-        caption: SKYLOCKER_TAG,
-        attributes: [new Api.DocumentAttributeFilename({ fileName: file.name })],
+        caption,
+        attributes: [new Api.DocumentAttributeFilename({ fileName: uploadTarget.name })],
         progressCallback: (fraction) => {
           const clamped = Math.max(0, Math.min(1, Number(fraction) || 0));
-          options.onProgress(Math.round(clamped * file.size), file.size);
+          options.onProgress(Math.round(clamped * uploadTarget.size), uploadTarget.size);
         },
       });
     });
-    return;
+    return { encrypted };
   }
 
   // Sliced big-file upload: reads only 512 KiB at a time from browser File.
   const fileId = helpers.generateRandomLong(true);
-  const totalParts = Math.ceil(file.size / UPLOAD_PART_SIZE);
+  const totalParts = Math.ceil(uploadTarget.size / UPLOAD_PART_SIZE);
   let uploadedBytes = 0;
 
   for (let partIndex = 0; partIndex < totalParts; partIndex++) {
@@ -101,8 +119,8 @@ export async function uploadSavedFile(
     }
 
     const offset = partIndex * UPLOAD_PART_SIZE;
-    const end = Math.min(offset + UPLOAD_PART_SIZE, file.size);
-    const arrayBuf = await file.slice(offset, end).arrayBuffer();
+    const end = Math.min(offset + UPLOAD_PART_SIZE, uploadTarget.size);
+    const arrayBuf = await uploadTarget.slice(offset, end).arrayBuffer();
     const bytes = new Uint8Array(arrayBuf);
 
     await withFloodWaitCountdown(options.onFloodWait, options.signal, async () => {
@@ -120,23 +138,25 @@ export async function uploadSavedFile(
     });
 
     uploadedBytes = end;
-    options.onProgress(uploadedBytes, file.size);
+    options.onProgress(uploadedBytes, uploadTarget.size);
   }
 
   const inputFile = new Api.InputFileBig({
     id: fileId,
     parts: totalParts,
-    name: file.name,
+    name: uploadTarget.name,
   });
 
   await withFloodWaitCountdown(options.onFloodWait, options.signal, async () => {
     await client.sendFile("me", {
       file: inputFile,
       forceDocument: true,
-      caption: SKYLOCKER_TAG,
-      attributes: [new Api.DocumentAttributeFilename({ fileName: file.name })],
+      caption,
+      attributes: [new Api.DocumentAttributeFilename({ fileName: uploadTarget.name })],
     });
   });
+
+  return { encrypted };
 }
 
 interface SavePickerWindow extends Window {
@@ -165,20 +185,25 @@ export async function downloadSavedFile(
     signal: AbortSignal;
     onProgress: (downloadedBytes: number, totalBytes: number, streamedToDisk: boolean) => void;
     onFloodWait?: (secondsLeft: number) => void;
+    passphrase?: string;
   },
-): Promise<{ streamedToDisk: boolean }> {
+): Promise<{ streamedToDisk: boolean; fileName: string }> {
   const client = getActiveClient();
   if (!client) throw new Error("Not signed in to Telegram.");
 
+  if (item.encrypted && !options.passphrase) {
+    throw new Error("Enter your Vault passphrase above to decrypt and download this file.");
+  }
+
   const win = window as SavePickerWindow;
-  const streamedToDisk = typeof win.showSaveFilePicker === "function";
+  const canPickDisk = !item.encrypted && typeof win.showSaveFilePicker === "function";
   let writable: {
     write: (chunk: Uint8Array) => Promise<void>;
     close: () => Promise<void>;
     abort: () => Promise<void>;
   } | null = null;
 
-  if (streamedToDisk) {
+  if (canPickDisk) {
     const handle = await win.showSaveFilePicker!({ suggestedName: item.name });
     writable = await handle.createWritable();
   }
@@ -200,7 +225,7 @@ export async function downloadSavedFile(
 
     const memoryChunks: Uint8Array[] = [];
     let downloadedBytes = 0;
-    options.onProgress(0, item.size, streamedToDisk);
+    options.onProgress(0, item.size, canPickDisk);
 
     for await (const chunk of client.iterDownload(freshMsg, { signal: options.signal })) {
       if (options.signal.aborted) {
@@ -213,25 +238,45 @@ export async function downloadSavedFile(
         memoryChunks.push(bytes.slice());
       }
       downloadedBytes += bytes.byteLength;
-      options.onProgress(downloadedBytes, item.size, streamedToDisk);
+      options.onProgress(downloadedBytes, item.size, canPickDisk);
     }
 
     if (writable) {
       await writable.close();
       writable = null;
-    } else {
-      const blob = new Blob(memoryChunks as BlobPart[]);
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = item.name;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      return { streamedToDisk: true, fileName: item.name };
     }
 
-    return { streamedToDisk };
+    let finalBlob: Blob;
+    let finalName = item.name;
+
+    if (item.encrypted) {
+      const totalLen = memoryChunks.reduce((s, c) => s + c.byteLength, 0);
+      const joined = new Uint8Array(totalLen);
+      let pos = 0;
+      for (const c of memoryChunks) {
+        joined.set(c, pos);
+        pos += c.byteLength;
+      }
+      const decrypted = await decryptBytesInBrowser(joined, options.passphrase!);
+      finalBlob = new Blob([decrypted.bytes as BlobPart], {
+        type: decrypted.meta.type || "application/octet-stream",
+      });
+      finalName = decrypted.meta.name || item.name;
+    } else {
+      finalBlob = new Blob(memoryChunks as BlobPart[]);
+    }
+
+    const url = URL.createObjectURL(finalBlob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = finalName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+    return { streamedToDisk: false, fileName: finalName };
   } catch (err) {
     if (writable) {
       await writable.abort().catch(() => {});
@@ -275,14 +320,21 @@ export async function fetchSavedFileBlob(
   options?: {
     signal?: AbortSignal;
     onFloodWait?: (secondsLeft: number) => void;
+    passphrase?: string;
   },
-): Promise<{ blob: Blob; mime: string }> {
+): Promise<{ blob: Blob; mime: string; name: string }> {
   const client = getActiveClient();
   if (!client) throw new Error("Not signed in to Telegram.");
 
-  const mime = getSavedFileMime(item.name);
-  if (!mime) {
-    throw new Error("Preview is not available for this file type.");
+  if (item.encrypted && !options?.passphrase) {
+    throw new Error("Enter your Vault passphrase above to preview this encrypted file.");
+  }
+
+  if (!item.encrypted) {
+    const mime = getSavedFileMime(item.name);
+    if (!mime) {
+      throw new Error("Preview is not available for this file type.");
+    }
   }
 
   const freshMsg = await withFloodWaitCountdown(
@@ -306,7 +358,32 @@ export async function fetchSavedFileBlob(
     chunks.push(bytes.slice());
   }
 
-  return { blob: new Blob(chunks as BlobPart[], { type: mime }), mime };
+  if (item.encrypted) {
+    const totalLen = chunks.reduce((s, c) => s + c.byteLength, 0);
+    const joined = new Uint8Array(totalLen);
+    let pos = 0;
+    for (const c of chunks) {
+      joined.set(c, pos);
+      pos += c.byteLength;
+    }
+    const decrypted = await decryptBytesInBrowser(joined, options!.passphrase!);
+    const mime = getSavedFileMime(decrypted.meta.name) ?? decrypted.meta.type;
+    if (!mime) {
+      throw new Error("Preview is not available for this decrypted file type.");
+    }
+    return {
+      blob: new Blob([decrypted.bytes as BlobPart], { type: mime }),
+      mime,
+      name: decrypted.meta.name,
+    };
+  }
+
+  const mime = getSavedFileMime(item.name)!;
+  return {
+    blob: new Blob(chunks as BlobPart[], { type: mime }),
+    mime,
+    name: item.name,
+  };
 }
 
 /**

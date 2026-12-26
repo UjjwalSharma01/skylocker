@@ -57,6 +57,8 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
   const [floodWaitSec, setFloodWaitSec] = useState<number>(0);
   const [loggingOut, setLoggingOut] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
+  const [vaultPassphrase, setVaultPassphrase] = useState("");
+  const [showVaultKey, setShowVaultKey] = useState(false);
 
   const [preview, setPreview] = useState<{
     item: SavedFileItem;
@@ -125,25 +127,53 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
   }, [preview, closePreview]);
 
   async function openPreview(item: SavedFileItem) {
-    const kind = getPersonalPreviewKind(item.name);
-    if (!kind) return;
-    setPreview({ item, kind, url: null, text: null, loading: true, error: null });
+    const initialKind = item.encrypted ? "image" : getPersonalPreviewKind(item.name);
+    if (!initialKind) return;
+    if (item.encrypted && !vaultPassphrase) {
+      setError("Enter your Vault passphrase above to preview this encrypted file.");
+      return;
+    }
+    setPreview({
+      item,
+      kind: initialKind,
+      url: null,
+      text: null,
+      loading: true,
+      error: null,
+    });
     try {
       const mod = await import("./telegram/files.ts");
-      const { blob } = await mod.fetchSavedFileBlob(item, {
+      const { blob, name } = await mod.fetchSavedFileBlob(item, {
+        passphrase: vaultPassphrase || undefined,
         onFloodWait: (sec) => setFloodWaitSec(sec),
       });
-      if (kind === "text") {
+      const resolvedKind = getPersonalPreviewKind(name) ?? initialKind;
+      const displayItem = item.encrypted ? { ...item, name } : item;
+      if (resolvedKind === "text") {
         const text = (await blob.text()).slice(0, 100_000);
-        setPreview({ item, kind, url: null, text, loading: false, error: null });
+        setPreview({
+          item: displayItem,
+          kind: resolvedKind,
+          url: null,
+          text,
+          loading: false,
+          error: null,
+        });
       } else {
         const url = URL.createObjectURL(blob);
-        setPreview({ item, kind, url, text: null, loading: false, error: null });
+        setPreview({
+          item: displayItem,
+          kind: resolvedKind,
+          url,
+          text: null,
+          loading: false,
+          error: null,
+        });
       }
     } catch (err) {
       setPreview({
         item,
-        kind,
+        kind: initialKind,
         url: null,
         text: null,
         loading: false,
@@ -187,12 +217,17 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
 
     try {
       const mod = await import("./telegram/files.ts");
-      await mod.uploadSavedFile(file, {
+      const res = await mod.uploadSavedFile(file, {
         signal: controller.signal,
+        passphrase: vaultPassphrase || undefined,
         onProgress: (done, total) => setUploadState({ name: file.name, done, total, startedAt }),
         onFloodWait: (sec) => setFloodWaitSec(sec),
       });
-      setNotice(`Uploaded "${file.name}" to your Saved Messages (#skylocker).`);
+      setNotice(
+        res.encrypted
+          ? `Encrypted (AES-256-GCM) & uploaded "${file.name}" to Saved Messages.`
+          : `Uploaded "${file.name}" to your Saved Messages (#skylocker).`,
+      );
       await loadFiles();
     } catch (err) {
       if (controller.signal.aborted || (err instanceof DOMException && err.name === "AbortError")) {
@@ -233,14 +268,17 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
       const mod = await import("./telegram/files.ts");
       const res = await mod.downloadSavedFile(item, {
         signal: controller.signal,
+        passphrase: vaultPassphrase || undefined,
         onProgress: (done, total, streamedToDisk) =>
           setDownloadState({ name: item.name, done, total, streamedToDisk, startedAt }),
         onFloodWait: (sec) => setFloodWaitSec(sec),
       });
       setNotice(
         res.streamedToDisk
-          ? `Downloaded "${item.name}" straight to disk.`
-          : `Downloaded "${item.name}".`,
+          ? `Downloaded "${res.fileName}" straight to disk.`
+          : item.encrypted
+            ? `Decrypted & downloaded "${res.fileName}".`
+            : `Downloaded "${res.fileName}".`,
       );
     } catch (err) {
       if (controller.signal.aborted || (err instanceof DOMException && err.name === "AbortError")) {
@@ -378,6 +416,55 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
             during big uploads or downloads.
           </div>
         ) : null}
+
+        <section className="rounded-xl border border-slate-200 bg-white p-4 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-xs font-semibold text-slate-900">
+                End-to-end encryption (optional AES-256-GCM Vault)
+              </h2>
+              <p className="text-[11px] text-slate-500">
+                Kept in memory only — encrypts file name &amp; bytes in your browser before
+                upload. Losing it means encrypted files cannot be recovered.
+              </p>
+            </div>
+            <span
+              className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium border ${
+                vaultPassphrase
+                  ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                  : "bg-slate-100 border-slate-200 text-slate-600"
+              }`}
+            >
+              {vaultPassphrase ? "Vault ON (E2EE)" : "Vault OFF"}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type={showVaultKey ? "text" : "password"}
+              value={vaultPassphrase}
+              onChange={(e) => setVaultPassphrase(e.target.value)}
+              placeholder="Set passphrase to encrypt new uploads & decrypt #e2ee files"
+              autoComplete="off"
+              className="flex-1 min-w-[220px] rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900"
+            />
+            <button
+              type="button"
+              onClick={() => setShowVaultKey((v) => !v)}
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+            >
+              {showVaultKey ? "Hide" : "Show"}
+            </button>
+            {vaultPassphrase ? (
+              <button
+                type="button"
+                onClick={() => setVaultPassphrase("")}
+                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                Lock
+              </button>
+            ) : null}
+          </div>
+        </section>
 
         <section className="rounded-xl border border-slate-200 bg-white p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="space-y-1">
@@ -533,7 +620,9 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {visibleFiles.map((item) => {
-                    const previewKind = getPersonalPreviewKind(item.name);
+                    const previewKind = item.encrypted
+                      ? "encrypted"
+                      : getPersonalPreviewKind(item.name);
                     return (
                     <tr key={item.id} className="hover:bg-slate-50">
                       <td className="px-4 py-3 font-medium text-slate-900 max-w-[200px] sm:max-w-[340px] truncate">
@@ -549,6 +638,11 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
                         ) : (
                           item.name
                         )}
+                        {item.encrypted ? (
+                          <span className="ml-2 rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-medium text-emerald-800">
+                            E2EE
+                          </span>
+                        ) : null}
                       </td>
                       <td className="px-4 py-3 text-slate-600 whitespace-nowrap">
                         {formatSize(item.size)}
