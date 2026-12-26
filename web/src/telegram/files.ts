@@ -3,6 +3,8 @@ import { getActiveClient, withFloodWaitCountdown } from "./client.ts";
 import { E2EE_TAG, decryptBytesInBrowser, encryptFileInBrowser } from "./e2ee.ts";
 
 export const SKYLOCKER_TAG = "#skylocker";
+const FOLDER_PREFIX = "#slfolder:";
+const NAME_PREFIX = "#slname:";
 const BIG_FILE_THRESHOLD = 10 * 1024 * 1024; // 10 MiB
 const UPLOAD_PART_SIZE = 512 * 1024; // 512 KiB (valid MTProto part size)
 
@@ -12,8 +14,59 @@ export interface SavedFileItem {
   size: number;
   date: number;
   caption: string;
+  folder: string | null;
   encrypted: boolean;
   message: Api.Message;
+}
+
+function encodeMeta(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  let bin = "";
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function decodeMeta(encoded: string): string | null {
+  try {
+    const padded = encoded.replace(/-/g, "+").replace(/_/g, "/");
+    const bin = atob(padded);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder().decode(bytes);
+  } catch {
+    return null;
+  }
+}
+
+function parseCaptionMeta(caption: string): { folder: string | null; customName: string | null } {
+  let folder: string | null = null;
+  let customName: string | null = null;
+  for (const line of caption.split(/\r?\n/)) {
+    const t = line.trim();
+    if (t.startsWith(FOLDER_PREFIX)) {
+      const decoded = decodeMeta(t.slice(FOLDER_PREFIX.length));
+      if (decoded && decoded.trim()) folder = decoded.trim();
+    } else if (t.startsWith(NAME_PREFIX)) {
+      const decoded = decodeMeta(t.slice(NAME_PREFIX.length));
+      if (decoded && decoded.trim()) customName = decoded.trim();
+    }
+  }
+  return { folder, customName };
+}
+
+function buildCaption(opts: {
+  encrypted: boolean;
+  folder?: string | null;
+  customName?: string | null;
+}): string {
+  const lines = [opts.encrypted ? `${SKYLOCKER_TAG} ${E2EE_TAG}` : SKYLOCKER_TAG];
+  if (opts.folder && opts.folder.trim()) {
+    lines.push(`${FOLDER_PREFIX}${encodeMeta(opts.folder.trim())}`);
+  }
+  if (opts.customName && opts.customName.trim()) {
+    lines.push(`${NAME_PREFIX}${encodeMeta(opts.customName.trim())}`);
+  }
+  return lines.join("\n");
 }
 
 function getDocumentFileName(doc: Api.Document, fallbackId: number): string {
@@ -46,18 +99,60 @@ export async function listSavedFiles(
 
       const doc = msg.media.document;
       const encrypted = text.includes(E2EE_TAG);
+      const { folder, customName } = parseCaptionMeta(text);
+      const rawName = getDocumentFileName(doc, msg.id);
       items.push({
         id: msg.id,
-        name: getDocumentFileName(doc, msg.id),
+        name: customName ?? rawName,
         size: Number(doc.size.toString()),
         date: msg.date * 1000,
         caption: text,
+        folder,
         encrypted,
         message: msg,
       });
     }
     return items;
   });
+}
+
+/**
+ * Updates folder and/or display name of a Saved Messages file via EditMessage.
+ * Instant metadata edit — never re-uploads file bytes.
+ */
+export async function updateSavedFileMeta(
+  item: SavedFileItem,
+  patch: { folder?: string | null; name?: string | null },
+  onFloodWait?: (secondsLeft: number) => void,
+): Promise<{ folder: string | null; name: string }> {
+  const client = getActiveClient();
+  if (!client) throw new Error("Not signed in to Telegram.");
+
+  const currentMeta = parseCaptionMeta(item.caption);
+  const nextFolder = patch.folder !== undefined ? (patch.folder?.trim() || null) : currentMeta.folder;
+  const nextCustomName =
+    patch.name !== undefined ? (patch.name?.trim() || null) : currentMeta.customName;
+
+  const nextCaption = buildCaption({
+    encrypted: item.encrypted,
+    folder: nextFolder,
+    customName: nextCustomName,
+  });
+
+  await withFloodWaitCountdown(onFloodWait, undefined, async () => {
+    await client.invoke(
+      new Api.messages.EditMessage({
+        peer: new Api.InputPeerSelf(),
+        id: item.id,
+        message: nextCaption,
+      }),
+    );
+  });
+
+  return {
+    folder: nextFolder,
+    name: nextCustomName ?? item.name,
+  };
 }
 
 /**
@@ -143,13 +238,13 @@ export async function uploadSavedFile(
     onProgress: (uploadedBytes: number, totalBytes: number) => void;
     onFloodWait?: (secondsLeft: number) => void;
     passphrase?: string;
+    folder?: string | null;
   },
 ): Promise<{ encrypted: boolean }> {
   const client = getActiveClient();
   if (!client) throw new Error("Not signed in to Telegram.");
 
   let uploadTarget: File = file;
-  let caption = SKYLOCKER_TAG;
   let encrypted = false;
 
   if (options.passphrase) {
@@ -157,9 +252,13 @@ export async function uploadSavedFile(
     uploadTarget = new File([enc.blob], enc.opaqueName, {
       type: "application/octet-stream",
     });
-    caption = `${SKYLOCKER_TAG} ${E2EE_TAG}`;
     encrypted = true;
   }
+
+  const caption = buildCaption({
+    encrypted,
+    folder: options.folder ?? null,
+  });
 
   const totalSize = uploadTarget.size;
   const isBig = totalSize > BIG_FILE_THRESHOLD;

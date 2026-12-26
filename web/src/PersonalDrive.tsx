@@ -19,8 +19,32 @@ interface PersonalDriveProps {
   onLoggedOut: () => void;
 }
 
+type FolderFilter = "all" | "root" | string;
 type SortMode = "newest" | "oldest" | "name" | "largest";
 type ViewMode = "list" | "grid";
+
+const FOLDERS_STORAGE_KEY = "skylocker_tg_folders";
+const DRAG_FILE_MIME = "application/x-skylocker-tg-file-id";
+
+function loadLocalFolders(): string[] {
+  try {
+    const raw = localStorage.getItem(FOLDERS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((x): x is string => typeof x === "string" && x.trim().length > 0);
+  } catch {
+    return [];
+  }
+}
+
+function saveLocalFolders(names: string[]): void {
+  try {
+    localStorage.setItem(FOLDERS_STORAGE_KEY, JSON.stringify(names));
+  } catch {
+    // ignore storage errors
+  }
+}
 
 function formatSize(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
@@ -56,7 +80,11 @@ function getPersonalPreviewKind(
 
 export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
   const [files, setFiles] = useState<SavedFileItem[]>([]);
+  const [localFolders, setLocalFolders] = useState<string[]>(() => loadLocalFolders());
+  const [selectedFolder, setSelectedFolder] = useState<FolderFilter>("all");
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [sortMode, setSortMode] = useState<SortMode>("newest");
   const [viewMode, setViewMode] = useState<ViewMode>("list");
@@ -65,6 +93,8 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
   const [floodWaitSec, setFloodWaitSec] = useState<number>(0);
   const [loggingOut, setLoggingOut] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
+  const [draggedFileId, setDraggedFileId] = useState<number | null>(null);
+  const [dropTargetKey, setDropTargetKey] = useState<string | null>(null);
   const [vaultPassphrase, setVaultPassphrase] = useState("");
   const [showSettings, setShowSettings] = useState(false);
   const [encryptionEnabled, setEncryptionEnabled] = useState(false);
@@ -102,6 +132,22 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
   const canStreamToDisk =
     typeof (window as { showSaveFilePicker?: unknown }).showSaveFilePicker === "function";
 
+  // Merge local empty folders + folders discovered in Telegram Saved Messages captions.
+  const folders = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const name of localFolders) {
+      map.set(name, 0);
+    }
+    for (const f of files) {
+      if (f.folder) {
+        map.set(f.folder, (map.get(f.folder) ?? 0) + 1);
+      }
+    }
+    return Array.from(map.entries())
+      .map(([name, fileCount]) => ({ name, fileCount }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [files, localFolders]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -121,6 +167,21 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
       const mod = await import("./telegram/files.ts");
       const list = await mod.listSavedFiles((sec) => setFloodWaitSec(sec));
       setFiles(list);
+      setSelectedIds([]);
+      // Persist discovered folder names from other devices locally too.
+      const discovered = new Set(loadLocalFolders());
+      let changed = false;
+      for (const f of list) {
+        if (f.folder && !discovered.has(f.folder)) {
+          discovered.add(f.folder);
+          changed = true;
+        }
+      }
+      if (changed) {
+        const merged = Array.from(discovered);
+        setLocalFolders(merged);
+        saveLocalFolders(merged);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not read Saved Messages.");
     } finally {
@@ -175,24 +236,10 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
       const displayItem = item.encrypted ? { ...item, name } : item;
       if (resolvedKind === "text") {
         const text = (await blob.text()).slice(0, 100_000);
-        setPreview({
-          item: displayItem,
-          kind: resolvedKind,
-          url: null,
-          text,
-          loading: false,
-          error: null,
-        });
+        setPreview({ item: displayItem, kind: resolvedKind, url: null, text, loading: false, error: null });
       } else {
         const url = URL.createObjectURL(blob);
-        setPreview({
-          item: displayItem,
-          kind: resolvedKind,
-          url,
-          text: null,
-          loading: false,
-          error: null,
-        });
+        setPreview({ item: displayItem, kind: resolvedKind, url, text: null, loading: false, error: null });
       }
     } catch (err) {
       setPreview({
@@ -209,20 +256,29 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
   }
 
   const visibleFiles = useMemo(() => {
+    const inFolder =
+      selectedFolder === "all"
+        ? files
+        : selectedFolder === "root"
+          ? files.filter((f) => !f.folder)
+          : files.filter((f) => f.folder === selectedFolder);
     const q = searchQuery.trim().toLowerCase();
-    const filtered = q ? files.filter((f) => f.name.toLowerCase().includes(q)) : files;
+    const filtered = q ? inFolder.filter((f) => f.name.toLowerCase().includes(q)) : inFolder;
     const sorted = [...filtered];
     if (sortMode === "oldest") sorted.sort((a, b) => a.date - b.date);
     else if (sortMode === "name") sorted.sort((a, b) => a.name.localeCompare(b.name));
     else if (sortMode === "largest") sorted.sort((a, b) => b.size - a.size);
     else sorted.sort((a, b) => b.date - a.date);
     return sorted;
-  }, [files, searchQuery, sortMode]);
+  }, [files, selectedFolder, searchQuery, sortMode]);
 
-  const totalBytes = useMemo(
-    () => files.reduce((sum, f) => sum + f.size, 0),
-    [files],
-  );
+  const totalBytes = useMemo(() => files.reduce((sum, f) => sum + f.size, 0), [files]);
+
+  function toggleSelected(id: number) {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
+    );
+  }
 
   async function startUpload(file: File) {
     if (uploadState || downloadState) return;
@@ -237,6 +293,8 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
     const controller = new AbortController();
     transferAbortRef.current = controller;
     const startedAt = Date.now();
+    const targetFolder =
+      selectedFolder !== "all" && selectedFolder !== "root" ? selectedFolder : null;
     setUploadState({ name: file.name, done: 0, total: file.size, startedAt });
 
     const activePassphrase = encryptionEnabled && vaultPassphrase ? vaultPassphrase : undefined;
@@ -245,13 +303,14 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
       const res = await mod.uploadSavedFile(file, {
         signal: controller.signal,
         passphrase: activePassphrase,
+        folder: targetFolder,
         onProgress: (done, total) => setUploadState({ name: file.name, done, total, startedAt }),
         onFloodWait: (sec) => setFloodWaitSec(sec),
       });
       setNotice(
         res.encrypted
           ? `Encrypted with Vault & uploaded "${file.name}".`
-          : `Uploaded "${file.name}" to Saved Messages.`,
+          : `Uploaded "${file.name}"${targetFolder ? ` to "${targetFolder}"` : ""}.`,
       );
       await loadFiles();
     } catch (err) {
@@ -318,6 +377,147 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
     }
   }
 
+  async function moveItemsToFolder(ids: number[], targetFolder: string | null) {
+    if (ids.length === 0) return;
+    setError(null);
+    setNotice(null);
+    setBusy(true);
+    try {
+      const mod = await import("./telegram/files.ts");
+      const targets = files.filter((f) => ids.includes(f.id));
+      for (const item of targets) {
+        await mod.updateSavedFileMeta(item, { folder: targetFolder }, (sec) => setFloodWaitSec(sec));
+      }
+      setNotice(
+        ids.length === 1
+          ? `Moved file to "${targetFolder ?? "No folder"}".`
+          : `Moved ${ids.length} files to "${targetFolder ?? "No folder"}".`,
+      );
+      await loadFiles();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not move file.");
+    } finally {
+      setFloodWaitSec(0);
+      setBusy(false);
+    }
+  }
+
+  function handleCreateFolder() {
+    setModal({
+      mode: "prompt",
+      title: "New folder",
+      placeholder: "e.g. Photos, Receipts, Projects",
+      confirmLabel: "Create folder",
+      onSubmit: (name) => {
+        if (folders.some((f) => f.name.toLowerCase() === name.toLowerCase())) {
+          setError(`Folder "${name}" already exists.`);
+          return;
+        }
+        const next = [...localFolders, name];
+        setLocalFolders(next);
+        saveLocalFolders(next);
+        setSelectedFolder(name);
+        setNotice(`Folder "${name}" created. Drag files onto it to organize.`);
+      },
+    });
+  }
+
+  function handleRenameFolder(oldName: string) {
+    setModal({
+      mode: "prompt",
+      title: "Rename folder",
+      initialValue: oldName,
+      placeholder: "Folder name",
+      confirmLabel: "Save name",
+      onSubmit: async (nextName) => {
+        if (nextName === oldName) return;
+        setError(null);
+        setNotice(null);
+        setBusy(true);
+        try {
+          const mod = await import("./telegram/files.ts");
+          const inside = files.filter((f) => f.folder === oldName);
+          for (const item of inside) {
+            await mod.updateSavedFileMeta(item, { folder: nextName }, (sec) => setFloodWaitSec(sec));
+          }
+          const updated = localFolders.map((n) => (n === oldName ? nextName : n));
+          if (!updated.includes(nextName)) updated.push(nextName);
+          setLocalFolders(updated);
+          saveLocalFolders(updated);
+          setSelectedFolder(nextName);
+          setNotice(`Renamed folder to "${nextName}".`);
+          await loadFiles();
+        } catch (err) {
+          setError(err instanceof Error ? err.message : "Could not rename folder.");
+        } finally {
+          setFloodWaitSec(0);
+          setBusy(false);
+        }
+      },
+    });
+  }
+
+  function handleDeleteFolder(name: string) {
+    setModal({
+      mode: "confirm",
+      title: `Delete "${name}"?`,
+      description: 'Your files inside it will NOT be deleted — they will move to "No folder".',
+      confirmLabel: "Delete folder",
+      danger: true,
+      onSubmit: async () => {
+        setError(null);
+        setNotice(null);
+        setBusy(true);
+        try {
+          const mod = await import("./telegram/files.ts");
+          const inside = files.filter((f) => f.folder === name);
+          for (const item of inside) {
+            await mod.updateSavedFileMeta(item, { folder: null }, (sec) => setFloodWaitSec(sec));
+          }
+          const updated = localFolders.filter((n) => n !== name);
+          setLocalFolders(updated);
+          saveLocalFolders(updated);
+          setSelectedFolder("all");
+          setNotice(`Deleted folder "${name}". Files were moved to "No folder".`);
+          await loadFiles();
+        } catch (err) {
+          setError(err instanceof Error ? err.message : "Could not delete folder.");
+        } finally {
+          setFloodWaitSec(0);
+          setBusy(false);
+        }
+      },
+    });
+  }
+
+  function handleRenameFile(item: SavedFileItem) {
+    setModal({
+      mode: "prompt",
+      title: "Rename file",
+      description: "Metadata only — updates caption in Saved Messages, no re-upload.",
+      initialValue: item.name,
+      placeholder: "File name",
+      confirmLabel: "Save name",
+      onSubmit: async (nextName) => {
+        if (nextName === item.name) return;
+        setError(null);
+        setNotice(null);
+        setBusy(true);
+        try {
+          const mod = await import("./telegram/files.ts");
+          await mod.updateSavedFileMeta(item, { name: nextName }, (sec) => setFloodWaitSec(sec));
+          setNotice(`Renamed file to "${nextName}".`);
+          await loadFiles();
+        } catch (err) {
+          setError(err instanceof Error ? err.message : "Could not rename file.");
+        } finally {
+          setFloodWaitSec(0);
+          setBusy(false);
+        }
+      },
+    });
+  }
+
   function handleDelete(item: SavedFileItem) {
     setModal({
       mode: "confirm",
@@ -337,6 +537,36 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
           setError(err instanceof Error ? err.message : "Could not delete file.");
         } finally {
           setFloodWaitSec(0);
+        }
+      },
+    });
+  }
+
+  function handleBulkDelete() {
+    if (selectedIds.length === 0) return;
+    setModal({
+      mode: "confirm",
+      title: `Delete ${selectedIds.length} selected file(s)?`,
+      description: "This removes those messages from your Telegram Saved Messages.",
+      confirmLabel: "Delete selected",
+      danger: true,
+      onSubmit: async () => {
+        setError(null);
+        setNotice(null);
+        setBusy(true);
+        try {
+          const mod = await import("./telegram/files.ts");
+          const targets = files.filter((f) => selectedIds.includes(f.id));
+          for (const item of targets) {
+            await mod.deleteSavedFile(item, (sec) => setFloodWaitSec(sec));
+          }
+          setNotice(`Deleted ${targets.length} file(s).`);
+          await loadFiles();
+        } catch (err) {
+          setError(err instanceof Error ? err.message : "Could not delete selected files.");
+        } finally {
+          setFloodWaitSec(0);
+          setBusy(false);
         }
       },
     });
@@ -378,6 +608,42 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
     if (file) void startUpload(file);
   }
 
+  function startFileDrag(event: DragEvent<HTMLElement>, item: SavedFileItem) {
+    setDraggedFileId(item.id);
+    const ids = selectedIds.includes(item.id) ? selectedIds : [item.id];
+    event.dataTransfer.setData(DRAG_FILE_MIME, JSON.stringify(ids));
+    event.dataTransfer.effectAllowed = "move";
+  }
+
+  function endFileDrag() {
+    setDraggedFileId(null);
+    setDropTargetKey(null);
+  }
+
+  function handleFolderDragOver(event: DragEvent<HTMLElement>, key: string) {
+    if (!event.dataTransfer.types.includes(DRAG_FILE_MIME)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+    if (dropTargetKey !== key) setDropTargetKey(key);
+  }
+
+  async function handleFolderDrop(event: DragEvent<HTMLElement>, targetFolder: string | null) {
+    if (!event.dataTransfer.types.includes(DRAG_FILE_MIME)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setDropTargetKey(null);
+    setDraggedFileId(null);
+
+    let ids: number[] = [];
+    try {
+      const parsed = JSON.parse(event.dataTransfer.getData(DRAG_FILE_MIME));
+      if (Array.isArray(parsed)) ids = parsed.filter((x): x is number => typeof x === "number");
+    } catch {
+      if (draggedFileId !== null) ids = [draggedFileId];
+    }
+    await moveItemsToFolder(ids, targetFolder);
+  }
+
   function buildMenuItems(item: SavedFileItem): DriveMenuItem[] {
     const items: DriveMenuItem[] = [];
     const previewKind = item.encrypted ? "encrypted" : getPersonalPreviewKind(item.name);
@@ -389,13 +655,35 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
       onClick: () => void handleDownload(item),
       disabled: uploadState !== null || downloadState !== null,
     });
-    items.push({
-      label: "Delete",
-      onClick: () => handleDelete(item),
-      danger: true,
-    });
+    items.push({ label: "Rename", onClick: () => handleRenameFile(item), disabled: busy });
+    if (item.folder) {
+      items.push({
+        label: "Move to: No folder",
+        onClick: () => void moveItemsToFolder([item.id], null),
+        disabled: busy,
+      });
+    }
+    for (const folder of folders) {
+      if (folder.name !== item.folder) {
+        items.push({
+          label: `Move to: ${folder.name}`,
+          onClick: () => void moveItemsToFolder([item.id], folder.name),
+          disabled: busy,
+        });
+      }
+    }
+    items.push({ label: "Delete", onClick: () => handleDelete(item), danger: true });
     return items;
   }
+
+  const activeFolderName =
+    selectedFolder !== "all" && selectedFolder !== "root" ? selectedFolder : null;
+  const viewTitle =
+    selectedFolder === "all"
+      ? "My files"
+      : selectedFolder === "root"
+        ? "No folder"
+        : selectedFolder;
 
   const uploadPct =
     uploadState && uploadState.total > 0
@@ -422,7 +710,7 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
               Drop file to upload
             </p>
             <p className="text-xs text-[#9A9A9A]">
-              Straight from your browser to Saved Messages
+              Saved to {activeFolderName ?? "Saved Messages"}
             </p>
           </div>
         </div>
@@ -430,7 +718,7 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
 
       {/* Desktop Sidebar */}
       <aside className="hidden lg:flex lg:w-[248px] lg:shrink-0 lg:sticky lg:top-0 lg:h-screen flex-col justify-between border-r border-[var(--color-border-subtle)] bg-[var(--color-panel)]/70 p-4">
-        <div className="space-y-6">
+        <div className="space-y-6 overflow-y-auto pr-1">
           <div className="flex items-center gap-2.5 px-2 pt-1">
             <span
               className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-[#0A66F5] text-[#F2F2F2]"
@@ -449,10 +737,34 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
           </div>
 
           <nav className="space-y-1 text-sm" aria-label="Personal Drive navigation">
-            <div className="w-full flex items-center justify-between rounded-[12px] px-3 py-2 font-medium bg-[#0A66F5]/18 text-[#F2F2F2]">
-              <span>Saved Messages</span>
+            <button
+              type="button"
+              onClick={() => setSelectedFolder("all")}
+              className={`w-full flex items-center justify-between rounded-[12px] px-3 py-2 font-medium transition-colors cursor-pointer ${
+                selectedFolder === "all"
+                  ? "bg-[#0A66F5]/18 text-[#F2F2F2]"
+                  : "text-[var(--color-muted)] hover:bg-[#222222] hover:text-[var(--color-ink)]"
+              }`}
+            >
+              <span>My files</span>
               <span className="text-xs opacity-70 tabular-nums">{files.length}</span>
-            </div>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSelectedFolder("root")}
+              onDragOver={(e) => handleFolderDragOver(e, "sidebar-root")}
+              onDragLeave={() => setDropTargetKey((k) => (k === "sidebar-root" ? null : k))}
+              onDrop={(e) => void handleFolderDrop(e, null)}
+              className={`w-full flex items-center justify-between rounded-[12px] px-3 py-2 font-medium transition-all cursor-pointer ${
+                dropTargetKey === "sidebar-root"
+                  ? "bg-[#0A66F5]/25 text-[#F2F2F2] ring-2 ring-[#0A66F5]"
+                  : selectedFolder === "root"
+                    ? "bg-[#0A66F5]/18 text-[#F2F2F2]"
+                    : "text-[var(--color-muted)] hover:bg-[#222222] hover:text-[var(--color-ink)]"
+              }`}
+            >
+              <span>No folder</span>
+            </button>
             <button
               type="button"
               onClick={() => void loadFiles()}
@@ -462,6 +774,55 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
               <span>Refresh</span>
             </button>
           </nav>
+
+          {/* Folders */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between px-2">
+              <span className="text-[11px] font-medium uppercase tracking-wider text-[var(--color-muted)]">
+                Folders
+              </span>
+              <button
+                type="button"
+                onClick={handleCreateFolder}
+                className="rounded-lg px-2 py-0.5 text-xs font-medium text-[#CFC6FF] hover:bg-[#222222] transition-colors cursor-pointer"
+              >
+                + New
+              </button>
+            </div>
+            <div className="space-y-0.5 text-sm">
+              {folders.length === 0 ? (
+                <p className="px-2 py-1 text-xs text-[var(--color-muted)]/70">
+                  No folders yet
+                </p>
+              ) : (
+                folders.map((folder) => {
+                  const isDropTarget = dropTargetKey === `sidebar-${folder.name}`;
+                  return (
+                    <button
+                      key={folder.name}
+                      type="button"
+                      onClick={() => setSelectedFolder(folder.name)}
+                      onDragOver={(e) => handleFolderDragOver(e, `sidebar-${folder.name}`)}
+                      onDragLeave={() =>
+                        setDropTargetKey((k) => (k === `sidebar-${folder.name}` ? null : k))
+                      }
+                      onDrop={(e) => void handleFolderDrop(e, folder.name)}
+                      className={`w-full flex items-center justify-between gap-2 rounded-[12px] px-3 py-2 text-left transition-all cursor-pointer ${
+                        isDropTarget
+                          ? "bg-[#0A66F5]/25 text-[#F2F2F2] ring-2 ring-[#0A66F5]"
+                          : selectedFolder === folder.name
+                            ? "bg-[#242424] text-[#F2F2F2] font-medium"
+                            : "text-[var(--color-muted)] hover:bg-[#202020] hover:text-[var(--color-ink)]"
+                      }`}
+                    >
+                      <span className="truncate">{folder.name}</span>
+                      <span className="text-xs opacity-60 tabular-nums">{folder.fileCount}</span>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </div>
 
           {/* Vault status card */}
           <button
@@ -497,7 +858,7 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
               <span className="text-[var(--color-ink)] tabular-nums">{formatSize(totalBytes)}</span>
             </div>
             <p className="text-[11px] text-[var(--color-muted)]/75">
-              Stored in your Telegram
+              Synced in your Saved Messages
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -559,13 +920,32 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
         <main className="flex-1 max-w-[1160px] w-full mx-auto px-4 sm:px-8 py-6 sm:py-8 space-y-6 pb-28">
           {/* Heading + Upload */}
           <section className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-            <div className="space-y-1">
-              <h1 className="font-display font-semibold text-3xl sm:text-4xl text-[var(--color-ink)]">
-                Your own Telegram
+            <div className="space-y-1 min-w-0">
+              <h1 className="font-display font-semibold text-3xl sm:text-4xl text-[var(--color-ink)] truncate">
+                {viewTitle}
               </h1>
-              <p className="text-xs text-[var(--color-muted)]">
-                Straight from your browser to Saved Messages. To share a file, download or forward it in Telegram.
-              </p>
+              {activeFolderName ? (
+                <div className="flex items-center gap-2 pt-1.5">
+                  <button
+                    type="button"
+                    onClick={() => handleRenameFolder(activeFolderName)}
+                    className="rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] px-3 py-1.5 text-xs font-medium text-[var(--color-ink)] hover:bg-[#242424] transition-colors cursor-pointer"
+                  >
+                    Rename folder
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteFolder(activeFolderName)}
+                    className="rounded-[10px] border border-[#FF5C5C]/30 bg-[#FF5C5C]/10 px-3 py-1.5 text-xs font-medium text-[#FF8A8A] hover:bg-[#FF5C5C]/20 transition-colors cursor-pointer"
+                  >
+                    Delete folder
+                  </button>
+                </div>
+              ) : (
+                <p className="text-xs text-[var(--color-muted)]">
+                  Straight from your browser to Saved Messages. To share a file, download or forward it in Telegram.
+                </p>
+              )}
             </div>
             <div className="flex items-center gap-2 shrink-0">
               <button
@@ -592,6 +972,53 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
                 <RollText>Upload file</RollText>
               </button>
             </div>
+          </section>
+
+          {/* Mobile folder chips */}
+          <section className="lg:hidden flex items-center gap-2 overflow-x-auto pb-1">
+            <button
+              type="button"
+              onClick={() => setSelectedFolder("all")}
+              className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-medium border ${
+                selectedFolder === "all"
+                  ? "bg-[#F2F2F2] text-[#0B0B0B] border-[#F2F2F2]"
+                  : "bg-[var(--color-panel)] text-[var(--color-muted)] border-[var(--color-border-subtle)]"
+              }`}
+            >
+              My files
+            </button>
+            <button
+              type="button"
+              onClick={() => setSelectedFolder("root")}
+              className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-medium border ${
+                selectedFolder === "root"
+                  ? "bg-[#F2F2F2] text-[#0B0B0B] border-[#F2F2F2]"
+                  : "bg-[var(--color-panel)] text-[var(--color-muted)] border-[var(--color-border-subtle)]"
+              }`}
+            >
+              No folder
+            </button>
+            {folders.map((folder) => (
+              <button
+                key={folder.name}
+                type="button"
+                onClick={() => setSelectedFolder(folder.name)}
+                className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-medium border ${
+                  selectedFolder === folder.name
+                    ? "bg-[#F2F2F2] text-[#0B0B0B] border-[#F2F2F2]"
+                    : "bg-[var(--color-panel)] text-[var(--color-muted)] border-[var(--color-border-subtle)]"
+                }`}
+              >
+                {folder.name}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={handleCreateFolder}
+              className="shrink-0 rounded-full px-3.5 py-1.5 text-xs font-medium border border-dashed border-[var(--color-border-subtle)] text-[#CFC6FF]"
+            >
+              + Folder
+            </button>
           </section>
 
           {/* Slim static gradient storage card */}
@@ -705,6 +1132,65 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
             </div>
           </section>
 
+          {/* Folder cards inside My files */}
+          {selectedFolder === "all" && !searchQuery.trim() && folders.length > 0 ? (
+            <section className="space-y-2.5">
+              <div className="flex items-center justify-between px-1">
+                <h2 className="text-xs font-medium uppercase tracking-wider text-[var(--color-muted)]">
+                  Folders
+                </h2>
+                <button
+                  type="button"
+                  onClick={handleCreateFolder}
+                  className="text-xs font-medium text-[#CFC6FF] hover:text-[#F2F2F2] cursor-pointer"
+                >
+                  + New folder
+                </button>
+              </div>
+              <div className="grid gap-3 grid-cols-2 sm:grid-cols-3 lg:grid-cols-4">
+                {folders.map((folder) => {
+                  const isDropTarget = dropTargetKey === `card-${folder.name}`;
+                  return (
+                    <button
+                      key={folder.name}
+                      type="button"
+                      onClick={() => setSelectedFolder(folder.name)}
+                      onDragOver={(e) => handleFolderDragOver(e, `card-${folder.name}`)}
+                      onDragLeave={() =>
+                        setDropTargetKey((k) => (k === `card-${folder.name}` ? null : k))
+                      }
+                      onDrop={(e) => void handleFolderDrop(e, folder.name)}
+                      className={`rounded-[18px] border p-4 text-left transition-all cursor-pointer ${
+                        isDropTarget
+                          ? "border-[#0A66F5] bg-[#0A66F5]/20 ring-2 ring-[#0A66F5] scale-[1.02]"
+                          : "border-[var(--color-border-subtle)] bg-[var(--color-panel)] hover:bg-[#1E1E1E] hover:-translate-y-0.5"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 mb-3">
+                        <span className="inline-flex h-9 w-9 items-center justify-center rounded-[12px] bg-[#FF8A2A]/15 text-[#FFD59A]">
+                          <svg viewBox="0 0 24 24" fill="currentColor" className="h-5 w-5" aria-hidden="true">
+                            <path d="M3 7a2 2 0 0 1 2-2h4.2a2 2 0 0 1 1.4.6l1.4 1.4H19a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" />
+                          </svg>
+                        </span>
+                        <span className="text-xs text-[var(--color-muted)] tabular-nums">
+                          {folder.fileCount}
+                        </span>
+                      </div>
+                      <p className="font-medium text-sm text-[var(--color-ink)] truncate">
+                        {folder.name}
+                      </p>
+                      <p className="text-[11px] text-[var(--color-muted)] mt-0.5">
+                        {isDropTarget
+                          ? "Drop to move here"
+                          : `${folder.fileCount} ${folder.fileCount === 1 ? "file" : "files"}`}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          ) : null}
+
           {/* Files */}
           {loading ? (
             <div className="rounded-[24px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] p-12 text-center text-sm text-[var(--color-muted)]">
@@ -722,16 +1208,33 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
                 const previewKind = item.encrypted
                   ? "encrypted"
                   : getPersonalPreviewKind(item.name);
+                const isSelected = selectedIds.includes(item.id);
                 return (
                   <div
                     key={item.id}
-                    className="rounded-[20px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] overflow-hidden flex flex-col justify-between transition-transform duration-200 hover:-translate-y-0.5"
+                    draggable
+                    onDragStart={(e) => startFileDrag(e, item)}
+                    onDragEnd={endFileDrag}
+                    className={`rounded-[20px] border bg-[var(--color-panel)] overflow-hidden flex flex-col justify-between transition-all duration-200 hover:-translate-y-0.5 cursor-grab active:cursor-grabbing ${
+                      draggedFileId === item.id ? "opacity-50 scale-[0.98]" : ""
+                    } ${
+                      isSelected
+                        ? "border-[#0A66F5] ring-2 ring-[#0A66F5]"
+                        : "border-[var(--color-border-subtle)]"
+                    }`}
                   >
                     <div className="h-28 bg-[#0B0B0B]/60 flex items-center justify-center">
                       <FileIcon name={item.name} size="lg" />
                     </div>
                     <div className="p-4 space-y-3">
-                      <div className="flex items-start justify-between gap-2 min-w-0">
+                      <div className="flex items-start gap-2.5 min-w-0">
+                        <input
+                          type="checkbox"
+                          aria-label={`Select ${item.name}`}
+                          checked={isSelected}
+                          onChange={() => toggleSelected(item.id)}
+                          className="mt-1 shrink-0 accent-[#0A66F5]"
+                        />
                         <div className="min-w-0 flex-1">
                           {previewKind ? (
                             <button
@@ -784,7 +1287,23 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
                 <table className="w-full text-left border-collapse text-sm">
                   <thead>
                     <tr className="border-b border-[var(--color-border-subtle)] text-xs font-medium text-[var(--color-muted)]">
-                      <th className="px-4 py-3">Name</th>
+                      <th className="pl-4 pr-1 py-3 w-9">
+                        <input
+                          type="checkbox"
+                          aria-label="Select all files"
+                          className="accent-[#0A66F5]"
+                          checked={
+                            visibleFiles.length > 0 &&
+                            visibleFiles.every((f) => selectedIds.includes(f.id))
+                          }
+                          onChange={(e) =>
+                            setSelectedIds(
+                              e.target.checked ? visibleFiles.map((f) => f.id) : [],
+                            )
+                          }
+                        />
+                      </th>
+                      <th className="px-3 py-3">Name</th>
                       <th className="px-3 py-3 whitespace-nowrap">Size</th>
                       <th className="px-3 py-3 whitespace-nowrap hidden sm:table-cell">Saved</th>
                       <th className="px-4 py-3 text-right">Actions</th>
@@ -795,9 +1314,27 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
                       const previewKind = item.encrypted
                         ? "encrypted"
                         : getPersonalPreviewKind(item.name);
+                      const isSelected = selectedIds.includes(item.id);
                       return (
-                        <tr key={item.id} className="hover:bg-[#1E1E1E] transition-colors">
-                          <td className="px-4 py-3 max-w-[200px] sm:max-w-[340px]">
+                        <tr
+                          key={item.id}
+                          draggable
+                          onDragStart={(e) => startFileDrag(e, item)}
+                          onDragEnd={endFileDrag}
+                          className={`transition-colors cursor-grab active:cursor-grabbing ${
+                            draggedFileId === item.id ? "opacity-45" : ""
+                          } ${isSelected ? "bg-[#0A66F5]/12" : "hover:bg-[#1E1E1E]"}`}
+                        >
+                          <td className="pl-4 pr-1 py-3 w-9">
+                            <input
+                              type="checkbox"
+                              aria-label={`Select ${item.name}`}
+                              className="accent-[#0A66F5]"
+                              checked={isSelected}
+                              onChange={() => toggleSelected(item.id)}
+                            />
+                          </td>
+                          <td className="px-3 py-3 max-w-[200px] sm:max-w-[340px]">
                             <div className="flex items-center gap-3 min-w-0">
                               <FileIcon name={item.name} size="sm" showExt />
                               <div className="min-w-0">
@@ -866,6 +1403,50 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
         </main>
       </div>
 
+      {/* Bottom selection bar */}
+      {selectedIds.length > 0 ? (
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 rounded-full border border-[var(--color-border-subtle)] bg-[#161616]/95 backdrop-blur-md px-4 py-2.5 shadow-2xl flex items-center gap-3 text-xs sl-slide-in">
+          <span className="font-medium text-[#F2F2F2] whitespace-nowrap">
+            {selectedIds.length} selected
+          </span>
+          <select
+            aria-label="Move selected files to folder"
+            defaultValue=""
+            disabled={busy}
+            onChange={(e) => {
+              if (!e.target.value) return;
+              const v = e.target.value;
+              e.target.value = "";
+              void moveItemsToFolder(selectedIds, v === "__root__" ? null : v);
+            }}
+            className="rounded-full border border-[var(--color-border-subtle)] bg-[#0B0B0B] px-3 py-1 text-xs text-[#F2F2F2]"
+          >
+            <option value="">Move to...</option>
+            <option value="__root__">No folder</option>
+            {folders.map((folder) => (
+              <option key={folder.name} value={folder.name}>
+                {folder.name}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={handleBulkDelete}
+            className="rounded-full bg-[#FF5C5C]/20 text-[#FF8A8A] border border-[#FF5C5C]/30 px-3 py-1 font-medium cursor-pointer disabled:opacity-50"
+          >
+            Delete
+          </button>
+          <button
+            type="button"
+            onClick={() => setSelectedIds([])}
+            className="text-[#9A9A9A] hover:text-[#F2F2F2] cursor-pointer px-1"
+          >
+            Clear
+          </button>
+        </div>
+      ) : null}
+
       {/* Progress dock at bottom-right */}
       {uploadState || downloadState ? (
         <div className="fixed bottom-4 right-4 z-40 w-[min(360px,calc(100vw-2rem))] space-y-2.5">
@@ -928,7 +1509,7 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
         <SettingsSheet
           onClose={() => setShowSettings(false)}
           storageLabel={`${formatSize(totalBytes)} across ${files.length} ${files.length === 1 ? "file" : "files"}`}
-          storageDetail="Stored in your Telegram Saved Messages."
+          storageDetail="Synced in your Telegram Saved Messages."
           onSignOut={() => void handleLogout()}
           signingOut={loggingOut}
           vault={{
