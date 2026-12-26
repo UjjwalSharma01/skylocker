@@ -36,6 +36,10 @@ import {
   type UserProfile,
 } from "./api.ts";
 import PreviewModal, { getPreviewKind } from "./PreviewModal.tsx";
+import { FileIcon } from "./ui/FileIcon.tsx";
+import { EmptyState } from "./ui/EmptyState.tsx";
+import { DriveMenu, type DriveMenuItem } from "./ui/DriveMenu.tsx";
+import { RollText } from "./ui/RollText.tsx";
 
 interface DriveProps {
   user: UserProfile;
@@ -144,9 +148,22 @@ export default function Drive({ user, onLogout, onOpenAdmin, loggingOut }: Drive
   const [shareBusy, setShareBusy] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const uploadAbortRef = useRef<AbortController | null>(null);
   const downloadAbortRef = useRef<AbortController | null>(null);
   const dragDepthRef = useRef(0);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      e.preventDefault();
+      searchInputRef.current?.focus();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   const refresh = useCallback(async (filter: FolderFilter) => {
     try {
@@ -645,42 +662,253 @@ export default function Drive({ user, onLogout, onOpenAdmin, loggingOut }: Drive
       ? Math.min(100, Math.round((download.downloadedBytes / download.totalBytes) * 100))
       : 0;
 
+  function buildFileMenuItems(file: FileItem): DriveMenuItem[] {
+    if (isTrashView) {
+      return [
+        { label: "Restore", onClick: () => void handleRestoreFile(file), disabled: busyId === file.id },
+        {
+          label: "Delete forever",
+          onClick: () => void handleDeleteFileForever(file),
+          danger: true,
+          disabled: busyId === file.id,
+        },
+      ];
+    }
+    const items: DriveMenuItem[] = [];
+    if (getPreviewKind(file)) {
+      items.push({ label: "Preview", onClick: () => setPreviewFile(file) });
+    }
+    items.push({
+      label: "Download",
+      onClick: () => void handleDownloadFile(file),
+      disabled: download !== null,
+    });
+    items.push({ label: "Share", onClick: () => void openSharePanel(file) });
+    items.push({ label: "Rename", onClick: () => void handleRenameFile(file), disabled: busyId === file.id });
+    if (folders.length > 0 || file.folderId !== null) {
+      if (file.folderId !== null) {
+        items.push({ label: "Move to: No folder", onClick: () => void handleMoveFile(file, "") });
+      }
+      folders.forEach((folder) => {
+        if (folder.id !== file.folderId) {
+          items.push({
+            label: `Move to: ${folder.name}`,
+            onClick: () => void handleMoveFile(file, String(folder.id)),
+          });
+        }
+      });
+    }
+    items.push({
+      label: "Move to Trash",
+      onClick: () => void handleTrashFile(file),
+      danger: true,
+      disabled: busyId === file.id,
+    });
+    return items;
+  }
+
+  const viewTitle = isTrashView
+    ? "Trash"
+    : activeFolder
+      ? activeFolder.name
+      : selectedFolder === "root"
+        ? "No folder"
+        : "My files";
+
   return (
     <div
-      className="min-h-screen bg-slate-50 text-slate-900 flex flex-col"
+      className="min-h-screen bg-[var(--color-page)] text-[var(--color-ink)] flex flex-col lg:flex-row"
       onDragEnter={handleDragEnter}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
     >
+      {/* Drag-and-drop overlay */}
       {isDragging ? (
-        <div className="fixed inset-0 z-50 bg-sky-900/30 backdrop-blur-[1px] flex items-center justify-center p-6 pointer-events-none">
-          <div className="rounded-2xl border-2 border-dashed border-sky-500 bg-white px-10 py-8 text-center shadow-lg">
-            <p className="text-lg font-semibold text-slate-950">Drop file to upload</p>
-            <p className="text-xs text-slate-600 mt-1">
-              Max {formatSize(maxFileSize)} · saved to Telegram + backup channel
+        <div className="fixed inset-0 z-50 bg-[#0B0B0B]/75 backdrop-blur-xs flex items-center justify-center p-6 pointer-events-none">
+          <div className="rounded-[28px] border-2 border-dashed border-[#0A66F5] bg-[#161616] px-12 py-10 text-center shadow-2xl space-y-2">
+            <p className="font-display font-semibold text-2xl text-[#F2F2F2]">
+              Drop file to upload
+            </p>
+            <p className="text-xs text-[#9A9A9A]">
+              Max {formatSize(maxFileSize)} · saved to {activeFolder ? activeFolder.name : "My files"}
             </p>
           </div>
         </div>
       ) : null}
 
-      <header className="border-b border-slate-200 bg-white">
-        <div className="max-w-5xl mx-auto px-5 py-4 flex items-center justify-between gap-4">
-          <span className="font-semibold tracking-tight text-lg text-slate-950">
-            SkyLocker
-          </span>
-          <div className="flex items-center gap-3">
-            <span className="text-xs sm:text-sm text-slate-600 truncate max-w-[140px] sm:max-w-none">
+      {/* Desktop Sidebar */}
+      <aside className="hidden lg:flex lg:w-[248px] lg:shrink-0 lg:sticky lg:top-0 lg:h-screen flex-col justify-between border-r border-[var(--color-border-subtle)] bg-[var(--color-panel)]/70 p-4">
+        <div className="space-y-6 overflow-y-auto pr-1">
+          {/* Brand */}
+          <div className="flex items-center gap-2.5 px-2 pt-1">
+            <span
+              className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-[#0A66F5] text-[#F2F2F2]"
+              aria-hidden="true"
+            >
+              <svg viewBox="0 0 24 24" fill="currentColor" className="h-3.5 w-3.5">
+                <path d="M12 2a5 5 0 0 0-5 5v3H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-1V7a5 5 0 0 0-5-5Zm-3 8V7a3 3 0 1 1 6 0v3H9Z" />
+              </svg>
+            </span>
+            <span className="font-display font-semibold text-base tracking-tight text-[var(--color-ink)]">
+              SkyLocker
+            </span>
+            <span className="ml-auto rounded-full bg-[#0A66F5]/15 px-2 py-0.5 text-[10px] font-medium text-[#6BA5FF]">
+              Cloud
+            </span>
+          </div>
+
+          {/* Primary nav */}
+          <nav className="space-y-1 text-sm" aria-label="Drive navigation">
+            <button
+              type="button"
+              onClick={() => setSelectedFolder("all")}
+              className={`w-full flex items-center justify-between rounded-[12px] px-3 py-2 font-medium transition-colors cursor-pointer ${
+                selectedFolder === "all"
+                  ? "bg-[#0A66F5]/18 text-[#F2F2F2]"
+                  : "text-[var(--color-muted)] hover:bg-[#222222] hover:text-[var(--color-ink)]"
+              }`}
+            >
+              <span>My files</span>
+              <span className="text-xs opacity-70 tabular-nums">{fileCount}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSelectedFolder("root")}
+              className={`w-full flex items-center justify-between rounded-[12px] px-3 py-2 font-medium transition-colors cursor-pointer ${
+                selectedFolder === "root"
+                  ? "bg-[#0A66F5]/18 text-[#F2F2F2]"
+                  : "text-[var(--color-muted)] hover:bg-[#222222] hover:text-[var(--color-ink)]"
+              }`}
+            >
+              <span>No folder</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSelectedFolder("trash")}
+              className={`w-full flex items-center justify-between rounded-[12px] px-3 py-2 font-medium transition-colors cursor-pointer ${
+                isTrashView
+                  ? "bg-[#FF5C5C]/18 text-[#FF8A8A]"
+                  : "text-[var(--color-muted)] hover:bg-[#222222] hover:text-[var(--color-ink)]"
+              }`}
+            >
+              <span>Trash</span>
+              {trashCount > 0 ? (
+                <span className="text-xs text-[#FF8A8A] tabular-nums">{trashCount}</span>
+              ) : null}
+            </button>
+          </nav>
+
+          {/* Folders */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between px-2">
+              <span className="text-[11px] font-medium uppercase tracking-wider text-[var(--color-muted)]">
+                Folders
+              </span>
+              <button
+                type="button"
+                onClick={() => void handleCreateFolder()}
+                className="rounded-lg px-2 py-0.5 text-xs font-medium text-[#CFC6FF] hover:bg-[#222222] transition-colors cursor-pointer"
+              >
+                + New
+              </button>
+            </div>
+            <div className="space-y-0.5 text-sm">
+              {folders.length === 0 ? (
+                <p className="px-2 py-1 text-xs text-[var(--color-muted)]/70">
+                  No folders yet
+                </p>
+              ) : (
+                folders.map((folder) => (
+                  <button
+                    key={folder.id}
+                    type="button"
+                    onClick={() => setSelectedFolder(folder.id)}
+                    className={`w-full flex items-center justify-between gap-2 rounded-[12px] px-3 py-2 text-left transition-colors cursor-pointer ${
+                      selectedFolder === folder.id
+                        ? "bg-[#242424] text-[#F2F2F2] font-medium"
+                        : "text-[var(--color-muted)] hover:bg-[#202020] hover:text-[var(--color-ink)]"
+                    }`}
+                  >
+                    <span className="truncate">{folder.name}</span>
+                    <span className="text-xs opacity-60 tabular-nums">{folder.fileCount}</span>
+                  </button>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Bottom storage + account */}
+        <div className="space-y-4 pt-4 border-t border-[var(--color-border-subtle)]">
+          <div className="space-y-2 px-1">
+            <div className="flex justify-between text-xs">
+              <span className="text-[var(--color-muted)]">Storage</span>
+              <span className="text-[var(--color-ink)] tabular-nums">
+                {formatSize(totalUsed)} / {formatSize(quotaBytes)}
+              </span>
+            </div>
+            <div className="h-1.5 w-full rounded-full bg-[#2A2A2A] overflow-hidden flex">
+              <div className="h-full bg-[#0A66F5]" style={{ width: `${savedPct}%` }} />
+              {trashBytes > 0 ? (
+                <div className="h-full bg-[#FF5C5C]" style={{ width: `${trashPct}%` }} />
+              ) : null}
+              {pendingBytes > 0 ? (
+                <div className="h-full bg-[#FFB020]" style={{ width: `${pendingPct}%` }} />
+              ) : null}
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <p className="px-1 text-xs text-[var(--color-muted)] truncate" title={user.email}>
               {user.email}
+            </p>
+            <div className="flex items-center gap-2">
+              {user.role === "owner" && onOpenAdmin ? (
+                <button
+                  type="button"
+                  onClick={onOpenAdmin}
+                  className="flex-1 rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-3 py-1.5 text-xs font-medium text-[var(--color-ink)] hover:bg-[#222222] transition-colors cursor-pointer"
+                >
+                  Admin
+                </button>
+              ) : null}
+              <button
+                type="button"
+                onClick={() => void onLogout()}
+                disabled={loggingOut}
+                className="flex-1 rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-3 py-1.5 text-xs font-medium text-[var(--color-muted)] hover:text-[var(--color-ink)] hover:bg-[#222222] disabled:opacity-50 transition-colors cursor-pointer"
+              >
+                Log out
+              </button>
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      {/* Main area */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        {/* Mobile header */}
+        <header className="lg:hidden border-b border-[var(--color-border-subtle)] bg-[var(--color-panel)] px-4 py-3 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 min-w-0">
+            <span
+              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#0A66F5] text-[#F2F2F2]"
+              aria-hidden="true"
+            >
+              <svg viewBox="0 0 24 24" fill="currentColor" className="h-3.5 w-3.5">
+                <path d="M12 2a5 5 0 0 0-5 5v3H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-1V7a5 5 0 0 0-5-5Zm-3 8V7a3 3 0 1 1 6 0v3H9Z" />
+              </svg>
             </span>
-            <span className="hidden sm:inline-block rounded-full bg-slate-100 border border-slate-200 px-2.5 py-0.5 text-xs font-medium text-slate-700 capitalize">
-              {user.role}
+            <span className="font-display font-semibold text-base tracking-tight truncate">
+              SkyLocker
             </span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
             {user.role === "owner" && onOpenAdmin ? (
               <button
                 type="button"
                 onClick={onOpenAdmin}
-                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs sm:text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                className="rounded-[10px] border border-[var(--color-border-subtle)] px-2.5 py-1.5 text-xs font-medium text-[var(--color-ink)]"
               >
                 Admin
               </button>
@@ -689,70 +917,36 @@ export default function Drive({ user, onLogout, onOpenAdmin, loggingOut }: Drive
               type="button"
               onClick={() => void onLogout()}
               disabled={loggingOut}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs sm:text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60 cursor-pointer"
+              className="rounded-[10px] border border-[var(--color-border-subtle)] px-2.5 py-1.5 text-xs font-medium text-[var(--color-muted)]"
             >
               Log out
             </button>
           </div>
-        </div>
-      </header>
+        </header>
 
-      <main className="flex-1 max-w-5xl w-full mx-auto px-5 py-8 space-y-5">
-        {/* Storage dashboard */}
-        <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="space-y-2 flex-1 min-w-0">
-              <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <h1 className="text-lg font-semibold text-slate-950">
-                  {isTrashView
-                    ? "Trash"
-                    : activeFolder
-                      ? activeFolder.name
-                      : selectedFolder === "root"
-                        ? "No folder"
-                        : "All files"}
-                </h1>
-                <span className="text-xs text-slate-600">
-                  {formatSize(totalUsed)} / {formatSize(quotaBytes)} used
-                </span>
-              </div>
-              <div className="h-2 w-full rounded-full bg-slate-100 overflow-hidden flex">
-                <div className="h-full bg-sky-600 transition-all" style={{ width: `${savedPct}%` }} />
-                {trashBytes > 0 ? (
-                  <div className="h-full bg-rose-400 transition-all" style={{ width: `${trashPct}%` }} />
-                ) : null}
-                {pendingBytes > 0 ? (
-                  <div className="h-full bg-amber-400 transition-all" style={{ width: `${pendingPct}%` }} />
-                ) : null}
-              </div>
-              <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-500">
-                <span>
-                  <strong className="text-slate-700">{fileCount}</strong> saved ({formatSize(savedBytes)})
-                </span>
-                {trashCount > 0 ? (
-                  <span>
-                    <strong className="text-rose-700">{trashCount}</strong> in Trash ({formatSize(trashBytes)})
-                  </span>
-                ) : null}
-                {pendingBytes > 0 ? (
-                  <span>
-                    <strong className="text-amber-700">{formatSize(pendingBytes)}</strong> pending
-                  </span>
-                ) : null}
-                <span>
-                  <strong className="text-slate-700">{formatSize(Math.max(0, quotaBytes - totalUsed))}</strong> free
-                </span>
-              </div>
-              {!isTrashView && categoryStats.length > 0 ? (
-                <div className="flex flex-wrap gap-1.5 pt-1">
-                  {categoryStats.map(([label, bytes]) => (
-                    <span
-                      key={label}
-                      className="rounded-full bg-slate-100 border border-slate-200 px-2 py-0.5 text-[11px] text-slate-600"
-                    >
-                      {label}: {formatSize(bytes)}
-                    </span>
-                  ))}
+        <main className="flex-1 max-w-[1160px] w-full mx-auto px-4 sm:px-8 py-6 sm:py-8 space-y-6 pb-28">
+          {/* Top greeting + actions bar */}
+          <section className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+            <div className="space-y-1 min-w-0">
+              <h1 className="font-display font-semibold text-3xl sm:text-4xl text-[var(--color-ink)] truncate">
+                {viewTitle}
+              </h1>
+              {activeFolder ? (
+                <div className="flex items-center gap-3 text-xs pt-1">
+                  <button
+                    type="button"
+                    onClick={() => void handleRenameFolder(activeFolder)}
+                    className="text-[var(--color-muted)] hover:text-[var(--color-ink)] underline cursor-pointer"
+                  >
+                    Rename folder
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleDeleteFolder(activeFolder)}
+                    className="text-[#FF5C5C] hover:underline cursor-pointer"
+                  >
+                    Delete folder
+                  </button>
                 </div>
               ) : null}
             </div>
@@ -769,536 +963,444 @@ export default function Drive({ user, onLogout, onOpenAdmin, loggingOut }: Drive
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
                 disabled={upload !== null || isTrashView}
-                className="w-full sm:w-auto rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-60 transition-colors cursor-pointer"
+                className="w-full sm:w-auto rounded-[14px] bg-[#0A66F5] px-5 py-2.5 text-sm font-medium text-[#F2F2F2] hover:bg-[#0A66F5]/90 disabled:opacity-50 transition-colors cursor-pointer"
               >
-                Upload file
+                <RollText>Upload file</RollText>
               </button>
             </div>
-          </div>
-        </section>
+          </section>
 
-        {/* Folder tabs */}
-        <section className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setSelectedFolder("all")}
-            className={`rounded-lg px-3 py-1.5 text-xs font-medium border transition-colors cursor-pointer ${
-              selectedFolder === "all"
-                ? "bg-slate-900 text-white border-slate-900"
-                : "bg-white text-slate-700 border-slate-300 hover:bg-slate-100"
-            }`}
-          >
-            All files
-          </button>
-          <button
-            type="button"
-            onClick={() => setSelectedFolder("root")}
-            className={`rounded-lg px-3 py-1.5 text-xs font-medium border transition-colors cursor-pointer ${
-              selectedFolder === "root"
-                ? "bg-slate-900 text-white border-slate-900"
-                : "bg-white text-slate-700 border-slate-300 hover:bg-slate-100"
-            }`}
-          >
-            No folder
-          </button>
-
-          {folders.map((folder) => (
-            <button
-              key={folder.id}
-              type="button"
-              onClick={() => setSelectedFolder(folder.id)}
-              className={`rounded-lg px-3 py-1.5 text-xs font-medium border transition-colors cursor-pointer ${
-                selectedFolder === folder.id
-                  ? "bg-slate-900 text-white border-slate-900"
-                  : "bg-white text-slate-700 border-slate-300 hover:bg-slate-100"
-              }`}
-            >
-              {folder.name} ({folder.fileCount})
-            </button>
-          ))}
-
-          <button
-            type="button"
-            onClick={() => void handleCreateFolder()}
-            className="rounded-lg px-3 py-1.5 text-xs font-medium border border-dashed border-slate-400 bg-white text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
-          >
-            + New folder
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setSelectedFolder("trash")}
-            className={`rounded-lg px-3 py-1.5 text-xs font-medium border transition-colors cursor-pointer ${
-              isTrashView
-                ? "bg-rose-700 text-white border-rose-700"
-                : "bg-white text-rose-700 border-rose-200 hover:bg-rose-50"
-            }`}
-          >
-            Trash{trashCount > 0 ? ` (${trashCount})` : ""}
-          </button>
-
-          {activeFolder ? (
-            <div className="ml-auto flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => void handleRenameFolder(activeFolder)}
-                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
-              >
-                Rename folder
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleDeleteFolder(activeFolder)}
-                className="rounded-lg border border-red-200 bg-white px-2.5 py-1 text-xs font-medium text-red-700 hover:bg-red-50 cursor-pointer"
-              >
-                Delete folder
-              </button>
-            </div>
-          ) : null}
-        </section>
-
-        {/* Search, sort, view mode */}
-        <section className="flex flex-wrap items-center gap-2.5">
-          <input
-            type="search"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search files..."
-            className="flex-1 min-w-[180px] rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-sky-500 focus:outline-none"
-          />
-          <select
-            aria-label="Sort files"
-            value={sortMode}
-            onChange={(e) => setSortMode(e.target.value as SortMode)}
-            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700"
-          >
-            <option value="newest">Newest</option>
-            <option value="oldest">Oldest</option>
-            <option value="name">Name A–Z</option>
-            <option value="largest">Largest</option>
-          </select>
-          <div className="inline-flex rounded-lg border border-slate-300 bg-white overflow-hidden">
+          {/* Mobile folder chips */}
+          <section className="lg:hidden flex items-center gap-2 overflow-x-auto pb-1">
             <button
               type="button"
-              onClick={() => setViewMode("list")}
-              className={`px-3 py-1.5 text-xs font-medium cursor-pointer ${
-                viewMode === "list"
-                  ? "bg-slate-900 text-white"
-                  : "text-slate-700 hover:bg-slate-50"
+              onClick={() => setSelectedFolder("all")}
+              className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-medium border ${
+                selectedFolder === "all"
+                  ? "bg-[#F2F2F2] text-[#0B0B0B] border-[#F2F2F2]"
+                  : "bg-[var(--color-panel)] text-[var(--color-muted)] border-[var(--color-border-subtle)]"
               }`}
             >
-              List
+              My files
             </button>
             <button
               type="button"
-              onClick={() => setViewMode("grid")}
-              className={`px-3 py-1.5 text-xs font-medium cursor-pointer ${
-                viewMode === "grid"
-                  ? "bg-slate-900 text-white"
-                  : "text-slate-700 hover:bg-slate-50"
+              onClick={() => setSelectedFolder("root")}
+              className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-medium border ${
+                selectedFolder === "root"
+                  ? "bg-[#F2F2F2] text-[#0B0B0B] border-[#F2F2F2]"
+                  : "bg-[var(--color-panel)] text-[var(--color-muted)] border-[var(--color-border-subtle)]"
               }`}
             >
-              Grid
+              No folder
             </button>
-          </div>
-        </section>
-
-        {upload ? (
-          <section className="rounded-xl border border-sky-200 bg-sky-50 p-4 space-y-2.5">
-            <div className="flex items-center justify-between gap-3">
-              <div className="min-w-0">
-                <p className="text-sm font-medium text-sky-950 truncate">{upload.file.name}</p>
-                <p className="text-xs text-sky-800">
-                  {upload.stage === "uploading"
-                    ? `Step 1/2 — Uploading to server: ${formatSize(upload.uploadedBytes)} / ${formatSize(upload.totalBytes)} (${serverUploadPct}%)${formatSpeedEta(upload.uploadedBytes, upload.totalBytes, upload.startedAt)}`
-                    : upload.stage === "hashing"
-                      ? "Step 2/2 — Computing SHA-256 checksum on server..."
-                      : upload.stage === "uploading_main"
-                        ? `Step 2/2 — Sending to Telegram: ${formatSize(upload.tgUploadedBytes)} / ${formatSize(upload.totalBytes)} (${tgUploadPct}%)${formatSpeedEta(upload.tgUploadedBytes, upload.totalBytes, upload.tgStartedAt)}`
-                        : upload.stage === "copying_backup"
-                          ? "Finalizing — Copying to backup channel..."
-                          : "Checking upload status..."}
-                </p>
-              </div>
-              {upload.stage === "uploading" ? (
-                <button
-                  type="button"
-                  onClick={() => void handleCancelUpload()}
-                  className="rounded-lg border border-sky-300 bg-white px-3 py-1 text-xs font-medium text-sky-900 hover:bg-sky-100 cursor-pointer"
-                >
-                  Cancel
-                </button>
-              ) : null}
-            </div>
-            <div className="h-2 w-full rounded-full bg-sky-100 overflow-hidden">
-              {upload.stage === "uploading" ? (
-                <div className="h-full bg-sky-600 transition-all" style={{ width: `${serverUploadPct}%` }} />
-              ) : upload.stage === "uploading_main" ? (
-                <div className="h-full bg-emerald-600 transition-all" style={{ width: `${tgUploadPct}%` }} />
-              ) : (
-                <div className="h-full w-1/3 bg-sky-500/70 animate-pulse" />
-              )}
-            </div>
-          </section>
-        ) : null}
-
-        {download ? (
-          <section className="rounded-xl border border-indigo-200 bg-indigo-50 p-4 space-y-2.5">
-            <div className="flex items-center justify-between gap-3">
-              <div className="min-w-0">
-                <p className="text-sm font-medium text-indigo-950 truncate">
-                  Downloading {download.file.name}
-                </p>
-                <p className="text-xs text-indigo-800">
-                  {formatSize(download.downloadedBytes)} / {formatSize(download.totalBytes)} ({downloadPct}%)
-                  {download.streamedToDisk ? " · streaming to disk" : " · browser downloads in memory"}
-                </p>
-              </div>
+            {folders.map((folder) => (
               <button
+                key={folder.id}
                 type="button"
-                onClick={() => downloadAbortRef.current?.abort()}
-                className="rounded-lg border border-indigo-300 bg-white px-3 py-1 text-xs font-medium text-indigo-900 hover:bg-indigo-100 cursor-pointer"
-              >
-                Cancel
-              </button>
-            </div>
-            <div className="h-2 w-full rounded-full bg-indigo-100 overflow-hidden">
-              <div className="h-full bg-indigo-600 transition-all" style={{ width: `${downloadPct}%` }} />
-            </div>
-          </section>
-        ) : null}
-
-        {notice ? (
-          <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
-            {notice}
-          </div>
-        ) : null}
-
-        {!upload && pendingUploads.length > 0 ? (
-          <section className="rounded-xl border border-amber-200 bg-amber-50 p-4 space-y-2">
-            <p className="text-xs font-semibold text-amber-950">
-              Incomplete uploads ({pendingUploads.length})
-            </p>
-            <ul className="divide-y divide-amber-200/70">
-              {pendingUploads.map((item) => (
-                <li key={item.id} className="py-2 flex items-center justify-between gap-3 text-xs">
-                  <div className="min-w-0">
-                    <p className="font-medium text-amber-950 truncate">{item.name}</p>
-                    <p className="text-amber-800">
-                      {formatSize(item.receivedBytes)} / {formatSize(item.totalSize)} received
-                      {item.stage === "failed"
-                        ? ` · Failed${item.errorMessage ? `: ${item.errorMessage}` : ""}`
-                        : " · paused / incomplete"}
-                    </p>
-                  </div>
-                  {item.stage === "uploading" || item.stage === "failed" ? (
-                    <button
-                      type="button"
-                      onClick={() => void handleDiscardPending(item)}
-                      className="shrink-0 rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-xs font-medium text-amber-950 hover:bg-amber-100 cursor-pointer"
-                    >
-                      Discard
-                    </button>
-                  ) : null}
-                </li>
-              ))}
-            </ul>
-          </section>
-        ) : null}
-
-        {error ? (
-          <div
-            role="alert"
-            className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
-          >
-            {error}
-          </div>
-        ) : null}
-
-        {shareTarget ? (
-          <section className="rounded-xl border border-slate-300 bg-white p-5 space-y-4">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h2 className="text-sm font-semibold text-slate-950">
-                  Share &ldquo;{shareTarget.name}&rdquo;
-                </h2>
-                <p className="text-xs text-slate-500">
-                  Anyone with this link can download until it expires, reaches its limit, is revoked, or is reported.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShareTarget(null)}
-                className="rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
-              >
-                Close
-              </button>
-            </div>
-
-            <div className="flex flex-wrap items-end gap-3">
-              <div className="space-y-1">
-                <label htmlFor="share-expiry" className="block text-xs font-medium text-slate-700">
-                  Expires in (hours)
-                </label>
-                <input
-                  id="share-expiry"
-                  type="number"
-                  min={1}
-                  max={720}
-                  value={shareExpiresHours}
-                  onChange={(e) => setShareExpiresHours(e.target.value)}
-                  className="w-24 rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm"
-                />
-              </div>
-              <div className="space-y-1">
-                <label htmlFor="share-limit" className="block text-xs font-medium text-slate-700">
-                  Max downloads
-                </label>
-                <input
-                  id="share-limit"
-                  type="number"
-                  min={1}
-                  placeholder="Unlimited"
-                  value={shareMaxDownloads}
-                  onChange={(e) => setShareMaxDownloads(e.target.value)}
-                  className="w-28 rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm"
-                />
-              </div>
-              <div className="space-y-1">
-                <label htmlFor="share-password" className="block text-xs font-medium text-slate-700">
-                  Password (optional)
-                </label>
-                <input
-                  id="share-password"
-                  type="password"
-                  autoComplete="new-password"
-                  placeholder="None"
-                  value={sharePassword}
-                  onChange={(e) => setSharePassword(e.target.value)}
-                  className="w-40 rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm"
-                />
-              </div>
-              <button
-                type="button"
-                disabled={shareBusy}
-                onClick={() => void handleCreateShare()}
-                className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60 cursor-pointer"
-              >
-                Create share link
-              </button>
-            </div>
-
-            {createdShare ? (
-              <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 space-y-1">
-                <p className="text-xs font-medium text-emerald-900">
-                  New share link{createdShare.hasPassword ? " (password protected)" : ""} — copy it now:
-                </p>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    readOnly
-                    value={`${window.location.origin}${createdShare.urlPath}`}
-                    className="flex-1 rounded-md border border-emerald-300 bg-white px-2.5 py-1.5 text-xs font-mono text-slate-900"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void navigator.clipboard.writeText(
-                        `${window.location.origin}${createdShare.urlPath}`,
-                      );
-                      setNotice("Share link copied to clipboard.");
-                    }}
-                    className="rounded-md bg-emerald-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-800 cursor-pointer"
-                  >
-                    Copy
-                  </button>
-                </div>
-              </div>
-            ) : null}
-
-            {fileShares.length > 0 ? (
-              <div className="space-y-1.5 pt-2 border-t border-slate-100">
-                <p className="text-xs font-medium text-slate-700">Existing links</p>
-                <ul className="divide-y divide-slate-100 text-xs">
-                  {fileShares.map((s) => (
-                    <li key={s.id} className="py-2 flex items-center justify-between gap-3">
-                      <span className="text-slate-600">
-                        Link <code className="font-mono">{s.id.slice(0, 8)}...</code>
-                        {s.hasPassword ? " · Password" : ""} · {s.downloadCount}
-                        {s.maxDownloads !== null ? ` / ${s.maxDownloads}` : ""} downloads ·{" "}
-                        {s.revoked
-                          ? "Revoked"
-                          : s.expired
-                            ? "Expired"
-                            : `Expires ${new Date(s.expiresAt).toLocaleString()}`}
-                      </span>
-                      {!s.revoked && !s.expired ? (
-                        <button
-                          type="button"
-                          disabled={shareBusy}
-                          onClick={() => void handleRevokeShare(s.id)}
-                          className="rounded border border-red-200 px-2 py-0.5 text-red-700 hover:bg-red-50 cursor-pointer"
-                        >
-                          Revoke
-                        </button>
-                      ) : null}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ) : null}
-          </section>
-        ) : null}
-
-        {selectedIds.length > 0 ? (
-          <section className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
-            <span className="font-medium text-slate-800">
-              {selectedIds.length} selected
-            </span>
-            <div className="flex flex-wrap items-center gap-2">
-              {!isTrashView ? (
-                <select
-                  aria-label="Move selected files to folder"
-                  defaultValue=""
-                  disabled={busyId !== null}
-                  onChange={(e) => {
-                    if (!e.target.value) return;
-                    const v = e.target.value;
-                    e.target.value = "";
-                    void handleBulkMove(v);
-                  }}
-                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-medium text-slate-700 disabled:opacity-60"
-                >
-                  <option value="">Move to folder...</option>
-                  <option value="__root__">No folder</option>
-                  {folders.map((folder) => (
-                    <option key={folder.id} value={String(folder.id)}>
-                      {folder.name}
-                    </option>
-                  ))}
-                </select>
-              ) : null}
-              <button
-                type="button"
-                disabled={busyId !== null}
-                onClick={() => void handleBulkAction()}
-                className={`rounded-lg border px-3 py-1 font-medium cursor-pointer disabled:opacity-60 ${
-                  isTrashView
-                    ? "border-slate-300 bg-white text-slate-800 hover:bg-slate-100"
-                    : "border-red-200 bg-white text-red-700 hover:bg-red-50"
+                onClick={() => setSelectedFolder(folder.id)}
+                className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-medium border ${
+                  selectedFolder === folder.id
+                    ? "bg-[#F2F2F2] text-[#0B0B0B] border-[#F2F2F2]"
+                    : "bg-[var(--color-panel)] text-[var(--color-muted)] border-[var(--color-border-subtle)]"
                 }`}
               >
-                {isTrashView ? "Restore selected" : "Trash selected"}
+                {folder.name}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={() => void handleCreateFolder()}
+              className="shrink-0 rounded-full px-3.5 py-1.5 text-xs font-medium border border-dashed border-[var(--color-border-subtle)] text-[#CFC6FF]"
+            >
+              + Folder
+            </button>
+            <button
+              type="button"
+              onClick={() => setSelectedFolder("trash")}
+              className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-medium border ${
+                isTrashView
+                  ? "bg-[#FF5C5C] text-[#0B0B0B] border-[#FF5C5C]"
+                  : "bg-[var(--color-panel)] text-[#FF8A8A] border-[#FF5C5C]/30"
+              }`}
+            >
+              Trash{trashCount > 0 ? ` (${trashCount})` : ""}
+            </button>
+          </section>
+
+          {/* Slim static gradient storage card */}
+          <section className="relative rounded-[20px] border border-[var(--color-border-subtle)] bg-[#161616] overflow-hidden p-5">
+            <div
+              aria-hidden="true"
+              className="absolute inset-0 opacity-20 pointer-events-none"
+              style={{
+                background:
+                  "linear-gradient(120deg, #0A66F5 0%, #CFC6FF 45%, #FF7DA8 100%)",
+              }}
+            />
+            <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <p className="text-xs text-[var(--color-muted)]">Storage used</p>
+                <p className="font-display font-semibold text-2xl text-[#F2F2F2] tabular-nums">
+                  {formatSize(totalUsed)}{" "}
+                  <span className="text-sm font-sans font-normal text-[#9A9A9A]">
+                    / {formatSize(quotaBytes)}
+                  </span>
+                </p>
+              </div>
+
+              <div className="flex flex-wrap gap-2 text-xs">
+                <span className="rounded-full bg-[#0B0B0B]/60 border border-[#2A2A2A] px-3 py-1 text-[#F2F2F2] tabular-nums">
+                  {fileCount} saved ({formatSize(savedBytes)})
+                </span>
+                {trashCount > 0 ? (
+                  <span className="rounded-full bg-[#FF5C5C]/15 border border-[#FF5C5C]/30 px-3 py-1 text-[#FF9B9B] tabular-nums">
+                    {trashCount} in Trash
+                  </span>
+                ) : null}
+                {pendingBytes > 0 ? (
+                  <span className="rounded-full bg-[#FFB020]/15 border border-[#FFB020]/30 px-3 py-1 text-[#FFD59A] tabular-nums">
+                    {formatSize(pendingBytes)} pending
+                  </span>
+                ) : null}
+                <span className="rounded-full bg-[#0B0B0B]/60 border border-[#2A2A2A] px-3 py-1 text-[#9A9A9A] tabular-nums">
+                  {formatSize(Math.max(0, quotaBytes - totalUsed))} free
+                </span>
+              </div>
+            </div>
+            {!isTrashView && categoryStats.length > 0 ? (
+              <div className="relative z-10 flex flex-wrap gap-1.5 pt-3">
+                {categoryStats.map(([label, bytes]) => (
+                  <span
+                    key={label}
+                    className="rounded-full bg-[#0B0B0B]/45 border border-[#2A2A2A] px-2.5 py-0.5 text-[11px] text-[#9A9A9A]"
+                  >
+                    {label}: {formatSize(bytes)}
+                  </span>
+                ))}
+              </div>
+            ) : null}
+          </section>
+
+          {/* Search, sort, view mode */}
+          <section className="flex flex-wrap items-center gap-2.5">
+            <div className="relative flex-1 min-w-[180px]">
+              <input
+                ref={searchInputRef}
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search files... (press /)"
+                className="w-full rounded-[14px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] px-4 py-2.5 text-sm text-[var(--color-ink)] placeholder:text-[var(--color-muted)]/70 focus:border-[#0A66F5] focus:outline-none transition-colors"
+              />
+            </div>
+            <select
+              aria-label="Sort files"
+              value={sortMode}
+              onChange={(e) => setSortMode(e.target.value as SortMode)}
+              className="rounded-[14px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] px-3 py-2.5 text-xs font-medium text-[var(--color-ink)] focus:border-[#0A66F5] focus:outline-none"
+            >
+              <option value="newest" className="bg-[#161616]">Newest</option>
+              <option value="oldest" className="bg-[#161616]">Oldest</option>
+              <option value="name" className="bg-[#161616]">Name A–Z</option>
+              <option value="largest" className="bg-[#161616]">Largest</option>
+            </select>
+            <div className="inline-flex rounded-[14px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] p-1">
+              <button
+                type="button"
+                onClick={() => setViewMode("list")}
+                className={`rounded-[10px] px-3 py-1.5 text-xs font-medium cursor-pointer transition-colors ${
+                  viewMode === "list"
+                    ? "bg-[#2A2A2A] text-[#F2F2F2]"
+                    : "text-[var(--color-muted)] hover:text-[var(--color-ink)]"
+                }`}
+              >
+                List
               </button>
               <button
                 type="button"
-                onClick={() => setSelectedIds([])}
-                className="rounded-lg border border-slate-300 bg-white px-3 py-1 font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                onClick={() => setViewMode("grid")}
+                className={`rounded-[10px] px-3 py-1.5 text-xs font-medium cursor-pointer transition-colors ${
+                  viewMode === "grid"
+                    ? "bg-[#2A2A2A] text-[#F2F2F2]"
+                    : "text-[var(--color-muted)] hover:text-[var(--color-ink)]"
+                }`}
               >
-                Clear
+                Grid
               </button>
             </div>
           </section>
-        ) : null}
 
-        <section className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+          {notice ? (
+            <div className="rounded-[14px] border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-300">
+              {notice}
+            </div>
+          ) : null}
+
+          {!upload && pendingUploads.length > 0 ? (
+            <section className="rounded-[20px] border border-[#FFB020]/30 bg-[#FFB020]/10 p-4 space-y-2">
+              <p className="text-xs font-semibold text-[#FFD59A]">
+                Incomplete uploads ({pendingUploads.length})
+              </p>
+              <ul className="divide-y divide-[#FFB020]/20">
+                {pendingUploads.map((item) => (
+                  <li key={item.id} className="py-2 flex items-center justify-between gap-3 text-xs">
+                    <div className="min-w-0">
+                      <p className="font-medium text-[#F2F2F2] truncate">{item.name}</p>
+                      <p className="text-[#FFD59A]/85">
+                        {formatSize(item.receivedBytes)} / {formatSize(item.totalSize)} received
+                        {item.stage === "failed"
+                          ? ` · Failed${item.errorMessage ? `: ${item.errorMessage}` : ""}`
+                          : " · paused / incomplete"}
+                      </p>
+                    </div>
+                    {item.stage === "uploading" || item.stage === "failed" ? (
+                      <button
+                        type="button"
+                        onClick={() => void handleDiscardPending(item)}
+                        className="shrink-0 rounded-[10px] border border-[#FFB020]/40 bg-[#0B0B0B]/40 px-3 py-1.5 text-xs font-medium text-[#FFD59A] hover:bg-[#0B0B0B]/70 cursor-pointer"
+                      >
+                        Discard
+                      </button>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
+
+          {error ? (
+            <div
+              role="alert"
+              className="rounded-[14px] border border-[#FF5C5C]/40 bg-[#FF5C5C]/10 px-4 py-3 text-sm text-[#FF9B9B]"
+            >
+              {error}
+            </div>
+          ) : null}
+
+          {/* Share panel */}
+          {shareTarget ? (
+            <section className="rounded-[20px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] p-5 space-y-4 sl-slide-in">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h2 className="font-display font-semibold text-base text-[var(--color-ink)]">
+                    Share &ldquo;{shareTarget.name}&rdquo;
+                  </h2>
+                  <p className="text-xs text-[var(--color-muted)]">
+                    Anyone with this link can download until it expires, hits its limit, is revoked, or is reported.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShareTarget(null)}
+                  className="rounded-[10px] border border-[var(--color-border-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--color-muted)] hover:text-[var(--color-ink)] cursor-pointer"
+                >
+                  Close
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-end gap-3">
+                <div className="space-y-1">
+                  <label htmlFor="share-expiry" className="block text-xs font-medium text-[var(--color-muted)]">
+                    Expires in (hours)
+                  </label>
+                  <input
+                    id="share-expiry"
+                    type="number"
+                    min={1}
+                    max={720}
+                    value={shareExpiresHours}
+                    onChange={(e) => setShareExpiresHours(e.target.value)}
+                    className="w-24 rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-3 py-1.5 text-sm text-[var(--color-ink)]"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label htmlFor="share-limit" className="block text-xs font-medium text-[var(--color-muted)]">
+                    Max downloads
+                  </label>
+                  <input
+                    id="share-limit"
+                    type="number"
+                    min={1}
+                    placeholder="No limit"
+                    value={shareMaxDownloads}
+                    onChange={(e) => setShareMaxDownloads(e.target.value)}
+                    className="w-28 rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-3 py-1.5 text-sm text-[var(--color-ink)]"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label htmlFor="share-password" className="block text-xs font-medium text-[var(--color-muted)]">
+                    Password (optional)
+                  </label>
+                  <input
+                    id="share-password"
+                    type="password"
+                    autoComplete="new-password"
+                    placeholder="None"
+                    value={sharePassword}
+                    onChange={(e) => setSharePassword(e.target.value)}
+                    className="w-40 rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-3 py-1.5 text-sm text-[var(--color-ink)]"
+                  />
+                </div>
+                <button
+                  type="button"
+                  disabled={shareBusy}
+                  onClick={() => void handleCreateShare()}
+                  className="rounded-[10px] bg-[#0A66F5] px-4 py-2 text-xs font-medium text-[#F2F2F2] hover:bg-[#0A66F5]/90 disabled:opacity-50 cursor-pointer"
+                >
+                  Create link
+                </button>
+              </div>
+
+              {createdShare ? (
+                <div className="rounded-[14px] border border-emerald-500/30 bg-emerald-500/10 p-3.5 space-y-2">
+                  <p className="text-xs font-medium text-emerald-300">
+                    New share link{createdShare.hasPassword ? " (password protected)" : ""} — copy it now:
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      readOnly
+                      value={`${window.location.origin}${createdShare.urlPath}`}
+                      className="flex-1 rounded-[10px] border border-emerald-500/30 bg-[#0B0B0B] px-3 py-1.5 text-xs font-mono text-[#F2F2F2]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard.writeText(
+                          `${window.location.origin}${createdShare.urlPath}`,
+                        );
+                        setNotice("Share link copied to clipboard.");
+                      }}
+                      className="rounded-[10px] bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-[#0B0B0B] hover:bg-emerald-400 cursor-pointer"
+                    >
+                      Copy
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+
+              {fileShares.length > 0 ? (
+                <div className="space-y-1.5 pt-3 border-t border-[var(--color-border-subtle)]">
+                  <p className="text-xs font-medium text-[var(--color-muted)]">Existing links</p>
+                  <ul className="divide-y divide-[var(--color-border-subtle)] text-xs">
+                    {fileShares.map((s) => (
+                      <li key={s.id} className="py-2 flex items-center justify-between gap-3">
+                        <span className="text-[var(--color-muted)]">
+                          <code className="font-mono text-[var(--color-ink)]">{s.id.slice(0, 8)}...</code>
+                          {s.hasPassword ? " · Password" : ""} · {s.downloadCount}
+                          {s.maxDownloads !== null ? ` / ${s.maxDownloads}` : ""} downloads ·{" "}
+                          {s.revoked
+                            ? "Revoked"
+                            : s.expired
+                              ? "Expired"
+                              : `Expires ${new Date(s.expiresAt).toLocaleString()}`}
+                        </span>
+                        {!s.revoked && !s.expired ? (
+                          <button
+                            type="button"
+                            disabled={shareBusy}
+                            onClick={() => void handleRevokeShare(s.id)}
+                            className="rounded-lg border border-[#FF5C5C]/30 px-2.5 py-1 text-[#FF8A8A] hover:bg-[#FF5C5C]/15 cursor-pointer"
+                          >
+                            Revoke
+                          </button>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+            </section>
+          ) : null}
+
+          {/* Files */}
           {loading ? (
-            <div className="p-8 text-center text-sm text-slate-500">Loading your files...</div>
+            <div className="rounded-[24px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] p-12 text-center text-sm text-[var(--color-muted)]">
+              Opening your files...
+            </div>
           ) : visibleFiles.length === 0 ? (
-            <div className="p-8 text-center space-y-1">
-              <p className="text-sm font-medium text-slate-800">
-                {searchQuery.trim()
+            <EmptyState
+              title={
+                searchQuery.trim()
                   ? "No files match your search"
                   : isTrashView
                     ? "Trash is empty"
-                    : "No files here yet"}
-              </p>
-              {!isTrashView && !searchQuery.trim() ? (
-                <p className="text-xs text-slate-500">
-                  Drag and drop a file anywhere here, or click &ldquo;Upload file&rdquo; above (up to{" "}
-                  {formatSize(maxFileSize)}).
-                </p>
-              ) : null}
-            </div>
+                    : "No files here yet"
+              }
+              actionLabel={!isTrashView && !searchQuery.trim() ? "Upload file" : undefined}
+              onAction={!isTrashView && !searchQuery.trim() ? () => fileInputRef.current?.click() : undefined}
+            />
           ) : viewMode === "grid" ? (
-            <div className="p-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <section className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
               {visibleFiles.map((file) => {
                 const previewKind = !isTrashView ? getPreviewKind(file) : null;
+                const isSelected = selectedIds.includes(file.id);
                 return (
-                <div
-                  key={file.id}
-                  className="rounded-xl border border-slate-200 bg-slate-50/50 overflow-hidden flex flex-col justify-between"
-                >
-                  {previewKind === "image" ? (
-                    <button
-                      type="button"
-                      onClick={() => setPreviewFile(file)}
-                      className="block w-full h-36 bg-slate-200 overflow-hidden cursor-pointer"
-                    >
-                      <img
-                        src={`/api/files/${file.id}/preview`}
-                        alt={file.name}
-                        loading="lazy"
-                        className="w-full h-full object-cover hover:scale-105 transition-transform"
-                      />
-                    </button>
-                  ) : null}
-                  <div className="p-4 flex flex-col justify-between gap-3 flex-1">
-                    <div className="flex items-start gap-2 min-w-0">
-                      <input
-                        type="checkbox"
-                        aria-label={`Select ${file.name}`}
-                        checked={selectedIds.includes(file.id)}
-                        onChange={() => toggleSelected(file.id)}
-                        className="mt-1 shrink-0"
-                      />
-                      <div className="space-y-1 min-w-0">
-                        {previewKind ? (
-                          <button
-                            type="button"
-                            onClick={() => setPreviewFile(file)}
-                            className="font-medium text-sm text-slate-900 hover:text-sky-700 truncate block max-w-full text-left cursor-pointer"
-                            title={file.name}
-                          >
-                            {file.name}
-                          </button>
-                        ) : (
-                          <p className="font-medium text-sm text-slate-900 truncate" title={file.name}>
-                            {file.name}
-                          </p>
-                        )}
-                        <p className="text-xs text-slate-500">
-                          {formatSize(file.size)} · {formatDate(file.createdAt)}
-                        </p>
+                  <div
+                    key={file.id}
+                    className={`group rounded-[20px] border bg-[var(--color-panel)] overflow-hidden flex flex-col justify-between transition-transform duration-200 hover:-translate-y-0.5 ${
+                      isSelected
+                        ? "border-[#0A66F5] ring-2 ring-[#0A66F5]"
+                        : "border-[var(--color-border-subtle)]"
+                    }`}
+                  >
+                    {previewKind === "image" ? (
+                      <button
+                        type="button"
+                        onClick={() => setPreviewFile(file)}
+                        className="block w-full h-40 bg-[#0B0B0B] overflow-hidden cursor-pointer"
+                      >
+                        <img
+                          src={`/api/files/${file.id}/preview`}
+                          alt={file.name}
+                          loading="lazy"
+                          className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+                        />
+                      </button>
+                    ) : (
+                      <div className="h-28 bg-[#0B0B0B]/60 flex items-center justify-center">
+                        <FileIcon name={file.name} mimeType={file.mimeType} size="lg" />
                       </div>
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {isTrashView ? (
-                        <>
-                          <button
-                            type="button"
-                            disabled={busyId === file.id}
-                            onClick={() => void handleRestoreFile(file)}
-                            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-800 hover:bg-slate-100 cursor-pointer"
-                          >
-                            Restore
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busyId === file.id}
-                            onClick={() => void handleDeleteFileForever(file)}
-                            className="rounded-lg border border-red-200 bg-white px-2.5 py-1 text-xs font-medium text-red-700 hover:bg-red-50 cursor-pointer"
-                          >
-                            Delete forever
-                          </button>
-                        </>
-                      ) : (
-                        <>
+                    )}
+                    <div className="p-4 space-y-3">
+                      <div className="flex items-start gap-2.5 min-w-0">
+                        <input
+                          type="checkbox"
+                          aria-label={`Select ${file.name}`}
+                          checked={isSelected}
+                          onChange={() => toggleSelected(file.id)}
+                          className="mt-1 shrink-0 accent-[#0A66F5]"
+                        />
+                        <div className="min-w-0 flex-1">
                           {previewKind ? (
                             <button
                               type="button"
                               onClick={() => setPreviewFile(file)}
-                              className="rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1 text-xs font-medium text-sky-900 hover:bg-sky-100 cursor-pointer"
+                              className="font-medium text-sm text-[var(--color-ink)] hover:text-[#CFC6FF] truncate block max-w-full text-left cursor-pointer"
+                              title={file.name}
+                            >
+                              {file.name}
+                            </button>
+                          ) : (
+                            <p className="font-medium text-sm text-[var(--color-ink)] truncate" title={file.name}>
+                              {file.name}
+                            </p>
+                          )}
+                          <p className="text-xs text-[var(--color-muted)] tabular-nums mt-0.5">
+                            {formatSize(file.size)} · {formatDate(file.createdAt)}
+                          </p>
+                        </div>
+                        <DriveMenu items={buildFileMenuItems(file)} label={`More actions for ${file.name}`} />
+                      </div>
+
+                      {!isTrashView ? (
+                        <div className="flex items-center gap-2">
+                          {previewKind ? (
+                            <button
+                              type="button"
+                              onClick={() => setPreviewFile(file)}
+                              className="flex-1 rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-3 py-1.5 text-xs font-medium text-[var(--color-ink)] hover:bg-[#242424] cursor-pointer"
                             >
                               Preview
                             </button>
@@ -1307,219 +1409,293 @@ export default function Drive({ user, onLogout, onOpenAdmin, loggingOut }: Drive
                             type="button"
                             disabled={download !== null}
                             onClick={() => void handleDownloadFile(file)}
-                            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-800 hover:bg-slate-100 cursor-pointer"
+                            className="flex-1 rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-3 py-1.5 text-xs font-medium text-[var(--color-ink)] hover:bg-[#242424] disabled:opacity-50 cursor-pointer"
                           >
                             Download
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => void openSharePanel(file)}
-                            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-800 hover:bg-slate-100 cursor-pointer"
-                          >
-                            Share
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busyId === file.id}
-                            onClick={() => void handleRenameFile(file)}
-                            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-800 hover:bg-slate-100 cursor-pointer"
-                          >
-                            Rename
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busyId === file.id}
-                            onClick={() => void handleTrashFile(file)}
-                            className="rounded-lg border border-red-200 bg-white px-2.5 py-1 text-xs font-medium text-red-700 hover:bg-red-50 cursor-pointer"
-                          >
-                            Trash
-                          </button>
-                        </>
-                      )}
+                        </div>
+                      ) : null}
                     </div>
                   </div>
-                </div>
                 );
               })}
-            </div>
+            </section>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50 text-xs font-medium text-slate-600">
-                    <th className="pl-4 pr-1 py-3 w-8">
-                      <input
-                        type="checkbox"
-                        aria-label="Select all files"
-                        checked={
-                          visibleFiles.length > 0 &&
-                          visibleFiles.every((f) => selectedIds.includes(f.id))
-                        }
-                        onChange={(e) =>
-                          setSelectedIds(
-                            e.target.checked ? visibleFiles.map((f) => f.id) : [],
-                          )
-                        }
-                      />
-                    </th>
-                    <th className="px-4 py-3">Name</th>
-                    <th className="px-4 py-3 whitespace-nowrap">Size</th>
-                    <th className="px-4 py-3 whitespace-nowrap hidden md:table-cell">
-                      {isTrashView ? "Trashed" : "Uploaded"}
-                    </th>
-                    {!isTrashView ? <th className="px-4 py-3 whitespace-nowrap">Folder</th> : null}
-                    <th className="px-4 py-3 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 text-sm">
-                  {visibleFiles.map((file) => (
-                    <tr key={file.id} className="hover:bg-slate-50">
-                      <td className="pl-4 pr-1 py-3 w-8">
+            <section className="rounded-[20px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] overflow-visible">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-[var(--color-border-subtle)] text-xs font-medium text-[var(--color-muted)]">
+                      <th className="pl-4 pr-1 py-3 w-9">
                         <input
                           type="checkbox"
-                          aria-label={`Select ${file.name}`}
-                          checked={selectedIds.includes(file.id)}
-                          onChange={() => toggleSelected(file.id)}
+                          aria-label="Select all files"
+                          className="accent-[#0A66F5]"
+                          checked={
+                            visibleFiles.length > 0 &&
+                            visibleFiles.every((f) => selectedIds.includes(f.id))
+                          }
+                          onChange={(e) =>
+                            setSelectedIds(
+                              e.target.checked ? visibleFiles.map((f) => f.id) : [],
+                            )
+                          }
                         />
-                      </td>
-                      <td className="px-4 py-3 font-medium text-slate-900 max-w-[180px] sm:max-w-[260px] truncate">
-                        {!isTrashView && getPreviewKind(file) ? (
-                          <button
-                            type="button"
-                            onClick={() => setPreviewFile(file)}
-                            className="hover:text-sky-700 truncate max-w-full text-left cursor-pointer"
-                            title={file.name}
-                          >
-                            {file.name}
-                          </button>
-                        ) : (
-                          file.name
-                        )}
-                      </td>
-                      <td className="px-4 py-3 text-slate-600 whitespace-nowrap">
-                        {formatSize(file.size)}
-                      </td>
-                      <td className="px-4 py-3 text-slate-500 whitespace-nowrap hidden md:table-cell">
-                        {formatDate(isTrashView ? file.deletedAt ?? file.createdAt : file.createdAt)}
-                      </td>
-                      {!isTrashView ? (
-                        <td className="px-4 py-3 whitespace-nowrap">
-                          <select
-                            aria-label={`Folder for ${file.name}`}
-                            value={file.folderId === null ? "" : String(file.folderId)}
-                            disabled={busyId === file.id}
-                            onChange={(e) => void handleMoveFile(file, e.target.value)}
-                            className="rounded-md border border-slate-300 bg-white px-2 py-1 text-xs text-slate-700 disabled:opacity-60"
-                          >
-                            <option value="">No folder</option>
-                            {folders.map((folder) => (
-                              <option key={folder.id} value={String(folder.id)}>
-                                {folder.name}
-                              </option>
-                            ))}
-                          </select>
-                        </td>
-                      ) : null}
-                      <td className="px-4 py-3 text-right whitespace-nowrap space-x-1.5">
-                        {isTrashView ? (
-                          <>
-                            <button
-                              type="button"
-                              disabled={busyId === file.id}
-                              onClick={() => void handleRestoreFile(file)}
-                              className="inline-block rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-100 cursor-pointer"
-                            >
-                              Restore
-                            </button>
-                            <button
-                              type="button"
-                              disabled={busyId === file.id}
-                              onClick={() => void handleDeleteFileForever(file)}
-                              className="inline-block rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50 cursor-pointer"
-                            >
-                              Delete forever
-                            </button>
-                          </>
-                        ) : (
-                          <>
-                            <button
-                              type="button"
-                              disabled={busyId === file.id}
-                              onClick={() => void handleRenameFile(file)}
-                              className="inline-block rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-100 cursor-pointer"
-                            >
-                              Rename
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => void openSharePanel(file)}
-                              className="inline-block rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-100 cursor-pointer"
-                            >
-                              Share
-                            </button>
-                            <button
-                              type="button"
-                              disabled={download !== null}
-                              onClick={() => void handleDownloadFile(file)}
-                              className="inline-block rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-100 disabled:opacity-60 cursor-pointer"
-                            >
-                              Download
-                            </button>
-                            <button
-                              type="button"
-                              disabled={busyId === file.id}
-                              onClick={() => void handleTrashFile(file)}
-                              className="inline-block rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50 disabled:opacity-60 cursor-pointer"
-                            >
-                              Trash
-                            </button>
-                          </>
-                        )}
-                      </td>
+                      </th>
+                      <th className="px-3 py-3">Name</th>
+                      <th className="px-3 py-3 whitespace-nowrap">Size</th>
+                      <th className="px-3 py-3 whitespace-nowrap hidden md:table-cell">
+                        {isTrashView ? "Trashed" : "Uploaded"}
+                      </th>
+                      <th className="px-4 py-3 text-right">Actions</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--color-border-subtle)] text-sm">
+                    {visibleFiles.map((file) => {
+                      const previewKind = !isTrashView ? getPreviewKind(file) : null;
+                      const isSelected = selectedIds.includes(file.id);
+                      return (
+                        <tr
+                          key={file.id}
+                          className={`transition-colors ${
+                            isSelected ? "bg-[#0A66F5]/12" : "hover:bg-[#1E1E1E]"
+                          }`}
+                        >
+                          <td className="pl-4 pr-1 py-3 w-9">
+                            <input
+                              type="checkbox"
+                              aria-label={`Select ${file.name}`}
+                              className="accent-[#0A66F5]"
+                              checked={isSelected}
+                              onChange={() => toggleSelected(file.id)}
+                            />
+                          </td>
+                          <td className="px-3 py-3 max-w-[200px] sm:max-w-[320px]">
+                            <div className="flex items-center gap-3 min-w-0">
+                              <FileIcon name={file.name} mimeType={file.mimeType} size="sm" showExt />
+                              {previewKind ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setPreviewFile(file)}
+                                  className="font-medium text-[var(--color-ink)] hover:text-[#CFC6FF] truncate text-left cursor-pointer"
+                                  title={file.name}
+                                >
+                                  {file.name}
+                                </button>
+                              ) : (
+                                <span className="font-medium text-[var(--color-ink)] truncate" title={file.name}>
+                                  {file.name}
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="px-3 py-3 text-[var(--color-muted)] whitespace-nowrap tabular-nums text-xs">
+                            {formatSize(file.size)}
+                          </td>
+                          <td className="px-3 py-3 text-[var(--color-muted)] whitespace-nowrap hidden md:table-cell text-xs">
+                            {formatDate(isTrashView ? file.deletedAt ?? file.createdAt : file.createdAt)}
+                          </td>
+                          <td className="px-4 py-3 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center justify-end gap-1.5">
+                              {!isTrashView && previewKind ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setPreviewFile(file)}
+                                  className="hidden sm:inline-flex rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-2.5 py-1.5 text-xs font-medium text-[var(--color-ink)] hover:bg-[#242424] cursor-pointer"
+                                >
+                                  Preview
+                                </button>
+                              ) : null}
+                              {!isTrashView ? (
+                                <button
+                                  type="button"
+                                  disabled={download !== null}
+                                  onClick={() => void handleDownloadFile(file)}
+                                  className="hidden sm:inline-flex rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-2.5 py-1.5 text-xs font-medium text-[var(--color-ink)] hover:bg-[#242424] disabled:opacity-50 cursor-pointer"
+                                >
+                                  Download
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={busyId === file.id}
+                                  onClick={() => void handleRestoreFile(file)}
+                                  className="rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-2.5 py-1.5 text-xs font-medium text-[var(--color-ink)] hover:bg-[#242424] cursor-pointer"
+                                >
+                                  Restore
+                                </button>
+                              )}
+                              <DriveMenu items={buildFileMenuItems(file)} label={`More actions for ${file.name}`} />
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </section>
           )}
-        </section>
 
-        <section className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+          {/* Recent activity */}
+          <section className="rounded-[20px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setShowActivity((prev) => !prev)}
+              className="w-full px-5 py-3.5 flex items-center justify-between text-xs font-medium text-[var(--color-muted)] hover:text-[var(--color-ink)] cursor-pointer"
+            >
+              <span>Recent activity ({activity.length})</span>
+              <span>{showActivity ? "Hide" : "Show"}</span>
+            </button>
+            {showActivity ? (
+              activity.length === 0 ? (
+                <div className="px-5 pb-4 text-xs text-[var(--color-muted)]">No activity recorded yet.</div>
+              ) : (
+                <ul className="border-t border-[var(--color-border-subtle)] divide-y divide-[var(--color-border-subtle)] text-xs">
+                  {activity.map((item) => (
+                    <li key={item.id} className="px-5 py-2.5 flex items-center justify-between gap-3">
+                      <span className="text-[var(--color-muted)] truncate">
+                        <span className="capitalize font-medium text-[var(--color-ink)]">{item.action}</span>{" "}
+                        {item.targetName}
+                      </span>
+                      <span className="text-[var(--color-muted)]/70 whitespace-nowrap">
+                        {formatDate(item.createdAt)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )
+            ) : null}
+          </section>
+
+          <p className="text-center text-xs text-[var(--color-muted)]">
+            Uses the Telegram API. Not affiliated with Telegram.
+          </p>
+        </main>
+      </div>
+
+      {/* Bottom selection bar */}
+      {selectedIds.length > 0 ? (
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 rounded-full border border-[var(--color-border-subtle)] bg-[#161616]/95 backdrop-blur-md px-4 py-2.5 shadow-2xl flex items-center gap-3 text-xs sl-slide-in">
+          <span className="font-medium text-[#F2F2F2] whitespace-nowrap">
+            {selectedIds.length} selected
+          </span>
+          {!isTrashView ? (
+            <select
+              aria-label="Move selected files to folder"
+              defaultValue=""
+              disabled={busyId !== null}
+              onChange={(e) => {
+                if (!e.target.value) return;
+                const v = e.target.value;
+                e.target.value = "";
+                void handleBulkMove(v);
+              }}
+              className="rounded-full border border-[var(--color-border-subtle)] bg-[#0B0B0B] px-3 py-1 text-xs text-[#F2F2F2]"
+            >
+              <option value="">Move to...</option>
+              <option value="__root__">No folder</option>
+              {folders.map((folder) => (
+                <option key={folder.id} value={String(folder.id)}>
+                  {folder.name}
+                </option>
+              ))}
+            </select>
+          ) : null}
           <button
             type="button"
-            onClick={() => setShowActivity((prev) => !prev)}
-            className="w-full px-4 py-3 flex items-center justify-between text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+            disabled={busyId !== null}
+            onClick={() => void handleBulkAction()}
+            className={`rounded-full px-3 py-1 font-medium cursor-pointer disabled:opacity-50 ${
+              isTrashView
+                ? "bg-[#F2F2F2] text-[#0B0B0B]"
+                : "bg-[#FF5C5C]/20 text-[#FF8A8A] border border-[#FF5C5C]/30"
+            }`}
           >
-            <span>Recent activity ({activity.length})</span>
-            <span>{showActivity ? "Hide" : "Show"}</span>
+            {isTrashView ? "Restore" : "Trash"}
           </button>
-          {showActivity ? (
-            activity.length === 0 ? (
-              <div className="px-4 pb-4 text-xs text-slate-500">No activity recorded yet.</div>
-            ) : (
-              <ul className="border-t border-slate-100 divide-y divide-slate-100 text-xs">
-                {activity.map((item) => (
-                  <li key={item.id} className="px-4 py-2 flex items-center justify-between gap-3">
-                    <span className="text-slate-700 truncate">
-                      <span className="capitalize font-medium text-slate-900">{item.action}</span>{" "}
-                      {item.targetName}
-                    </span>
-                    <span className="text-slate-400 whitespace-nowrap">
-                      {formatDate(item.createdAt)}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )
-          ) : null}
-        </section>
-      </main>
-
-      <footer className="border-t border-slate-200 bg-white">
-        <div className="max-w-5xl mx-auto px-5 py-4 text-xs text-slate-500">
-          SkyLocker uses the Telegram API and is not affiliated with Telegram.
+          <button
+            type="button"
+            onClick={() => setSelectedIds([])}
+            className="text-[#9A9A9A] hover:text-[#F2F2F2] cursor-pointer px-1"
+          >
+            Clear
+          </button>
         </div>
-      </footer>
+      ) : null}
+
+      {/* Progress dock at bottom-right */}
+      {upload || download ? (
+        <div className="fixed bottom-4 right-4 z-40 w-[min(360px,calc(100vw-2rem))] space-y-2.5">
+          {upload ? (
+            <section className="rounded-[18px] border border-[var(--color-border-subtle)] bg-[#161616] p-4 shadow-2xl space-y-2.5 sl-slide-in">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <FileIcon name={upload.file.name} mimeType={upload.file.type} size="sm" />
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-[#F2F2F2] truncate">{upload.file.name}</p>
+                    <p className="text-[11px] text-[#9A9A9A] truncate">
+                      {upload.stage === "uploading"
+                        ? `Uploading ${serverUploadPct}%${formatSpeedEta(upload.uploadedBytes, upload.totalBytes, upload.startedAt)}`
+                        : upload.stage === "hashing"
+                          ? "Checking integrity..."
+                          : upload.stage === "uploading_main"
+                            ? `Saving to Telegram ${tgUploadPct}%`
+                            : upload.stage === "copying_backup"
+                              ? "Saving backup copy..."
+                              : "Checking status..."}
+                    </p>
+                  </div>
+                </div>
+                {upload.stage === "uploading" ? (
+                  <button
+                    type="button"
+                    onClick={() => void handleCancelUpload()}
+                    className="rounded-lg border border-[var(--color-border-subtle)] px-2.5 py-1 text-[11px] text-[#9A9A9A] hover:text-[#F2F2F2] cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                ) : null}
+              </div>
+              <div className="h-1.5 w-full rounded-full bg-[#2A2A2A] overflow-hidden">
+                {upload.stage === "uploading" ? (
+                  <div className="h-full bg-[#0A66F5] transition-all" style={{ width: `${serverUploadPct}%` }} />
+                ) : upload.stage === "uploading_main" ? (
+                  <div className="h-full bg-emerald-400 transition-all" style={{ width: `${tgUploadPct}%` }} />
+                ) : (
+                  <div className="h-full w-1/3 bg-[#CFC6FF] animate-pulse" />
+                )}
+              </div>
+            </section>
+          ) : null}
+
+          {download ? (
+            <section className="rounded-[18px] border border-[var(--color-border-subtle)] bg-[#161616] p-4 shadow-2xl space-y-2.5 sl-slide-in">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <FileIcon name={download.file.name} mimeType={download.file.mimeType} size="sm" />
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-[#F2F2F2] truncate">{download.file.name}</p>
+                    <p className="text-[11px] text-[#9A9A9A]">
+                      Downloading {downloadPct}% · {formatSize(download.downloadedBytes)} / {formatSize(download.totalBytes)}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => downloadAbortRef.current?.abort()}
+                  className="rounded-lg border border-[var(--color-border-subtle)] px-2.5 py-1 text-[11px] text-[#9A9A9A] hover:text-[#F2F2F2] cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+              <div className="h-1.5 w-full rounded-full bg-[#2A2A2A] overflow-hidden">
+                <div className="h-full bg-[#CFC6FF] transition-all" style={{ width: `${downloadPct}%` }} />
+              </div>
+            </section>
+          ) : null}
+        </div>
+      ) : null}
 
       {previewFile ? (
         <PreviewModal

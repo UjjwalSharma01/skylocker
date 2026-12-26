@@ -11,6 +11,7 @@ import Admin from "./Admin.tsx";
 import SharePage from "./SharePage.tsx";
 import Login from "./Login.tsx";
 import PersonalDrive from "./PersonalDrive.tsx";
+import { LockerOpening } from "./ui/LockerOpening.tsx";
 
 const Landing = lazy(() => import("./Landing.tsx"));
 
@@ -31,6 +32,7 @@ function MainApp() {
   const [checkingSession, setCheckingSession] = useState(true);
   const [showAdmin, setShowAdmin] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
+  const [showOpening, setShowOpening] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -71,11 +73,13 @@ function MainApp() {
 
   async function handleCloudLogin(email: string, password: string) {
     const signedInUser = await logIn({ email, password });
+    setShowOpening(true);
     setUser(signedInUser);
   }
 
   async function handleCloudSignup(email: string, password: string, inviteCode: string) {
     const signedInUser = await signUpWithInvite({ email, password, inviteCode });
+    setShowOpening(true);
     setUser(signedInUser);
   }
 
@@ -91,7 +95,12 @@ function MainApp() {
   }
 
   if (mode === "personal-drive") {
-    return <PersonalDrive onLoggedOut={() => setMode("cloud")} />;
+    return (
+      <>
+        <PersonalDrive onLoggedOut={() => setMode("cloud")} />
+        {showOpening ? <LockerOpening onDone={() => setShowOpening(false)} /> : null}
+      </>
+    );
   }
 
   if (checkingSession) {
@@ -113,12 +122,15 @@ function MainApp() {
       );
     }
     return (
-      <Drive
-        user={user}
-        onLogout={handleLogout}
-        onOpenAdmin={user.role === "owner" ? () => setShowAdmin(true) : undefined}
-        loggingOut={loggingOut}
-      />
+      <>
+        <Drive
+          user={user}
+          onLogout={handleLogout}
+          onOpenAdmin={user.role === "owner" ? () => setShowAdmin(true) : undefined}
+          loggingOut={loggingOut}
+        />
+        {showOpening ? <LockerOpening onDone={() => setShowOpening(false)} /> : null}
+      </>
     );
   }
 
@@ -143,7 +155,10 @@ function MainApp() {
       onCloudLogin={handleCloudLogin}
       onCloudSignup={handleCloudSignup}
       onResumeTelegram={tryResumePersonalSession}
-      onTelegramSignedIn={() => setMode("personal-drive")}
+      onTelegramSignedIn={() => {
+        setShowOpening(true);
+        setMode("personal-drive");
+      }}
     />
   );
 }
