@@ -14,6 +14,7 @@ import {
   deleteFile,
   deleteFolder,
   downloadFileWithProgress,
+  fetchActivity,
   fetchFiles,
   fetchFileShares,
   fetchFolders,
@@ -25,6 +26,7 @@ import {
   revokeShareLink,
   trashFile,
   uploadFileResumable,
+  type ActivityItem,
   type CreatedShare,
   type FileItem,
   type FolderItem,
@@ -52,6 +54,33 @@ interface UploadState {
   uploadedBytes: number;
   tgUploadedBytes: number;
   totalBytes: number;
+  startedAt: number;
+  tgStartedAt: number | null;
+}
+
+function classifyCategory(file: FileItem): string {
+  const mime = (file.mimeType || "").toLowerCase();
+  const ext = file.name.includes(".") ? file.name.split(".").pop()!.toLowerCase() : "";
+  if (mime.startsWith("image/") || ["jpg", "jpeg", "png", "gif", "webp", "heic", "svg"].includes(ext)) return "Images";
+  if (mime.startsWith("video/") || ["mp4", "webm", "mkv", "mov", "avi"].includes(ext)) return "Videos";
+  if (mime.startsWith("audio/") || ["mp3", "wav", "ogg", "m4a", "flac"].includes(ext)) return "Audio";
+  if (mime === "application/pdf" || ["pdf", "doc", "docx", "txt", "md", "csv", "xlsx", "pptx"].includes(ext)) return "Documents";
+  if (mime === "application/zip" || ["zip", "rar", "7z", "tar", "gz"].includes(ext)) return "Archives";
+  return "Other";
+}
+
+function formatSpeedEta(bytesDone: number, totalBytes: number, startedAt: number | null): string {
+  if (!startedAt || bytesDone <= 0) return "";
+  const elapsedSec = (Date.now() - startedAt) / 1000;
+  if (elapsedSec < 0.4) return "";
+  const bps = bytesDone / elapsedSec;
+  if (!Number.isFinite(bps) || bps <= 0) return "";
+  const speed = `${formatSize(bps)}/s`;
+  const remaining = Math.max(0, totalBytes - bytesDone);
+  const etaSec = Math.round(remaining / bps);
+  if (!Number.isFinite(etaSec) || remaining <= 0) return ` · ${speed}`;
+  const eta = etaSec < 60 ? `${etaSec}s` : `${Math.floor(etaSec / 60)}m ${etaSec % 60}s`;
+  return ` · ${speed} · ~${eta} left`;
 }
 
 interface DownloadState {
@@ -93,6 +122,9 @@ export default function Drive({ user, onLogout, onOpenAdmin, loggingOut }: Drive
   const [sortMode, setSortMode] = useState<SortMode>("newest");
   const [viewMode, setViewMode] = useState<ViewMode>("list");
   const [isDragging, setIsDragging] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [activity, setActivity] = useState<ActivityItem[]>([]);
+  const [showActivity, setShowActivity] = useState(false);
 
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<number | null>(null);
@@ -116,13 +148,16 @@ export default function Drive({ user, onLogout, onOpenAdmin, loggingOut }: Drive
 
   const refresh = useCallback(async (filter: FolderFilter) => {
     try {
-      const [fileData, folderData, pendingData] = await Promise.all([
+      const [fileData, folderData, pendingData, activityData] = await Promise.all([
         fetchFiles(filter),
         fetchFolders(),
         fetchPendingUploads().catch(() => [] as PendingUploadItem[]),
+        fetchActivity().catch(() => [] as ActivityItem[]),
       ]);
       setFiles(fileData.files);
+      setSelectedIds([]);
       setPendingUploads(pendingData);
+      setActivity(activityData);
       setSavedBytes(
         Number.isFinite(fileData.savedBytes)
           ? fileData.savedBytes
@@ -193,6 +228,7 @@ export default function Drive({ user, onLogout, onOpenAdmin, loggingOut }: Drive
     uploadAbortRef.current = controller;
     const targetFolderId = typeof selectedFolder === "number" ? selectedFolder : null;
 
+    const now = Date.now();
     setUpload({
       file,
       uploadId: "",
@@ -200,6 +236,8 @@ export default function Drive({ user, onLogout, onOpenAdmin, loggingOut }: Drive
       uploadedBytes: 0,
       tgUploadedBytes: 0,
       totalBytes: file.size,
+      startedAt: now,
+      tgStartedAt: null,
     });
 
     try {
@@ -207,14 +245,19 @@ export default function Drive({ user, onLogout, onOpenAdmin, loggingOut }: Drive
         folderId: targetFolderId,
         signal: controller.signal,
         onProgress: (info) => {
-          setUpload({
+          setUpload((prev) => ({
             file,
             uploadId: info.uploadId,
             stage: info.stage,
             uploadedBytes: info.uploadedBytes,
             tgUploadedBytes: info.tgUploadedBytes,
             totalBytes: info.totalBytes,
-          });
+            startedAt: prev?.startedAt ?? now,
+            tgStartedAt:
+              info.stage === "uploading_main"
+                ? prev?.tgStartedAt ?? Date.now()
+                : prev?.tgStartedAt ?? null,
+          }));
         },
       });
       setNotice(`Uploaded "${file.name}" and saved a backup copy.`);
@@ -508,6 +551,33 @@ export default function Drive({ user, onLogout, onOpenAdmin, loggingOut }: Drive
     }
   }
 
+  function toggleSelected(id: number) {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
+    );
+  }
+
+  async function handleBulkAction() {
+    if (selectedIds.length === 0) return;
+    setError(null);
+    setNotice(null);
+    setBusyId(-1);
+    try {
+      if (isTrashView) {
+        await Promise.all(selectedIds.map((id) => restoreFile(id)));
+        setNotice(`Restored ${selectedIds.length} file(s).`);
+      } else {
+        await Promise.all(selectedIds.map((id) => trashFile(id)));
+        setNotice(`Moved ${selectedIds.length} file(s) to Trash.`);
+      }
+      await refresh(selectedFolder);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Bulk action failed.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   async function handleCancelUpload() {
     const current = upload;
     uploadAbortRef.current?.abort();
@@ -517,6 +587,15 @@ export default function Drive({ user, onLogout, onOpenAdmin, loggingOut }: Drive
     setUpload(null);
     await refresh(selectedFolder);
   }
+
+  const categoryStats = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const f of files) {
+      const cat = classifyCategory(f);
+      map.set(cat, (map.get(cat) ?? 0) + f.size);
+    }
+    return [...map.entries()].sort((a, b) => b[1] - a[1]);
+  }, [files]);
 
   const activeFolder =
     typeof selectedFolder === "number"
@@ -645,6 +724,18 @@ export default function Drive({ user, onLogout, onOpenAdmin, loggingOut }: Drive
                   <strong className="text-slate-700">{formatSize(Math.max(0, quotaBytes - totalUsed))}</strong> free
                 </span>
               </div>
+              {!isTrashView && categoryStats.length > 0 ? (
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {categoryStats.map(([label, bytes]) => (
+                    <span
+                      key={label}
+                      className="rounded-full bg-slate-100 border border-slate-200 px-2 py-0.5 text-[11px] text-slate-600"
+                    >
+                      {label}: {formatSize(bytes)}
+                    </span>
+                  ))}
+                </div>
+              ) : null}
             </div>
 
             <div className="shrink-0">
@@ -800,11 +891,11 @@ export default function Drive({ user, onLogout, onOpenAdmin, loggingOut }: Drive
                 <p className="text-sm font-medium text-sky-950 truncate">{upload.file.name}</p>
                 <p className="text-xs text-sky-800">
                   {upload.stage === "uploading"
-                    ? `Step 1/2 — Uploading to server: ${formatSize(upload.uploadedBytes)} / ${formatSize(upload.totalBytes)} (${serverUploadPct}%)`
+                    ? `Step 1/2 — Uploading to server: ${formatSize(upload.uploadedBytes)} / ${formatSize(upload.totalBytes)} (${serverUploadPct}%)${formatSpeedEta(upload.uploadedBytes, upload.totalBytes, upload.startedAt)}`
                     : upload.stage === "hashing"
                       ? "Step 2/2 — Computing SHA-256 checksum on server..."
                       : upload.stage === "uploading_main"
-                        ? `Step 2/2 — Sending to Telegram: ${formatSize(upload.tgUploadedBytes)} / ${formatSize(upload.totalBytes)} (${tgUploadPct}%)`
+                        ? `Step 2/2 — Sending to Telegram: ${formatSize(upload.tgUploadedBytes)} / ${formatSize(upload.totalBytes)} (${tgUploadPct}%)${formatSpeedEta(upload.tgUploadedBytes, upload.totalBytes, upload.tgStartedAt)}`
                         : upload.stage === "copying_backup"
                           ? "Finalizing — Copying to backup channel..."
                           : "Checking upload status..."}
@@ -1040,6 +1131,35 @@ export default function Drive({ user, onLogout, onOpenAdmin, loggingOut }: Drive
           </section>
         ) : null}
 
+        {selectedIds.length > 0 ? (
+          <section className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 flex items-center justify-between gap-3 text-xs">
+            <span className="font-medium text-slate-800">
+              {selectedIds.length} selected
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={busyId !== null}
+                onClick={() => void handleBulkAction()}
+                className={`rounded-lg border px-3 py-1 font-medium cursor-pointer disabled:opacity-60 ${
+                  isTrashView
+                    ? "border-slate-300 bg-white text-slate-800 hover:bg-slate-100"
+                    : "border-red-200 bg-white text-red-700 hover:bg-red-50"
+                }`}
+              >
+                {isTrashView ? "Restore selected" : "Trash selected"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedIds([])}
+                className="rounded-lg border border-slate-300 bg-white px-3 py-1 font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                Clear
+              </button>
+            </div>
+          </section>
+        ) : null}
+
         <section className="rounded-xl border border-slate-200 bg-white overflow-hidden">
           {loading ? (
             <div className="p-8 text-center text-sm text-slate-500">Loading your files...</div>
@@ -1138,6 +1258,21 @@ export default function Drive({ user, onLogout, onOpenAdmin, loggingOut }: Drive
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50 text-xs font-medium text-slate-600">
+                    <th className="pl-4 pr-1 py-3 w-8">
+                      <input
+                        type="checkbox"
+                        aria-label="Select all files"
+                        checked={
+                          visibleFiles.length > 0 &&
+                          visibleFiles.every((f) => selectedIds.includes(f.id))
+                        }
+                        onChange={(e) =>
+                          setSelectedIds(
+                            e.target.checked ? visibleFiles.map((f) => f.id) : [],
+                          )
+                        }
+                      />
+                    </th>
                     <th className="px-4 py-3">Name</th>
                     <th className="px-4 py-3 whitespace-nowrap">Size</th>
                     <th className="px-4 py-3 whitespace-nowrap hidden md:table-cell">
@@ -1150,6 +1285,14 @@ export default function Drive({ user, onLogout, onOpenAdmin, loggingOut }: Drive
                 <tbody className="divide-y divide-slate-100 text-sm">
                   {visibleFiles.map((file) => (
                     <tr key={file.id} className="hover:bg-slate-50">
+                      <td className="pl-4 pr-1 py-3 w-8">
+                        <input
+                          type="checkbox"
+                          aria-label={`Select ${file.name}`}
+                          checked={selectedIds.includes(file.id)}
+                          onChange={() => toggleSelected(file.id)}
+                        />
+                      </td>
                       <td className="px-4 py-3 font-medium text-slate-900 max-w-[180px] sm:max-w-[260px] truncate">
                         {file.name}
                       </td>
@@ -1239,6 +1382,36 @@ export default function Drive({ user, onLogout, onOpenAdmin, loggingOut }: Drive
               </table>
             </div>
           )}
+        </section>
+
+        <section className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setShowActivity((prev) => !prev)}
+            className="w-full px-4 py-3 flex items-center justify-between text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+          >
+            <span>Recent activity ({activity.length})</span>
+            <span>{showActivity ? "Hide" : "Show"}</span>
+          </button>
+          {showActivity ? (
+            activity.length === 0 ? (
+              <div className="px-4 pb-4 text-xs text-slate-500">No activity recorded yet.</div>
+            ) : (
+              <ul className="border-t border-slate-100 divide-y divide-slate-100 text-xs">
+                {activity.map((item) => (
+                  <li key={item.id} className="px-4 py-2 flex items-center justify-between gap-3">
+                    <span className="text-slate-700 truncate">
+                      <span className="capitalize font-medium text-slate-900">{item.action}</span>{" "}
+                      {item.targetName}
+                    </span>
+                    <span className="text-slate-400 whitespace-nowrap">
+                      {formatDate(item.createdAt)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )
+          ) : null}
         </section>
       </main>
 

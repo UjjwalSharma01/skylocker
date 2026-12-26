@@ -1,7 +1,7 @@
 import express, { type NextFunction, type Request, type Response, type Router } from "express";
 import type { DatabaseSync } from "node:sqlite";
 import type { AppConfig } from "./config.js";
-import { requireAuth } from "./auth.js";
+import { generateInviteCode, requireAuth, sha256Hex } from "./auth.js";
 import { deleteFileSafely } from "./deleteFile.js";
 
 function requireOwner(req: Request, res: Response, next: NextFunction) {
@@ -62,7 +62,57 @@ export function createAdminRouter(db: DatabaseSync, config: AppConfig): Router {
       )
       .all();
 
-    res.json({ users, files, reports });
+    const invites = db
+      .prepare(
+        `SELECT COUNT(*) AS total,
+                SUM(CASE WHEN used_by IS NULL THEN 1 ELSE 0 END) AS unused
+         FROM invites`,
+      )
+      .get() as { total: number; unused: number | null };
+
+    res.json({
+      users,
+      files,
+      reports,
+      invites: {
+        total: Number(invites.total ?? 0),
+        unused: Number(invites.unused ?? 0),
+      },
+    });
+  });
+
+  // Owner generates a one-time invite code right from the Admin UI.
+  router.post("/admin/invites", auth, requireOwner, (_req, res) => {
+    const code = generateInviteCode();
+    const codeHash = sha256Hex(code);
+    db.prepare("INSERT INTO invites (code_hash, created_at) VALUES (?, ?)").run(
+      codeHash,
+      Date.now(),
+    );
+    res.status(201).json({ code });
+  });
+
+  // Owner updates a user's storage quota in GB.
+  router.patch("/admin/users/:id/quota", auth, requireOwner, (req, res) => {
+    const targetId = Number(req.params.id);
+    const quotaGb = Number(req.body?.quotaGb);
+    if (!Number.isInteger(targetId) || targetId <= 0) {
+      res.status(400).json({ error: "Invalid user ID." });
+      return;
+    }
+    if (!Number.isFinite(quotaGb) || quotaGb < 1 || quotaGb > 1000) {
+      res.status(400).json({ error: "Quota must be between 1 and 1000 GB." });
+      return;
+    }
+    const quotaBytes = Math.round(quotaGb * 1024 * 1024 * 1024);
+    const result = db
+      .prepare("UPDATE users SET quota_bytes = ? WHERE id = ?")
+      .run(quotaBytes, targetId);
+    if (Number(result.changes) === 0) {
+      res.status(404).json({ error: "User not found." });
+      return;
+    }
+    res.json({ ok: true, id: targetId, quotaBytes });
   });
 
   router.patch("/admin/users/:id/block", auth, requireOwner, (req, res) => {

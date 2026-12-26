@@ -31,6 +31,40 @@ function sanitizeFolderName(raw: string): string {
   return cleaned.slice(0, 80);
 }
 
+function logActivity(db: DatabaseSync, userId: number, action: string, targetName: string): void {
+  try {
+    db.prepare(
+      "INSERT INTO activity (user_id, action, target_name, created_at) VALUES (?, ?, ?, ?)",
+    ).run(userId, action, targetName.slice(0, 200), Date.now());
+  } catch {
+    // Activity logging should never break a real file operation.
+  }
+}
+
+async function detectMimeFromMagicBytes(filePath: string): Promise<string | null> {
+  let handle: fsp.FileHandle | undefined;
+  try {
+    handle = await fsp.open(filePath, "r");
+    const buf = Buffer.alloc(16);
+    const { bytesRead } = await handle.read(buf, 0, 16, 0);
+    const h = buf.subarray(0, bytesRead);
+    if (h.length >= 3 && h[0] === 0xff && h[1] === 0xd8 && h[2] === 0xff) return "image/jpeg";
+    if (h.length >= 8 && h[0] === 0x89 && h[1] === 0x50 && h[2] === 0x4e && h[3] === 0x47) return "image/png";
+    if (h.length >= 4 && h.subarray(0, 4).toString("ascii") === "GIF8") return "image/gif";
+    if (h.length >= 12 && h.subarray(0, 4).toString("ascii") === "RIFF" && h.subarray(8, 12).toString("ascii") === "WEBP") return "image/webp";
+    if (h.length >= 4 && h.subarray(0, 4).toString("ascii") === "%PDF") return "application/pdf";
+    if (h.length >= 4 && h[0] === 0x50 && h[1] === 0x4b && (h[2] === 0x03 || h[2] === 0x05)) return "application/zip";
+    if (h.length >= 4 && h[0] === 0x1a && h[1] === 0x45 && h[2] === 0xdf && h[3] === 0xa3) return "video/webm";
+    if (h.length >= 12 && h.subarray(4, 8).toString("ascii") === "ftyp") return "video/mp4";
+    if (h.length >= 3 && h.subarray(0, 3).toString("ascii") === "ID3") return "audio/mpeg";
+    return null;
+  } catch {
+    return null;
+  } finally {
+    await handle?.close().catch(() => {});
+  }
+}
+
 export interface UserStorageStats {
   savedBytes: number;
   trashBytes: number;
@@ -220,6 +254,7 @@ async function runTelegramSaveJob(
     ).run(row.id);
 
     const sha256 = await computeFileSha256(row.temp_path);
+    const mimeType = await detectMimeFromMagicBytes(row.temp_path);
 
     db.prepare(
       "UPDATE uploads SET stage = 'uploading_main', tg_uploaded_bytes = 0 WHERE id = ?",
@@ -280,14 +315,16 @@ async function runTelegramSaveJob(
       `INSERT INTO parts (file_id, "index", main_message_id, backup_message_id, size)
        VALUES (?, 0, ?, ?, ?)`,
     ).run(row.file_id, mainMessage.id, backupMessage.id, st.size);
-    db.prepare("UPDATE files SET status = 'saved', sha256 = ? WHERE id = ?").run(
+    db.prepare("UPDATE files SET status = 'saved', sha256 = ?, mime_type = ? WHERE id = ?").run(
       sha256,
+      mimeType,
       row.file_id,
     );
     db.prepare(
       "UPDATE uploads SET stage = 'saved', tg_uploaded_bytes = ?, error_message = NULL WHERE id = ?",
     ).run(st.size, row.id);
     db.exec("COMMIT");
+    logActivity(db, row.user_id, "uploaded", row.name);
   } catch (err) {
     try {
       db.exec("ROLLBACK");
@@ -424,6 +461,21 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
     res.json({ ok: true });
   });
 
+  // Recent activity feed for the logged-in user (last 30 events).
+  router.get("/activity", auth, (req, res) => {
+    const user = req.user!;
+    const items = db
+      .prepare(
+        `SELECT id, action, target_name AS targetName, created_at AS createdAt
+         FROM activity
+         WHERE user_id = ?
+         ORDER BY created_at DESC
+         LIMIT 30`,
+      )
+      .all(user.id);
+    res.json({ activity: items });
+  });
+
   // List verified saved files + exact quota breakdown.
   router.get("/files", auth, (req, res) => {
     const user = req.user!;
@@ -434,7 +486,7 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
       files = db
         .prepare(
           `SELECT f.id, f.folder_id AS folderId, f.name,
-                  SUM(p.size) AS size, f.sha256, f.status,
+                  SUM(p.size) AS size, f.sha256, f.mime_type AS mimeType, f.status,
                   f.created_at AS createdAt, f.deleted_at AS deletedAt
            FROM files f
            JOIN parts p ON p.file_id = f.id
@@ -447,7 +499,7 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
       files = db
         .prepare(
           `SELECT f.id, f.folder_id AS folderId, f.name,
-                  SUM(p.size) AS size, f.sha256, f.status, f.created_at AS createdAt
+                  SUM(p.size) AS size, f.sha256, f.mime_type AS mimeType, f.status, f.created_at AS createdAt
            FROM files f
            JOIN parts p ON p.file_id = f.id
            WHERE f.user_id = ? AND f.status = 'saved' AND f.folder_id IS NULL
@@ -459,7 +511,7 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
       files = db
         .prepare(
           `SELECT f.id, f.folder_id AS folderId, f.name,
-                  SUM(p.size) AS size, f.sha256, f.status, f.created_at AS createdAt
+                  SUM(p.size) AS size, f.sha256, f.mime_type AS mimeType, f.status, f.created_at AS createdAt
            FROM files f
            JOIN parts p ON p.file_id = f.id
            WHERE f.user_id = ? AND f.status = 'saved' AND f.folder_id = ?
@@ -471,7 +523,7 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
       files = db
         .prepare(
           `SELECT f.id, f.folder_id AS folderId, f.name,
-                  SUM(p.size) AS size, f.sha256, f.status, f.created_at AS createdAt
+                  SUM(p.size) AS size, f.sha256, f.mime_type AS mimeType, f.status, f.created_at AS createdAt
            FROM files f
            JOIN parts p ON p.file_id = f.id
            WHERE f.user_id = ? AND f.status = 'saved'
@@ -543,6 +595,11 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
       fileId,
       user.id,
     );
+    if (nextName !== fileRow.name) {
+      logActivity(db, user.id, "renamed", nextName);
+    } else if (nextFolderId !== fileRow.folder_id) {
+      logActivity(db, user.id, "moved", nextName);
+    }
     res.json({ ok: true, id: fileId, name: nextName, folderId: nextFolderId });
   });
 
@@ -557,8 +614,8 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
 
     db.exec("BEGIN IMMEDIATE");
     const fileRow = db
-      .prepare("SELECT id FROM files WHERE id = ? AND user_id = ? AND status = 'saved'")
-      .get(fileId, user.id) as { id: number } | undefined;
+      .prepare("SELECT id, name FROM files WHERE id = ? AND user_id = ? AND status = 'saved'")
+      .get(fileId, user.id) as { id: number; name: string } | undefined;
     if (!fileRow) {
       db.exec("ROLLBACK");
       res.status(404).json({ error: "File not found." });
@@ -571,6 +628,7 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
       fileId,
     );
     db.exec("COMMIT");
+    logActivity(db, user.id, "trashed", fileRow.name);
 
     res.json({ ok: true });
   });
@@ -584,15 +642,17 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
       return;
     }
 
-    const result = db
-      .prepare(
-        "UPDATE files SET status = 'saved', deleted_at = NULL WHERE id = ? AND user_id = ? AND status = 'trash'",
-      )
-      .run(fileId, user.id);
-    if (Number(result.changes) === 0) {
+    const targetRow = db
+      .prepare("SELECT id, name FROM files WHERE id = ? AND user_id = ? AND status = 'trash'")
+      .get(fileId, user.id) as { id: number; name: string } | undefined;
+    if (!targetRow) {
       res.status(404).json({ error: "File not found in Trash." });
       return;
     }
+    db.prepare(
+      "UPDATE files SET status = 'saved', deleted_at = NULL WHERE id = ? AND user_id = ?",
+    ).run(fileId, user.id);
+    logActivity(db, user.id, "restored", targetRow.name);
 
     res.json({ ok: true });
   });

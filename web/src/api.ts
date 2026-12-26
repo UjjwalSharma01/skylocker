@@ -75,9 +75,24 @@ export interface FileItem {
   name: string;
   size: number;
   sha256: string | null;
+  mimeType?: string | null;
   status: string;
   createdAt: number;
   deletedAt?: number | null;
+}
+
+export interface ActivityItem {
+  id: number;
+  action: string;
+  targetName: string;
+  createdAt: number;
+}
+
+export async function fetchActivity(): Promise<ActivityItem[]> {
+  const data = await requestJson<{ activity: ActivityItem[] }>("/api/activity", {
+    method: "GET",
+  });
+  return data.activity;
 }
 
 export interface FilesResponse {
@@ -636,10 +651,28 @@ export interface AdminOverview {
   users: AdminUser[];
   files: AdminFile[];
   reports: AdminReport[];
+  invites?: {
+    total: number;
+    unused: number;
+  };
 }
 
 export async function fetchAdminOverview(): Promise<AdminOverview> {
   return requestJson<AdminOverview>("/api/admin/overview", { method: "GET" });
+}
+
+export async function adminCreateInvite(): Promise<string> {
+  const data = await requestJson<{ code: string }>("/api/admin/invites", {
+    method: "POST",
+  });
+  return data.code;
+}
+
+export async function adminSetUserQuota(userId: number, quotaGb: number): Promise<void> {
+  await requestJson<{ ok: boolean }>(`/api/admin/users/${userId}/quota`, {
+    method: "PATCH",
+    body: JSON.stringify({ quotaGb }),
+  });
 }
 
 export async function setUserBlocked(userId: number, blocked: boolean): Promise<void> {

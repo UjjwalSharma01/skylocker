@@ -8,6 +8,8 @@ export function formatContentDisposition(fileName: string): string {
   return `attachment; filename="${asciiFallback}"; filename*=UTF-8''${utf8Encoded}`;
 }
 
+const MAX_RANGE_BYTES = 16 * 1024 * 1024; // 16 MiB cap per single Range request
+
 export function parseSingleRange(
   header: string | undefined,
   totalSize: number,
@@ -33,6 +35,11 @@ export function parseSingleRange(
     if (!Number.isInteger(start) || !Number.isInteger(end)) return "invalid";
     if (start < 0 || start >= totalSize || end < start) return "invalid";
     end = Math.min(end, totalSize - 1);
+  }
+
+  // Cap single Range responses to keep streaming responsive and limit abusive requests.
+  if (end - start + 1 > MAX_RANGE_BYTES) {
+    end = Math.min(totalSize - 1, start + MAX_RANGE_BYTES - 1);
   }
 
   return { start, end };

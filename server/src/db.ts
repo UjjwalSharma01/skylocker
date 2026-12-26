@@ -97,6 +97,14 @@ export function openDatabase(dataDir: string): DatabaseSync {
       expires_at INTEGER NOT NULL,
       created_at INTEGER NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS activity (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      action TEXT NOT NULL,
+      target_name TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    );
   `);
 
   // Safe migrations for existing Phase 3 databases.
@@ -139,6 +147,9 @@ export function openDatabase(dataDir: string): DatabaseSync {
   }
   if (!fileCols.has("deleted_at")) {
     db.exec("ALTER TABLE files ADD COLUMN deleted_at INTEGER");
+  }
+  if (!fileCols.has("mime_type")) {
+    db.exec("ALTER TABLE files ADD COLUMN mime_type TEXT");
   }
 
   const shareCols = new Set(

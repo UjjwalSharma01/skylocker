@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   adminClearFileReview,
+  adminCreateInvite,
   adminDeleteFile,
+  adminSetUserQuota,
   fetchAdminOverview,
   setUserBlocked,
   type AdminFile,
@@ -30,6 +32,7 @@ export default function Admin({ onBack, onLogout, loggingOut }: AdminProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [newInviteCode, setNewInviteCode] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -45,6 +48,45 @@ export default function Admin({ onBack, onLogout, loggingOut }: AdminProps) {
   useEffect(() => {
     void load();
   }, [load]);
+
+  async function handleCreateInvite() {
+    setError(null);
+    setNotice(null);
+    setBusy(true);
+    try {
+      const code = await adminCreateInvite();
+      setNewInviteCode(code);
+      setNotice("Created a one-time invite code.");
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not create invite.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleChangeQuota(user: AdminUser) {
+    const currentGb = Math.max(1, Math.round(user.quotaBytes / (1024 * 1024 * 1024)));
+    const raw = window.prompt(`New quota in GB for ${user.email} (1–1000):`, String(currentGb));
+    if (!raw) return;
+    const quotaGb = Number(raw);
+    if (!Number.isFinite(quotaGb) || quotaGb < 1 || quotaGb > 1000) {
+      setError("Quota must be between 1 and 1000 GB.");
+      return;
+    }
+    setError(null);
+    setNotice(null);
+    setBusy(true);
+    try {
+      await adminSetUserQuota(user.id, quotaGb);
+      setNotice(`Updated quota for ${user.email} to ${quotaGb} GB.`);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not update quota.");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function handleToggleBlock(user: AdminUser) {
     const nextBlocked = !user.blocked;
@@ -153,6 +195,47 @@ export default function Admin({ onBack, onLogout, loggingOut }: AdminProps) {
           </div>
         ) : (
           <>
+            <section className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-sm font-semibold text-slate-900">Invite codes</h2>
+                  <p className="text-xs text-slate-500">
+                    {data.invites
+                      ? `${data.invites.unused} unused · ${data.invites.total} total`
+                      : "Generate one-time invite codes for new accounts."}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleCreateInvite()}
+                  className="rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60 cursor-pointer"
+                >
+                  + Generate invite
+                </button>
+              </div>
+              {newInviteCode ? (
+                <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 flex items-center gap-2">
+                  <input
+                    type="text"
+                    readOnly
+                    value={newInviteCode}
+                    className="flex-1 rounded-md border border-emerald-300 bg-white px-2.5 py-1.5 text-xs font-mono text-slate-900"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard.writeText(newInviteCode);
+                      setNotice("Invite code copied to clipboard.");
+                    }}
+                    className="rounded-md bg-emerald-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-800 cursor-pointer"
+                  >
+                    Copy
+                  </button>
+                </div>
+              ) : null}
+            </section>
+
             <section className="rounded-xl border border-slate-200 bg-white overflow-hidden">
               <div className="px-4 py-3 border-b border-slate-200 bg-slate-50">
                 <h2 className="text-sm font-semibold text-slate-900">
@@ -197,7 +280,15 @@ export default function Admin({ onBack, onLogout, loggingOut }: AdminProps) {
                             </span>
                           )}
                         </td>
-                        <td className="px-4 py-2.5 text-right">
+                        <td className="px-4 py-2.5 text-right whitespace-nowrap space-x-2">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleChangeQuota(u)}
+                            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-800 hover:bg-slate-100 cursor-pointer disabled:opacity-60"
+                          >
+                            Quota
+                          </button>
                           {u.role !== "owner" ? (
                             <button
                               type="button"
