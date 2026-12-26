@@ -59,6 +59,8 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
   const [isDragging, setIsDragging] = useState(false);
   const [vaultPassphrase, setVaultPassphrase] = useState("");
   const [showVaultKey, setShowVaultKey] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
+  const [encryptionEnabled, setEncryptionEnabled] = useState(false);
 
   const [preview, setPreview] = useState<{
     item: SavedFileItem;
@@ -215,11 +217,12 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
     const startedAt = Date.now();
     setUploadState({ name: file.name, done: 0, total: file.size, startedAt });
 
+    const activePassphrase = encryptionEnabled && vaultPassphrase ? vaultPassphrase : undefined;
     try {
       const mod = await import("./telegram/files.ts");
       const res = await mod.uploadSavedFile(file, {
         signal: controller.signal,
-        passphrase: vaultPassphrase || undefined,
+        passphrase: activePassphrase,
         onProgress: (done, total) => setUploadState({ name: file.name, done, total, startedAt }),
         onFloodWait: (sec) => setFloodWaitSec(sec),
       });
@@ -388,6 +391,17 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
           <div className="flex items-center gap-2">
             <button
               type="button"
+              onClick={() => setShowSettings(true)}
+              className={`rounded-lg border px-3 py-1.5 text-xs font-medium cursor-pointer ${
+                encryptionEnabled && vaultPassphrase
+                  ? "border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+                  : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+              }`}
+            >
+              {encryptionEnabled && vaultPassphrase ? "Settings · E2EE ON" : "Settings"}
+            </button>
+            <button
+              type="button"
               onClick={() => void loadFiles()}
               disabled={loading}
               className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
@@ -416,55 +430,6 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
             during big uploads or downloads.
           </div>
         ) : null}
-
-        <section className="rounded-xl border border-slate-200 bg-white p-4 space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="text-xs font-semibold text-slate-900">
-                End-to-end encryption (optional AES-256-GCM Vault)
-              </h2>
-              <p className="text-[11px] text-slate-500">
-                Kept in memory only — encrypts file name &amp; bytes in your browser before
-                upload. Losing it means encrypted files cannot be recovered.
-              </p>
-            </div>
-            <span
-              className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium border ${
-                vaultPassphrase
-                  ? "bg-emerald-50 border-emerald-200 text-emerald-800"
-                  : "bg-slate-100 border-slate-200 text-slate-600"
-              }`}
-            >
-              {vaultPassphrase ? "Vault ON (E2EE)" : "Vault OFF"}
-            </span>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <input
-              type={showVaultKey ? "text" : "password"}
-              value={vaultPassphrase}
-              onChange={(e) => setVaultPassphrase(e.target.value)}
-              placeholder="Set passphrase to encrypt new uploads & decrypt #e2ee files"
-              autoComplete="off"
-              className="flex-1 min-w-[220px] rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900"
-            />
-            <button
-              type="button"
-              onClick={() => setShowVaultKey((v) => !v)}
-              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
-            >
-              {showVaultKey ? "Hide" : "Show"}
-            </button>
-            {vaultPassphrase ? (
-              <button
-                type="button"
-                onClick={() => setVaultPassphrase("")}
-                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
-              >
-                Lock
-              </button>
-            ) : null}
-          </div>
-        </section>
 
         <section className="rounded-xl border border-slate-200 bg-white p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="space-y-1">
@@ -691,6 +656,104 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
           SkyLocker uses the Telegram API and is not affiliated with Telegram. Personal mode stores your session in this browser only.
         </div>
       </footer>
+
+      {showSettings ? (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setShowSettings(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Personal Drive Settings"
+        >
+          <div
+            className="w-full max-w-md rounded-2xl bg-white shadow-2xl p-6 space-y-5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="text-base font-semibold text-slate-950">Settings</h2>
+              <button
+                type="button"
+                onClick={() => setShowSettings(false)}
+                className="rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                Done
+              </button>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3">
+              <label className="flex items-start justify-between gap-3 cursor-pointer">
+                <div>
+                  <p className="text-sm font-semibold text-slate-900">
+                    End-to-end encryption (AES-256-GCM)
+                  </p>
+                  <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
+                    Encrypts both file names and file bytes inside your browser before
+                    uploading to Saved Messages. Not even Telegram can read them.
+                  </p>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={encryptionEnabled}
+                  onChange={(e) => setEncryptionEnabled(e.target.checked)}
+                  className="mt-1 h-4 w-4 shrink-0"
+                />
+              </label>
+
+              {encryptionEnabled ? (
+                <div className="space-y-2 pt-2 border-t border-slate-200">
+                  <label
+                    htmlFor="settings-vault-pass"
+                    className="block text-xs font-medium text-slate-800"
+                  >
+                    Vault passphrase (kept in memory only)
+                  </label>
+                  <div className="flex gap-2">
+                    <input
+                      id="settings-vault-pass"
+                      type={showVaultKey ? "text" : "password"}
+                      value={vaultPassphrase}
+                      onChange={(e) => setVaultPassphrase(e.target.value)}
+                      placeholder="Enter passphrase"
+                      autoComplete="off"
+                      className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowVaultKey((v) => !v)}
+                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                    >
+                      {showVaultKey ? "Hide" : "Show"}
+                    </button>
+                  </div>
+                  <p className="text-[11px] text-amber-800 leading-relaxed">
+                    <strong>Warning:</strong> Never stored on any server or in{" "}
+                    <code className="font-mono">localStorage</code>. If you forget it,
+                    encrypted <code className="font-mono">#e2ee</code> files cannot be recovered.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-1.5 pt-2 border-t border-slate-200">
+                  <label
+                    htmlFor="settings-decrypt-pass"
+                    className="block text-xs font-medium text-slate-700"
+                  >
+                    Passphrase for older encrypted (<code className="font-mono">#e2ee</code>) files
+                  </label>
+                  <input
+                    id="settings-decrypt-pass"
+                    type={showVaultKey ? "text" : "password"}
+                    value={vaultPassphrase}
+                    onChange={(e) => setVaultPassphrase(e.target.value)}
+                    placeholder="Only needed to open #e2ee files"
+                    autoComplete="off"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900"
+                  />
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       {preview ? (
         <div
