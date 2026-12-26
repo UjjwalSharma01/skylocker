@@ -943,7 +943,7 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
                 </div>
               ) : (
                 <p className="text-xs text-[var(--color-muted)]">
-                  Straight from your browser to Saved Messages. To share a file, download or forward it in Telegram.
+                  Free disk storage through your Telegram connection.
                 </p>
               )}
             </div>
