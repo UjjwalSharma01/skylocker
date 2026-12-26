@@ -20,7 +20,15 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   } & T;
 
   if (!response.ok) {
-    throw new Error(data.error || "Something went wrong. Please try again.");
+    if (data.error) {
+      throw new Error(data.error);
+    }
+    if (response.status === 404 || response.status === 502 || response.status === 504) {
+      throw new Error(
+        "Cannot reach the SkyLocker server. Make sure the backend server is running on port 3000.",
+      );
+    }
+    throw new Error("Something went wrong. Please try again.");
   }
 
   return data;
