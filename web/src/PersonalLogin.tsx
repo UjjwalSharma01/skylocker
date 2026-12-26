@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 
 interface PersonalLoginProps {
   onBack: () => void;
@@ -8,55 +8,14 @@ interface PersonalLoginProps {
 type PromptKind = "phone" | "code" | "password" | "email" | "emailCode";
 
 export default function PersonalLogin({ onBack, onSignedIn }: PersonalLoginProps) {
-  const bundledId = Number(import.meta.env.VITE_API_ID);
-  const bundledHash = (import.meta.env.VITE_API_HASH ?? "").trim();
-  const initialDefault =
-    Number.isInteger(bundledId) && bundledId > 0 && bundledHash
-      ? { apiId: bundledId, apiHash: bundledHash }
-      : null;
+  const hasBundled =
+    Number(import.meta.env.VITE_API_ID) > 0 &&
+    Boolean(import.meta.env.VITE_API_HASH?.trim());
 
-  const [defaultCreds, setDefaultCreds] = useState<{ apiId: number; apiHash: string } | null>(
-    initialDefault,
-  );
-  const [loadingCreds, setLoadingCreds] = useState(!initialDefault);
-  const [useCustomCreds, setUseCustomCreds] = useState(false);
+  const [useCustomCreds, setUseCustomCreds] = useState(!hasBundled);
   const [apiId, setApiId] = useState("");
   const [apiHash, setApiHash] = useState("");
   const [staySignedIn, setStaySignedIn] = useState(true);
-
-  useEffect(() => {
-    if (initialDefault) return;
-    let active = true;
-    fetch("/api/public-config", { credentials: "same-origin" })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { apiId?: number; apiHash?: string } | null) => {
-        if (!active) return;
-        if (
-          data &&
-          typeof data.apiId === "number" &&
-          Number.isInteger(data.apiId) &&
-          data.apiId > 0 &&
-          typeof data.apiHash === "string" &&
-          data.apiHash.trim()
-        ) {
-          setDefaultCreds({ apiId: data.apiId, apiHash: data.apiHash.trim() });
-          setUseCustomCreds(false);
-        } else {
-          setUseCustomCreds(true);
-        }
-      })
-      .catch(() => {
-        if (active) setUseCustomCreds(true);
-      })
-      .finally(() => {
-        if (active) setLoadingCreds(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [initialDefault]);
-
-  const hasBundled = defaultCreds !== null;
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -88,8 +47,8 @@ export default function PersonalLogin({ onBack, onSignedIn }: PersonalLoginProps
     event.preventDefault();
     setError(null);
 
-    let chosenApiId = defaultCreds?.apiId ?? 0;
-    let chosenApiHash = defaultCreds?.apiHash ?? "";
+    let chosenApiId = Number(import.meta.env.VITE_API_ID);
+    let chosenApiHash = (import.meta.env.VITE_API_HASH ?? "").trim();
 
     if (useCustomCreds) {
       chosenApiId = Number(apiId.trim());
@@ -99,7 +58,7 @@ export default function PersonalLogin({ onBack, onSignedIn }: PersonalLoginProps
         return;
       }
     } else if (!Number.isInteger(chosenApiId) || chosenApiId <= 0 || !chosenApiHash) {
-      setError("No built-in API credentials are set. Toggle \"Use my own API ID & Hash\".");
+      setError("Enter your own Telegram API ID and API Hash from my.telegram.org.");
       return;
     }
 
@@ -215,8 +174,6 @@ export default function PersonalLogin({ onBack, onSignedIn }: PersonalLoginProps
                 Continue
               </button>
             </form>
-          ) : loadingCreds ? (
-            <p className="text-sm text-slate-500 text-center py-4">Loading Telegram login...</p>
           ) : (
             <form onSubmit={(e) => void startLogin(e)} className="space-y-4">
               {hasBundled ? (

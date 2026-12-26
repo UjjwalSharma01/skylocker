@@ -22,26 +22,6 @@ export function getBundledApiCreds(): BrowserApiCreds | null {
   return { apiId, apiHash: rawHash.trim() };
 }
 
-export async function fetchServerPublicApiCreds(): Promise<BrowserApiCreds | null> {
-  try {
-    const res = await fetch("/api/public-config", { credentials: "same-origin" });
-    if (!res.ok) return null;
-    const data = (await res.json()) as Partial<BrowserApiCreds>;
-    if (
-      typeof data.apiId === "number" &&
-      Number.isInteger(data.apiId) &&
-      data.apiId > 0 &&
-      typeof data.apiHash === "string" &&
-      data.apiHash.trim()
-    ) {
-      return { apiId: data.apiId, apiHash: data.apiHash.trim() };
-    }
-  } catch {
-    // ignore
-  }
-  return null;
-}
-
 export function getSavedUserApiCreds(): BrowserApiCreds | null {
   try {
     const raw = localStorage.getItem(BROWSER_CREDS_KEY);

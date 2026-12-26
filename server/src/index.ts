@@ -59,15 +59,6 @@ app.get("/api/health", (_req, res) => {
   res.json({ ok: true });
 });
 
-// Returns only the public MTProto app credentials needed for Option 2 (browser-only Saved Messages).
-// BOT_TOKEN, channel IDs, SESSION_SECRET, and DB_BACKUP_KEY are NEVER exposed here.
-app.get("/api/public-config", (_req, res) => {
-  res.json({
-    apiId: config.apiId,
-    apiHash: config.apiHash,
-  });
-});
-
 app.get("/api/auth/me", (req, res) => {
   const found = getSessionUser(db, req);
   if (!found) {

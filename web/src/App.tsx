@@ -63,10 +63,7 @@ function MainApp() {
       const clientMod = await import("./telegram/client.ts");
       if (clientMod.hasStoredBrowserSession()) {
         const authMod = await import("./telegram/auth.ts");
-        const creds =
-          authMod.getSavedUserApiCreds() ??
-          authMod.getBundledApiCreds() ??
-          (await authMod.fetchServerPublicApiCreds());
+        const creds = authMod.getSavedUserApiCreds() ?? authMod.getBundledApiCreds();
         if (creds) {
           await authMod.resumeBrowserSession(creds);
           setMode("personal-drive");
