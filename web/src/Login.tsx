@@ -86,7 +86,8 @@ export default function Login({
   const [isNewUser, setIsNewUser] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
 
-  // Telegram form state — API ID/Hash sits cleanly below as a collapsible option
+  // Telegram form state — phone number shown upfront; API ID/Hash collapsed below
+  const [phoneNumber, setPhoneNumber] = useState("");
   const [showApiCreds, setShowApiCreds] = useState(false);
   const [apiId, setApiId] = useState("");
   const [apiHash, setApiHash] = useState("");
@@ -220,6 +221,12 @@ export default function Login({
     e.preventDefault();
     setError(null);
 
+    const cleanedPhone = phoneNumber.trim();
+    if (!cleanedPhone) {
+      showError("Enter your phone number with country code, e.g. +919876543210.");
+      return;
+    }
+
     const useCustom = showApiCreds || !hasBundled;
     let chosenApiId = Number(import.meta.env.VITE_API_ID);
     let chosenApiHash = (import.meta.env.VITE_API_HASH ?? "").trim();
@@ -227,7 +234,9 @@ export default function Login({
     if (useCustom) {
       if (!apiId.trim() || !apiHash.trim()) {
         setShowApiCreds(true);
-        showError("Enter your API ID and API Hash below (free from my.telegram.org) to connect.");
+        showError(
+          "To connect to Telegram without bundled keys, enter your API ID and API Hash below (free from my.telegram.org).",
+        );
         return;
       }
       chosenApiId = Number(apiId.trim());
@@ -248,8 +257,7 @@ export default function Login({
         staySignedIn,
         saveCustomCreds: useCustom,
         callbacks: {
-          phoneNumber: () =>
-            ask("phone", "Include country code, e.g. +919876543210 or +15551234567"),
+          phoneNumber: () => Promise.resolve(cleanedPhone),
           phoneCode: (delivery) =>
             ask(
               "code",
@@ -284,13 +292,11 @@ export default function Login({
   }
 
   const tgStepIndex =
-    promptKind === "phone"
-      ? 1
-      : promptKind === "code" || promptKind === "emailCode"
-        ? 2
-        : promptKind === "password" || promptKind === "email"
-          ? 3
-          : 0;
+    promptKind === "code" || promptKind === "emailCode"
+      ? 2
+      : promptKind === "password" || promptKind === "email"
+        ? 3
+        : 1;
 
   return (
     <div className="min-h-screen bg-[var(--color-page)] text-[var(--color-ink)] grid grid-cols-1 lg:grid-cols-[1.08fr_1fr]">
@@ -542,6 +548,41 @@ export default function Login({
                 </form>
               ) : (
                 <form onSubmit={(e) => void startTelegramLogin(e)} className="space-y-4">
+                  {/* Step indicator right on the phone step */}
+                  <div className="space-y-1.5" aria-label="Step 1 of 3: Phone">
+                    <div className="flex items-center gap-2">
+                      <span className="h-1.5 flex-1 rounded-full bg-[#0A66F5]" />
+                      <span className="h-1.5 flex-1 rounded-full bg-[#2A2A2A]" />
+                      <span className="h-1.5 flex-1 rounded-full bg-[#2A2A2A]" />
+                    </div>
+                    <div className="flex justify-between text-[11px] text-[var(--color-muted)]">
+                      <span className="text-[var(--color-ink)] font-medium">1. Phone</span>
+                      <span>2. OTP code</span>
+                      <span>3. 2FA</span>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label htmlFor="tg-phone" className="block text-sm font-medium text-[var(--color-ink)]">
+                      Phone number
+                    </label>
+                    <input
+                      id="tg-phone"
+                      name="phone"
+                      type="tel"
+                      inputMode="tel"
+                      required
+                      autoComplete="tel"
+                      value={phoneNumber}
+                      onChange={(e) => setPhoneNumber(e.target.value)}
+                      placeholder="+91 98765 43210"
+                      className="w-full rounded-[14px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] px-4 py-3 text-base text-[var(--color-ink)] placeholder:text-[var(--color-muted)]/70 focus:border-[#0A66F5] focus:outline-none transition-colors"
+                    />
+                    <p className="text-xs text-[var(--color-muted)]">
+                      Include your country code. Telegram sends a one-time code, then asks for 2FA if enabled.
+                    </p>
+                  </div>
+
                   <label className="flex items-start gap-2.5 text-xs text-[var(--color-muted)] cursor-pointer">
                     <input
                       type="checkbox"
@@ -572,11 +613,11 @@ export default function Login({
                   >
                     {submitting ? (
                       <>
-                        <span>Connecting</span>
-                        <LoadingDots label="Connecting to Telegram" />
+                        <span>Sending code</span>
+                        <LoadingDots label="Sending Telegram code" />
                       </>
                     ) : (
-                      <RollText>Continue with Telegram</RollText>
+                      <RollText>Send code</RollText>
                     )}
                   </button>
 
@@ -588,11 +629,7 @@ export default function Login({
                       aria-expanded={showApiCreds}
                       className="w-full flex items-center justify-between gap-2 px-4 py-3 text-xs font-medium text-[var(--color-muted)] hover:text-[var(--color-ink)] transition-colors cursor-pointer"
                     >
-                      <span>
-                        {hasBundled
-                          ? "Use your own API ID & Hash (optional)"
-                          : "API ID & Hash (required to connect)"}
-                      </span>
+                      <span>Use my own API ID &amp; Hash</span>
                       <span aria-hidden="true">{showApiCreds ? "−" : "+"}</span>
                     </button>
 
