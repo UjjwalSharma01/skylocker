@@ -1,0 +1,26 @@
+{
+  "name": "skylocker-server",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "dev": "tsx src/index.ts",
+    "start": "node dist/index.js",
+    "test:transfer": "tsx src/scripts/test-transfer.ts",
+    "invite:create": "tsx src/scripts/create-invite.ts",
+    "backup:now": "tsx src/scripts/backup-now.ts",
+    "backup:restore": "tsx src/scripts/restore-backup.ts"
+  },
+  "dependencies": {
+    "dotenv": "^18.0.10",
+    "express": "^5.3.0",
+    "teleproto": "1.237.1"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.6.12",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2"
+  }
+}

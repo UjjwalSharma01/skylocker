@@ -1,0 +1,80 @@
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import dotenv from "dotenv";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+// Always load .env from the repository root (one level above server/).
+dotenv.config({ path: path.resolve(__dirname, "../../.env") });
+
+const REQUIRED_KEYS = [
+  "API_ID",
+  "API_HASH",
+  "BOT_TOKEN",
+  "MAIN_CHANNEL_ID",
+  "BACKUP_CHANNEL_ID",
+  "SESSION_SECRET",
+  "DB_BACKUP_KEY",
+] as const;
+
+export interface AppConfig {
+  apiId: number;
+  apiHash: string;
+  botToken: string;
+  mainChannelId: string;
+  backupChannelId: string;
+  sessionSecret: string;
+  dbBackupKey: string;
+  port: number;
+  dataDir: string;
+  tmpDir: string;
+}
+
+export function loadConfig(): AppConfig {
+  const missing = REQUIRED_KEYS.filter((key) => {
+    const val = process.env[key];
+    return !val || val.trim() === "";
+  });
+
+  if (missing.length > 0) {
+    throw new Error(
+      `Missing required environment variable(s): ${missing.join(", ")}. Copy .env.example to .env and fill them in.`,
+    );
+  }
+
+  const apiId = Number(process.env.API_ID);
+  if (!Number.isInteger(apiId) || apiId <= 0) {
+    throw new Error("API_ID must be a positive integer.");
+  }
+
+  const mainChannelId = process.env.MAIN_CHANNEL_ID!.trim();
+  const backupChannelId = process.env.BACKUP_CHANNEL_ID!.trim();
+  for (const [name, value] of [
+    ["MAIN_CHANNEL_ID", mainChannelId],
+    ["BACKUP_CHANNEL_ID", backupChannelId],
+  ] as const) {
+    if (!/^-?\d+$/.test(value)) {
+      throw new Error(
+        `${name} must be a numeric Telegram channel ID (for example -1001234567890).`,
+      );
+    }
+  }
+
+  const port = Number(process.env.PORT ?? "3000");
+  if (!Number.isInteger(port) || port <= 0 || port > 65535) {
+    throw new Error("PORT must be a valid port number.");
+  }
+
+  const rootDir = path.resolve(__dirname, "../..");
+  return {
+    apiId,
+    apiHash: process.env.API_HASH!.trim(),
+    botToken: process.env.BOT_TOKEN!.trim(),
+    mainChannelId,
+    backupChannelId,
+    sessionSecret: process.env.SESSION_SECRET!.trim(),
+    dbBackupKey: process.env.DB_BACKUP_KEY!.trim(),
+    port,
+    dataDir: path.resolve(rootDir, "data"),
+    tmpDir: path.resolve(rootDir, "tmp"),
+  };
+}

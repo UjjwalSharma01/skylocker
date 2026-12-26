@@ -1,0 +1,118 @@
+import fs from "node:fs";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+
+export function openDatabase(dataDir: string): DatabaseSync {
+  fs.mkdirSync(dataDir, { recursive: true });
+  const dbPath = path.join(dataDir, "skylocker.db");
+  const db = new DatabaseSync(dbPath);
+
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    PRAGMA foreign_keys = ON;
+
+    CREATE TABLE IF NOT EXISTS users (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+      password_hash TEXT NOT NULL,
+      role TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('owner', 'user')),
+      quota_bytes INTEGER NOT NULL DEFAULT 10737418240,
+      blocked INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS invites (
+      code_hash TEXT PRIMARY KEY,
+      used_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      created_at INTEGER NOT NULL,
+      used_at INTEGER
+    );
+
+    CREATE TABLE IF NOT EXISTS sessions (
+      token_hash TEXT PRIMARY KEY,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      expires_at INTEGER NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS folders (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS files (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      folder_id INTEGER REFERENCES folders(id) ON DELETE SET NULL,
+      name TEXT NOT NULL,
+      size INTEGER NOT NULL,
+      sha256 TEXT,
+      status TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS parts (
+      file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+      "index" INTEGER NOT NULL,
+      main_message_id INTEGER NOT NULL,
+      backup_message_id INTEGER NOT NULL,
+      size INTEGER NOT NULL,
+      PRIMARY KEY (file_id, "index")
+    );
+
+    CREATE TABLE IF NOT EXISTS shares (
+      token_hash TEXT PRIMARY KEY,
+      file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+      expires_at INTEGER NOT NULL,
+      max_downloads INTEGER,
+      download_count INTEGER NOT NULL DEFAULT 0,
+      revoked INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS reports (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      share_token_hash TEXT NOT NULL REFERENCES shares(token_hash) ON DELETE CASCADE,
+      reason TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS uploads (
+      id TEXT PRIMARY KEY,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      total_size INTEGER NOT NULL,
+      chunk_size INTEGER NOT NULL,
+      received_bytes INTEGER NOT NULL DEFAULT 0,
+      stage TEXT NOT NULL DEFAULT 'uploading',
+      tg_uploaded_bytes INTEGER NOT NULL DEFAULT 0,
+      error_message TEXT,
+      temp_path TEXT NOT NULL,
+      expires_at INTEGER NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+  `);
+
+  // Safe migrations for existing Phase 3 databases.
+  const uploadCols = new Set(
+    (
+      db.prepare("PRAGMA table_info(uploads)").all() as Array<{ name: string }>
+    ).map((col) => col.name),
+  );
+  if (!uploadCols.has("stage")) {
+    db.exec("ALTER TABLE uploads ADD COLUMN stage TEXT NOT NULL DEFAULT 'uploading'");
+  }
+  if (!uploadCols.has("tg_uploaded_bytes")) {
+    db.exec(
+      "ALTER TABLE uploads ADD COLUMN tg_uploaded_bytes INTEGER NOT NULL DEFAULT 0",
+    );
+  }
+  if (!uploadCols.has("error_message")) {
+    db.exec("ALTER TABLE uploads ADD COLUMN error_message TEXT");
+  }
+
+  return db;
+}

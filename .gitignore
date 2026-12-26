@@ -1,0 +1,20 @@
+node_modules
+dist
+dist-ssr
+*.tsbuildinfo
+.env
+.env.local
+.env.*.local
+*.local
+*.log
+.DS_Store
+Thumbs.db
+
+# Persistent runtime data, SQLite DB, Telegram bot session, temp files
+data/
+tmp/
+*.db
+*.db-shm
+*.db-wal
+*.session
+tg_session/

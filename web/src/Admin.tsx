@@ -1,0 +1,302 @@
+import { useCallback, useEffect, useState } from "react";
+import {
+  adminDeleteFile,
+  fetchAdminOverview,
+  setUserBlocked,
+  type AdminFile,
+  type AdminOverview,
+  type AdminUser,
+} from "./api.ts";
+
+interface AdminProps {
+  onBack: () => void;
+  onLogout: () => Promise<void>;
+  loggingOut: boolean;
+}
+
+function formatSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  const kb = bytes / 1024;
+  if (kb < 1024) return `${kb.toFixed(1)} KB`;
+  const mb = kb / 1024;
+  if (mb < 1024) return `${mb.toFixed(1)} MB`;
+  return `${(mb / 1024).toFixed(2)} GB`;
+}
+
+export default function Admin({ onBack, onLogout, loggingOut }: AdminProps) {
+  const [data, setData] = useState<AdminOverview | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const overview = await fetchAdminOverview();
+      setData(overview);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load admin panel.");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  async function handleToggleBlock(user: AdminUser) {
+    const nextBlocked = !user.blocked;
+    const ok = window.confirm(
+      nextBlocked
+        ? `Block "${user.email}"? They will be logged out immediately.`
+        : `Unblock "${user.email}"?`,
+    );
+    if (!ok) return;
+    setError(null);
+    setNotice(null);
+    setBusy(true);
+    try {
+      await setUserBlocked(user.id, nextBlocked);
+      setNotice(
+        nextBlocked ? `Blocked ${user.email}.` : `Unblocked ${user.email}.`,
+      );
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Action failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDeleteFile(file: AdminFile) {
+    const ok = window.confirm(
+      `Delete "${file.name}" (owned by ${file.ownerEmail}) from BOTH Telegram channels?`,
+    );
+    if (!ok) return;
+    setError(null);
+    setNotice(null);
+    setBusy(true);
+    try {
+      await adminDeleteFile(file.id);
+      setNotice(`Deleted "${file.name}".`);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not delete file.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
+      <header className="border-b border-slate-200 bg-white">
+        <div className="max-w-5xl mx-auto px-5 py-4 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <span className="font-semibold tracking-tight text-lg text-slate-950">
+              SkyLocker Admin
+            </span>
+            <button
+              type="button"
+              onClick={onBack}
+              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+            >
+              Back to files
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={() => void onLogout()}
+            disabled={loggingOut}
+            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60 cursor-pointer"
+          >
+            Log out
+          </button>
+        </div>
+      </header>
+
+      <main className="flex-1 max-w-5xl w-full mx-auto px-5 py-8 space-y-6">
+        {notice ? (
+          <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
+            {notice}
+          </div>
+        ) : null}
+
+        {error ? (
+          <div
+            role="alert"
+            className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
+          >
+            {error}
+          </div>
+        ) : null}
+
+        {loading || !data ? (
+          <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
+            Loading admin overview...
+          </div>
+        ) : (
+          <>
+            <section className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+              <div className="px-4 py-3 border-b border-slate-200 bg-slate-50">
+                <h2 className="text-sm font-semibold text-slate-900">
+                  Users ({data.users.length})
+                </h2>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-sm">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-xs font-medium text-slate-600">
+                      <th className="px-4 py-2.5">Email</th>
+                      <th className="px-4 py-2.5">Role</th>
+                      <th className="px-4 py-2.5">Files</th>
+                      <th className="px-4 py-2.5">Storage</th>
+                      <th className="px-4 py-2.5">Status</th>
+                      <th className="px-4 py-2.5 text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {data.users.map((u) => (
+                      <tr key={u.id}>
+                        <td className="px-4 py-2.5 font-medium text-slate-900">
+                          {u.email}
+                        </td>
+                        <td className="px-4 py-2.5 capitalize text-slate-600">
+                          {u.role}
+                        </td>
+                        <td className="px-4 py-2.5 text-slate-600">
+                          {u.fileCount}
+                        </td>
+                        <td className="px-4 py-2.5 text-slate-600 whitespace-nowrap">
+                          {formatSize(u.usedBytes)} / {formatSize(u.quotaBytes)}
+                        </td>
+                        <td className="px-4 py-2.5">
+                          {u.blocked ? (
+                            <span className="rounded-full bg-red-50 border border-red-200 px-2 py-0.5 text-xs font-medium text-red-700">
+                              Blocked
+                            </span>
+                          ) : (
+                            <span className="rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-xs font-medium text-emerald-700">
+                              Active
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-4 py-2.5 text-right">
+                          {u.role !== "owner" ? (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handleToggleBlock(u)}
+                              className={`rounded-lg border px-2.5 py-1 text-xs font-medium cursor-pointer disabled:opacity-60 ${
+                                u.blocked
+                                  ? "border-slate-300 bg-white text-slate-800 hover:bg-slate-100"
+                                  : "border-red-200 bg-white text-red-700 hover:bg-red-50"
+                              }`}
+                            >
+                              {u.blocked ? "Unblock" : "Block"}
+                            </button>
+                          ) : (
+                            <span className="text-xs text-slate-400">Owner</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            <section className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+              <div className="px-4 py-3 border-b border-slate-200 bg-slate-50">
+                <h2 className="text-sm font-semibold text-slate-900">
+                  Reports ({data.reports.length})
+                </h2>
+              </div>
+              {data.reports.length === 0 ? (
+                <div className="p-5 text-sm text-slate-500">No reports yet.</div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-sm">
+                    <thead>
+                      <tr className="border-b border-slate-200 text-xs font-medium text-slate-600">
+                        <th className="px-4 py-2.5">File</th>
+                        <th className="px-4 py-2.5">Owner</th>
+                        <th className="px-4 py-2.5">Reason</th>
+                        <th className="px-4 py-2.5">Time</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {data.reports.map((r) => (
+                        <tr key={r.id}>
+                          <td className="px-4 py-2.5 font-medium text-slate-900">
+                            {r.fileName}
+                          </td>
+                          <td className="px-4 py-2.5 text-slate-600">
+                            {r.ownerEmail}
+                          </td>
+                          <td className="px-4 py-2.5 text-slate-700">{r.reason}</td>
+                          <td className="px-4 py-2.5 text-slate-500 whitespace-nowrap">
+                            {new Date(r.createdAt).toLocaleString()}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+
+            <section className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+              <div className="px-4 py-3 border-b border-slate-200 bg-slate-50">
+                <h2 className="text-sm font-semibold text-slate-900">
+                  All files ({data.files.length})
+                </h2>
+              </div>
+              {data.files.length === 0 ? (
+                <div className="p-5 text-sm text-slate-500">No files stored yet.</div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-sm">
+                    <thead>
+                      <tr className="border-b border-slate-200 text-xs font-medium text-slate-600">
+                        <th className="px-4 py-2.5">Name</th>
+                        <th className="px-4 py-2.5">Owner</th>
+                        <th className="px-4 py-2.5">Size</th>
+                        <th className="px-4 py-2.5 text-right">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {data.files.map((f) => (
+                        <tr key={f.id}>
+                          <td className="px-4 py-2.5 font-medium text-slate-900 max-w-[260px] truncate">
+                            {f.name}
+                          </td>
+                          <td className="px-4 py-2.5 text-slate-600">
+                            {f.ownerEmail}
+                          </td>
+                          <td className="px-4 py-2.5 text-slate-600 whitespace-nowrap">
+                            {formatSize(f.size)}
+                          </td>
+                          <td className="px-4 py-2.5 text-right">
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handleDeleteFile(f)}
+                              className="rounded-lg border border-red-200 bg-white px-2.5 py-1 text-xs font-medium text-red-700 hover:bg-red-50 cursor-pointer disabled:opacity-60"
+                            >
+                              Delete
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+          </>
+        )}
+      </main>
+    </div>
+  );
+}

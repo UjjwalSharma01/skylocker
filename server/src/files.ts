@@ -1,0 +1,1011 @@
+import crypto from "node:crypto";
+import fs from "node:fs";
+import fsp from "node:fs/promises";
+import path from "node:path";
+import express, { type Router } from "express";
+import type { DatabaseSync } from "node:sqlite";
+import { uploads as tgUploads } from "teleproto/client";
+import type { AppConfig } from "./config.js";
+import { createRateLimiter, requireAuth } from "./auth.js";
+import { getSharedBotClient, withFloodWaitOnce } from "./telegram/client.js";
+import { parseSingleRange, streamTelegramFile } from "./streamDownload.js";
+
+const MAX_FILE_SIZE = 2 * 1024 * 1024 * 1024; // 2 GB in v1
+const CHUNK_SIZE = 4 * 1024 * 1024; // 4 MiB per HTTP chunk
+const DISK_SAFETY_MARGIN = 64 * 1024 * 1024; // keep 64 MiB free buffer
+const UPLOAD_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+const FINISHED_UPLOAD_STATUS_TTL_MS = 60 * 60 * 1000; // keep status row 1h after finish
+
+// Tracks uploads actively being pushed to Telegram by this running process.
+const activeJobs = new Set<string>();
+
+function sanitizeFileName(raw: string): string {
+  const base = path.basename(raw.trim()).replace(/[\x00-\x1f\x7f<>:"/\\|?*]/g, "_");
+  const cleaned = base.trim() || "file";
+  return cleaned.slice(0, 200);
+}
+
+function sanitizeFolderName(raw: string): string {
+  const cleaned = raw.replace(/[\x00-\x1f\x7f]/g, "").trim();
+  return cleaned.slice(0, 80);
+}
+
+export interface UserStorageStats {
+  savedBytes: number;
+  pendingBytes: number;
+  usedBytes: number;
+  quotaBytes: number;
+  remainingBytes: number;
+  fileCount: number;
+}
+
+/**
+ * Computes exact storage directly from verified database rows:
+ * - savedBytes: sum of confirmed parts.size for files marked 'saved'
+ * - pendingBytes: sum of active non-expired upload sizes (uploading/hashing/uploading_main/copying_backup)
+ * Failed or orphaned rows are never counted toward quota.
+ */
+export function getUserStorageStats(
+  db: DatabaseSync,
+  userId: number,
+  quotaBytes: number,
+): UserStorageStats {
+  const savedRow = db
+    .prepare(
+      `SELECT COALESCE(SUM(p.size), 0) AS savedBytes,
+              COUNT(DISTINCT f.id) AS fileCount
+       FROM files f
+       JOIN parts p ON p.file_id = f.id
+       WHERE f.user_id = ? AND f.status = 'saved'`,
+    )
+    .get(userId) as { savedBytes: number; fileCount: number };
+
+  const pendingRow = db
+    .prepare(
+      `SELECT COALESCE(SUM(u.total_size), 0) AS pendingBytes
+       FROM uploads u
+       WHERE u.user_id = ?
+         AND u.expires_at > ?
+         AND u.stage IN ('uploading', 'hashing', 'uploading_main', 'copying_backup')`,
+    )
+    .get(userId, Date.now()) as { pendingBytes: number };
+
+  const savedBytes = Number(savedRow.savedBytes ?? 0);
+  const pendingBytes = Number(pendingRow.pendingBytes ?? 0);
+  const usedBytes = savedBytes + pendingBytes;
+  const remainingBytes = Math.max(0, quotaBytes - usedBytes);
+
+  return {
+    savedBytes,
+    pendingBytes,
+    usedBytes,
+    quotaBytes,
+    remainingBytes,
+    fileCount: Number(savedRow.fileCount ?? 0),
+  };
+}
+
+async function hasEnoughDiskSpace(dir: string, requiredBytes: number): Promise<boolean> {
+  await fsp.mkdir(dir, { recursive: true });
+  const stat = await fsp.statfs(dir);
+  const freeBytes = Number(stat.bavail) * Number(stat.bsize);
+  return freeBytes >= requiredBytes + DISK_SAFETY_MARGIN;
+}
+
+async function computeFileSha256(filePath: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash("sha256");
+    const stream = fs.createReadStream(filePath);
+    stream.on("data", (chunk) => hash.update(chunk));
+    stream.on("end", () => resolve(hash.digest("hex")));
+    stream.on("error", reject);
+  });
+}
+
+export async function cleanupExpiredUploads(
+  db: DatabaseSync,
+  tmpUploadsDir: string,
+): Promise<void> {
+  const now = Date.now();
+
+  // Reconcile any interrupted background Telegram saves from a previous server restart.
+  const interrupted = db
+    .prepare(
+      `SELECT id, file_id, temp_path
+       FROM uploads
+       WHERE stage IN ('hashing', 'uploading_main', 'copying_backup')`,
+    )
+    .all() as Array<{ id: string; file_id: number; temp_path: string }>;
+
+  for (const row of interrupted) {
+    if (activeJobs.has(row.id)) continue;
+    await fsp.rm(row.temp_path, { force: true }).catch(() => {});
+    db.prepare(
+      "UPDATE uploads SET stage = 'failed', error_message = 'Server restarted before upload finished.' WHERE id = ?",
+    ).run(row.id);
+    db.prepare("UPDATE files SET status = 'failed' WHERE id = ? AND status != 'saved'").run(
+      row.file_id,
+    );
+  }
+
+  // Also reconcile any files stuck in 'saving' with no upload row.
+  db.prepare(
+    `UPDATE files
+     SET status = 'failed'
+     WHERE status = 'saving'
+       AND id NOT IN (SELECT file_id FROM uploads WHERE stage IN ('hashing', 'uploading_main', 'copying_backup'))`,
+  ).run();
+
+  // Expire abandoned chunk uploads after 24 hours.
+  const expired = db
+    .prepare("SELECT id, file_id, temp_path, stage FROM uploads WHERE expires_at <= ?")
+    .all(now) as Array<{ id: string; file_id: number; temp_path: string; stage: string }>;
+
+  for (const row of expired) {
+    if (activeJobs.has(row.id)) continue;
+    await fsp.rm(row.temp_path, { force: true }).catch(() => {});
+    db.prepare("DELETE FROM uploads WHERE id = ?").run(row.id);
+    if (row.stage === "uploading") {
+      db.prepare("DELETE FROM files WHERE id = ? AND status = 'uploading'").run(row.file_id);
+    }
+  }
+
+  // Prune completed/failed upload status records older than 1 hour.
+  db.prepare(
+    `DELETE FROM uploads
+     WHERE stage IN ('saved', 'failed') AND created_at <= ?`,
+  ).run(now - FINISHED_UPLOAD_STATUS_TTL_MS);
+
+  // Remove orphaned temp files not referenced by any active upload row.
+  await fsp.mkdir(tmpUploadsDir, { recursive: true });
+  const entries = await fsp.readdir(tmpUploadsDir).catch(() => [] as string[]);
+  const active = new Set(
+    (
+      db
+        .prepare(
+          "SELECT temp_path FROM uploads WHERE stage IN ('uploading', 'hashing', 'uploading_main', 'copying_backup')",
+        )
+        .all() as Array<{ temp_path: string }>
+    ).map((r) => path.resolve(r.temp_path)),
+  );
+  for (const entry of entries) {
+    const fullPath = path.resolve(tmpUploadsDir, entry);
+    if (active.has(fullPath)) continue;
+    const st = await fsp.stat(fullPath).catch(() => null);
+    if (st && now - st.mtimeMs > FINISHED_UPLOAD_STATUS_TTL_MS) {
+      await fsp.rm(fullPath, { force: true }).catch(() => {});
+    }
+  }
+}
+
+async function runTelegramSaveJob(
+  db: DatabaseSync,
+  config: AppConfig,
+  row: {
+    id: string;
+    user_id: number;
+    file_id: number;
+    name: string;
+    total_size: number;
+    temp_path: string;
+  },
+): Promise<void> {
+  activeJobs.add(row.id);
+  try {
+    const st = await fsp.stat(row.temp_path);
+    if (st.size !== row.total_size) {
+      throw new Error("Temporary upload file size does not match expected size.");
+    }
+
+    db.prepare("UPDATE files SET status = 'saving' WHERE id = ?").run(row.file_id);
+    db.prepare(
+      "UPDATE uploads SET stage = 'hashing', tg_uploaded_bytes = 0, error_message = NULL WHERE id = ?",
+    ).run(row.id);
+
+    const sha256 = await computeFileSha256(row.temp_path);
+
+    db.prepare(
+      "UPDATE uploads SET stage = 'uploading_main', tg_uploaded_bytes = 0 WHERE id = ?",
+    ).run(row.id);
+
+    const client = await getSharedBotClient(config);
+    // Opaque filename and caption — real filename and email never go to Telegram.
+    // Downloads restore the original filename from SQLite.
+    const opaqueFileName = `sl_u${row.user_id}_f${row.file_id}_p0.bin`;
+    const opaqueTag = `SkyLocker · User #${row.user_id} · File #${row.file_id} · Part 0\n#u${row.user_id} #f${row.file_id}`;
+    const customFile = new tgUploads.CustomFile(opaqueFileName, st.size, row.temp_path);
+
+    let lastReportedBytes = -1;
+    const mainMessage = await withFloodWaitOnce("upload", () =>
+      client.sendFile(config.mainChannelId, {
+        file: customFile,
+        forceDocument: true,
+        caption: opaqueTag,
+        progressCallback: (fraction) => {
+          const clamped = Math.max(0, Math.min(1, Number(fraction) || 0));
+          const bytes = Math.round(clamped * st.size);
+          if (bytes > lastReportedBytes) {
+            lastReportedBytes = bytes;
+            db.prepare("UPDATE uploads SET tg_uploaded_bytes = ? WHERE id = ?").run(
+              bytes,
+              row.id,
+            );
+          }
+        },
+      }),
+    );
+
+    if (!mainMessage?.id || !mainMessage.media) {
+      throw new Error("Telegram did not confirm the uploaded file.");
+    }
+
+    db.prepare(
+      "UPDATE uploads SET stage = 'copying_backup', tg_uploaded_bytes = ? WHERE id = ?",
+    ).run(st.size, row.id);
+
+    const mainMedia = mainMessage.media;
+    const backupMessage = await withFloodWaitOnce("backup copy", () =>
+      client.sendFile(config.backupChannelId, {
+        file: mainMedia,
+        caption: opaqueTag,
+      }),
+    );
+
+    if (!backupMessage?.id) {
+      await client
+        .deleteMessages(config.mainChannelId, [mainMessage.id], { revoke: true })
+        .catch(() => {});
+      throw new Error("Telegram did not confirm the backup copy.");
+    }
+
+    db.exec("BEGIN IMMEDIATE");
+    db.prepare(
+      `INSERT INTO parts (file_id, "index", main_message_id, backup_message_id, size)
+       VALUES (?, 0, ?, ?, ?)`,
+    ).run(row.file_id, mainMessage.id, backupMessage.id, st.size);
+    db.prepare("UPDATE files SET status = 'saved', sha256 = ? WHERE id = ?").run(
+      sha256,
+      row.file_id,
+    );
+    db.prepare(
+      "UPDATE uploads SET stage = 'saved', tg_uploaded_bytes = ?, error_message = NULL WHERE id = ?",
+    ).run(st.size, row.id);
+    db.exec("COMMIT");
+  } catch (err) {
+    try {
+      db.exec("ROLLBACK");
+    } catch {
+      // ignore
+    }
+    const message =
+      err instanceof Error ? err.message : "Upload to Telegram failed. No file was saved.";
+    db.prepare("UPDATE files SET status = 'failed' WHERE id = ?").run(row.file_id);
+    db.prepare("UPDATE uploads SET stage = 'failed', error_message = ? WHERE id = ?").run(
+      message,
+      row.id,
+    );
+    console.error("[uploads] background save error:", message);
+  } finally {
+    activeJobs.delete(row.id);
+    await fsp.rm(row.temp_path, { force: true }).catch(() => {});
+  }
+}
+
+export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
+  const router = express.Router();
+  const auth = requireAuth(db);
+  const tmpUploadsDir = path.join(config.tmpDir, "uploads");
+  fs.mkdirSync(tmpUploadsDir, { recursive: true });
+
+  const uploadInitLimiter = createRateLimiter({
+    windowMs: 15 * 60 * 1000,
+    maxRequests: 60,
+    message: "Too many upload requests. Please wait a few minutes and try again.",
+  });
+
+  // List logged-in user's folders with verified file counts.
+  router.get("/folders", auth, (req, res) => {
+    const user = req.user!;
+    const folders = db
+      .prepare(
+        `SELECT f.id, f.name, f.created_at AS createdAt,
+                (SELECT COUNT(DISTINCT fl.id)
+                 FROM files fl
+                 JOIN parts p ON p.file_id = fl.id
+                 WHERE fl.folder_id = f.id AND fl.status = 'saved') AS fileCount
+         FROM folders f
+         WHERE f.user_id = ?
+         ORDER BY LOWER(f.name) ASC`,
+      )
+      .all(user.id);
+    res.json({ folders });
+  });
+
+  router.post("/folders", auth, (req, res) => {
+    const user = req.user!;
+    const name = typeof req.body?.name === "string" ? sanitizeFolderName(req.body.name) : "";
+    if (!name) {
+      res.status(400).json({ error: "Please enter a folder name." });
+      return;
+    }
+
+    const existing = db
+      .prepare("SELECT id FROM folders WHERE user_id = ? AND LOWER(name) = LOWER(?)")
+      .get(user.id, name) as { id: number } | undefined;
+    if (existing) {
+      res.status(409).json({ error: "You already have a folder with that name." });
+      return;
+    }
+
+    const now = Date.now();
+    const inserted = db
+      .prepare("INSERT INTO folders (user_id, name, created_at) VALUES (?, ?, ?)")
+      .run(user.id, name, now);
+    res.status(201).json({
+      folder: {
+        id: Number(inserted.lastInsertRowid),
+        name,
+        createdAt: now,
+        fileCount: 0,
+      },
+    });
+  });
+
+  router.patch("/folders/:id", auth, (req, res) => {
+    const user = req.user!;
+    const folderId = Number(req.params.id);
+    const name = typeof req.body?.name === "string" ? sanitizeFolderName(req.body.name) : "";
+    if (!Number.isInteger(folderId) || folderId <= 0) {
+      res.status(400).json({ error: "Invalid folder ID." });
+      return;
+    }
+    if (!name) {
+      res.status(400).json({ error: "Please enter a folder name." });
+      return;
+    }
+
+    const folder = db
+      .prepare("SELECT id FROM folders WHERE id = ? AND user_id = ?")
+      .get(folderId, user.id) as { id: number } | undefined;
+    if (!folder) {
+      res.status(404).json({ error: "Folder not found." });
+      return;
+    }
+
+    const duplicate = db
+      .prepare("SELECT id FROM folders WHERE user_id = ? AND LOWER(name) = LOWER(?) AND id != ?")
+      .get(user.id, name, folderId) as { id: number } | undefined;
+    if (duplicate) {
+      res.status(409).json({ error: "You already have a folder with that name." });
+      return;
+    }
+
+    db.prepare("UPDATE folders SET name = ? WHERE id = ? AND user_id = ?").run(
+      name,
+      folderId,
+      user.id,
+    );
+    res.json({ ok: true, id: folderId, name });
+  });
+
+  router.delete("/folders/:id", auth, (req, res) => {
+    const user = req.user!;
+    const folderId = Number(req.params.id);
+    if (!Number.isInteger(folderId) || folderId <= 0) {
+      res.status(400).json({ error: "Invalid folder ID." });
+      return;
+    }
+
+    const result = db
+      .prepare("DELETE FROM folders WHERE id = ? AND user_id = ?")
+      .run(folderId, user.id);
+    if (Number(result.changes) === 0) {
+      res.status(404).json({ error: "Folder not found." });
+      return;
+    }
+
+    res.json({ ok: true });
+  });
+
+  // List verified saved files + exact quota breakdown.
+  router.get("/files", auth, (req, res) => {
+    const user = req.user!;
+    const folderParam = typeof req.query.folderId === "string" ? req.query.folderId : "";
+
+    let files;
+    if (folderParam === "root") {
+      files = db
+        .prepare(
+          `SELECT f.id, f.folder_id AS folderId, f.name,
+                  SUM(p.size) AS size, f.sha256, f.status, f.created_at AS createdAt
+           FROM files f
+           JOIN parts p ON p.file_id = f.id
+           WHERE f.user_id = ? AND f.status = 'saved' AND f.folder_id IS NULL
+           GROUP BY f.id
+           ORDER BY f.created_at DESC`,
+        )
+        .all(user.id);
+    } else if (folderParam && /^\d+$/.test(folderParam)) {
+      files = db
+        .prepare(
+          `SELECT f.id, f.folder_id AS folderId, f.name,
+                  SUM(p.size) AS size, f.sha256, f.status, f.created_at AS createdAt
+           FROM files f
+           JOIN parts p ON p.file_id = f.id
+           WHERE f.user_id = ? AND f.status = 'saved' AND f.folder_id = ?
+           GROUP BY f.id
+           ORDER BY f.created_at DESC`,
+        )
+        .all(user.id, Number(folderParam));
+    } else {
+      files = db
+        .prepare(
+          `SELECT f.id, f.folder_id AS folderId, f.name,
+                  SUM(p.size) AS size, f.sha256, f.status, f.created_at AS createdAt
+           FROM files f
+           JOIN parts p ON p.file_id = f.id
+           WHERE f.user_id = ? AND f.status = 'saved'
+           GROUP BY f.id
+           ORDER BY f.created_at DESC`,
+        )
+        .all(user.id);
+    }
+
+    const stats = getUserStorageStats(db, user.id, user.quota_bytes);
+    res.json({
+      files,
+      ...stats,
+      maxFileSize: MAX_FILE_SIZE,
+    });
+  });
+
+  // Move a saved file to another folder (or null for Root).
+  router.patch("/files/:id", auth, (req, res) => {
+    const user = req.user!;
+    const fileId = Number(req.params.id);
+    if (!Number.isInteger(fileId) || fileId <= 0) {
+      res.status(400).json({ error: "Invalid file ID." });
+      return;
+    }
+
+    const fileRow = db
+      .prepare("SELECT id FROM files WHERE id = ? AND user_id = ? AND status = 'saved'")
+      .get(fileId, user.id) as { id: number } | undefined;
+    if (!fileRow) {
+      res.status(404).json({ error: "File not found." });
+      return;
+    }
+
+    const rawFolderId = req.body?.folderId;
+    let folderId: number | null = null;
+    if (rawFolderId !== null && rawFolderId !== undefined && rawFolderId !== "") {
+      const parsed = Number(rawFolderId);
+      if (!Number.isInteger(parsed) || parsed <= 0) {
+        res.status(400).json({ error: "Invalid folder ID." });
+        return;
+      }
+      const folder = db
+        .prepare("SELECT id FROM folders WHERE id = ? AND user_id = ?")
+        .get(parsed, user.id) as { id: number } | undefined;
+      if (!folder) {
+        res.status(404).json({ error: "Target folder not found." });
+        return;
+      }
+      folderId = parsed;
+    }
+
+    db.prepare("UPDATE files SET folder_id = ? WHERE id = ? AND user_id = ?").run(
+      folderId,
+      fileId,
+      user.id,
+    );
+    res.json({ ok: true, id: fileId, folderId });
+  });
+
+  // Delete a file from BOTH Telegram channels, disable shares, and remove DB rows.
+  router.delete("/files/:id", auth, async (req, res) => {
+    const user = req.user!;
+    const fileId = Number(req.params.id);
+    if (!Number.isInteger(fileId) || fileId <= 0) {
+      res.status(400).json({ error: "Invalid file ID." });
+      return;
+    }
+
+    const fileRow = db
+      .prepare("SELECT id, name FROM files WHERE id = ? AND user_id = ? AND status = 'saved'")
+      .get(fileId, user.id) as { id: number; name: string } | undefined;
+    if (!fileRow) {
+      res.status(404).json({ error: "File not found." });
+      return;
+    }
+
+    const parts = db
+      .prepare("SELECT main_message_id, backup_message_id FROM parts WHERE file_id = ?")
+      .all(fileId) as Array<{ main_message_id: number; backup_message_id: number }>;
+
+    try {
+      const mainIds = parts.map((p) => p.main_message_id);
+      const backupIds = parts.map((p) => p.backup_message_id);
+
+      if (mainIds.length > 0 || backupIds.length > 0) {
+        const client = await getSharedBotClient(config);
+        if (mainIds.length > 0) {
+          await withFloodWaitOnce("delete main", () =>
+            client.deleteMessages(config.mainChannelId, mainIds, { revoke: true }),
+          );
+        }
+        if (backupIds.length > 0) {
+          await withFloodWaitOnce("delete backup", () =>
+            client.deleteMessages(config.backupChannelId, backupIds, { revoke: true }),
+          );
+        }
+      }
+
+      db.exec("BEGIN IMMEDIATE");
+      db.prepare("UPDATE shares SET revoked = 1 WHERE file_id = ?").run(fileId);
+      db.prepare("DELETE FROM files WHERE id = ? AND user_id = ?").run(fileId, user.id);
+      db.exec("COMMIT");
+
+      res.json({ ok: true });
+    } catch (err) {
+      try {
+        db.exec("ROLLBACK");
+      } catch {
+        // ignore
+      }
+      console.error("[delete] error:", err instanceof Error ? err.message : err);
+      res.status(502).json({
+        error: "Could not delete file from Telegram. Please try again.",
+      });
+    }
+  });
+
+  // Start a resumable chunked upload with atomic quota check.
+  router.post("/uploads/init", auth, uploadInitLimiter, async (req, res) => {
+    const user = req.user!;
+    const rawName = typeof req.body?.name === "string" ? req.body.name : "";
+    const size = Number(req.body?.size);
+
+    if (!rawName.trim()) {
+      res.status(400).json({ error: "Missing file name." });
+      return;
+    }
+    if (!Number.isInteger(size) || size <= 0) {
+      res.status(400).json({ error: "File size must be a positive integer." });
+      return;
+    }
+    if (size > MAX_FILE_SIZE) {
+      res.status(400).json({ error: "File is larger than the 2 GB limit in v1." });
+      return;
+    }
+
+    try {
+      const okDisk = await hasEnoughDiskSpace(tmpUploadsDir, size);
+      if (!okDisk) {
+        res.status(507).json({
+          error: "The server does not have enough temporary disk space right now.",
+        });
+        return;
+      }
+    } catch {
+      res.status(500).json({ error: "Could not check server disk space." });
+      return;
+    }
+
+    const name = sanitizeFileName(rawName);
+    const rawFolderId = req.body?.folderId;
+    let folderId: number | null = null;
+    if (rawFolderId !== null && rawFolderId !== undefined && rawFolderId !== "") {
+      const parsed = Number(rawFolderId);
+      if (!Number.isInteger(parsed) || parsed <= 0) {
+        res.status(400).json({ error: "Invalid folder ID." });
+        return;
+      }
+      const folder = db
+        .prepare("SELECT id FROM folders WHERE id = ? AND user_id = ?")
+        .get(parsed, user.id) as { id: number } | undefined;
+      if (!folder) {
+        res.status(404).json({ error: "Target folder not found." });
+        return;
+      }
+      folderId = parsed;
+    }
+
+    const uploadId = crypto.randomBytes(16).toString("hex");
+    const tempPath = path.join(tmpUploadsDir, `${uploadId}.part`);
+    const now = Date.now();
+
+    try {
+      await fsp.writeFile(tempPath, Buffer.alloc(0));
+
+      db.exec("BEGIN IMMEDIATE");
+      const stats = getUserStorageStats(db, user.id, user.quota_bytes);
+      if (size > stats.remainingBytes) {
+        db.exec("ROLLBACK");
+        await fsp.rm(tempPath, { force: true }).catch(() => {});
+        res.status(413).json({
+          error: "Not enough storage quota left for this file.",
+          ...stats,
+        });
+        return;
+      }
+
+      const fileInsert = db
+        .prepare(
+          `INSERT INTO files (user_id, folder_id, name, size, sha256, status, created_at)
+           VALUES (?, ?, ?, ?, NULL, 'uploading', ?)`,
+        )
+        .run(user.id, folderId, name, size, now);
+      const fileId = Number(fileInsert.lastInsertRowid);
+
+      db.prepare(
+        `INSERT INTO uploads (id, user_id, file_id, name, total_size, chunk_size, received_bytes, stage, tg_uploaded_bytes, error_message, temp_path, expires_at, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, 0, 'uploading', 0, NULL, ?, ?, ?)`,
+      ).run(uploadId, user.id, fileId, name, size, CHUNK_SIZE, tempPath, now + UPLOAD_TTL_MS, now);
+      db.exec("COMMIT");
+
+      res.status(201).json({
+        uploadId,
+        fileId,
+        chunkSize: CHUNK_SIZE,
+        receivedBytes: 0,
+        stage: "uploading",
+        tgUploadedBytes: 0,
+      });
+    } catch (err) {
+      try {
+        db.exec("ROLLBACK");
+      } catch {
+        // ignore
+      }
+      await fsp.rm(tempPath, { force: true }).catch(() => {});
+      console.error("[uploads] init error:", err instanceof Error ? err.message : err);
+      res.status(500).json({ error: "Could not start upload." });
+    }
+  });
+
+  // List the logged-in user's pending/incomplete uploads so they can be resumed or discarded.
+  router.get("/uploads", auth, (req, res) => {
+    const user = req.user!;
+    const rows = db
+      .prepare(
+        `SELECT id, file_id AS fileId, name, total_size AS totalSize,
+                received_bytes AS receivedBytes, stage, tg_uploaded_bytes AS tgUploadedBytes,
+                error_message AS errorMessage, expires_at AS expiresAt
+         FROM uploads
+         WHERE user_id = ?
+           AND stage IN ('uploading', 'hashing', 'uploading_main', 'copying_backup', 'failed')
+           AND expires_at > ?
+         ORDER BY created_at DESC`,
+      )
+      .all(user.id, Date.now());
+    res.json({ uploads: rows });
+  });
+
+  // Check real upload + Telegram transfer progress (verifies actual disk size for chunks).
+  router.get("/uploads/:uploadId", auth, async (req, res) => {
+    const user = req.user!;
+    const row = db
+      .prepare(
+        `SELECT id, file_id, name, total_size, chunk_size, received_bytes, stage, tg_uploaded_bytes, error_message, temp_path, expires_at
+         FROM uploads
+         WHERE id = ? AND user_id = ?`,
+      )
+      .get(String(req.params.uploadId), user.id) as
+      | {
+          id: string;
+          file_id: number;
+          name: string;
+          total_size: number;
+          chunk_size: number;
+          received_bytes: number;
+          stage: string;
+          tg_uploaded_bytes: number;
+          error_message: string | null;
+          temp_path: string;
+          expires_at: number;
+        }
+      | undefined;
+
+    if (!row || (row.stage === "uploading" && row.expires_at <= Date.now())) {
+      res.status(404).json({ error: "Upload not found or expired." });
+      return;
+    }
+
+    let verifiedReceived = row.received_bytes;
+    if (row.stage === "uploading") {
+      const st = await fsp.stat(row.temp_path).catch(() => null);
+      if (!st) {
+        res.status(404).json({ error: "Temporary upload file is missing. Please restart." });
+        return;
+      }
+      if (st.size !== row.received_bytes) {
+        verifiedReceived = st.size;
+        db.prepare("UPDATE uploads SET received_bytes = ? WHERE id = ?").run(
+          verifiedReceived,
+          row.id,
+        );
+      }
+    }
+
+    res.json({
+      uploadId: row.id,
+      fileId: row.file_id,
+      name: row.name,
+      totalSize: row.total_size,
+      chunkSize: row.chunk_size,
+      receivedBytes: verifiedReceived,
+      stage: row.stage,
+      tgUploadedBytes: row.tg_uploaded_bytes,
+      errorMessage: row.error_message,
+    });
+  });
+
+  // Append one streamed chunk to the temp file on disk (never buffered in memory).
+  router.put("/uploads/:uploadId/chunk", auth, async (req, res) => {
+    const user = req.user!;
+    const uploadId = String(req.params.uploadId);
+    const offset = Number(req.query.offset);
+
+    const row = db
+      .prepare(
+        `SELECT id, total_size, chunk_size, received_bytes, stage, temp_path, expires_at
+         FROM uploads
+         WHERE id = ? AND user_id = ?`,
+      )
+      .get(uploadId, user.id) as
+      | {
+          id: string;
+          total_size: number;
+          chunk_size: number;
+          received_bytes: number;
+          stage: string;
+          temp_path: string;
+          expires_at: number;
+        }
+      | undefined;
+
+    if (!row || row.stage !== "uploading" || row.expires_at <= Date.now()) {
+      res.status(404).json({ error: "Upload not found or expired." });
+      return;
+    }
+
+    if (!Number.isInteger(offset) || offset !== row.received_bytes) {
+      res.status(409).json({
+        error: "Chunk offset mismatch.",
+        receivedBytes: row.received_bytes,
+      });
+      return;
+    }
+
+    const remaining = row.total_size - row.received_bytes;
+    const maxAllowed = Math.min(row.chunk_size, remaining);
+    if (maxAllowed <= 0) {
+      res.json({ receivedBytes: row.received_bytes });
+      return;
+    }
+
+    const declaredLength = Number(req.headers["content-length"]);
+    if (Number.isFinite(declaredLength) && declaredLength > maxAllowed) {
+      res.status(413).json({
+        error: "Chunk exceeds allowed size.",
+        receivedBytes: row.received_bytes,
+      });
+      return;
+    }
+
+    let written = 0;
+    const out = fs.createWriteStream(row.temp_path, { flags: "a" });
+
+    try {
+      await new Promise<void>((resolve, reject) => {
+        let failed = false;
+
+        const fail = (err: Error) => {
+          if (failed) return;
+          failed = true;
+          out.destroy();
+          reject(err);
+        };
+
+        out.on("error", fail);
+        req.on("error", fail);
+        req.on("aborted", () => fail(new Error("Client aborted chunk upload.")));
+
+        req.on("data", (chunk: Buffer) => {
+          if (failed) return;
+          written += chunk.length;
+          if (written > maxAllowed) {
+            fail(new Error("Chunk exceeds allowed size."));
+            return;
+          }
+          if (!out.write(chunk)) {
+            req.pause();
+            out.once("drain", () => {
+              if (!failed) req.resume();
+            });
+          }
+        });
+
+        req.on("end", () => {
+          if (failed) return;
+          out.end(() => resolve());
+        });
+      });
+
+      if (written === 0) {
+        res.status(400).json({ error: "Empty chunk received." });
+        return;
+      }
+
+      const nextReceived = row.received_bytes + written;
+      db.prepare("UPDATE uploads SET received_bytes = ? WHERE id = ?").run(
+        nextReceived,
+        uploadId,
+      );
+
+      res.json({ receivedBytes: nextReceived });
+    } catch (err) {
+      await fsp.truncate(row.temp_path, row.received_bytes).catch(() => {});
+      const message = err instanceof Error ? err.message : "Failed to save chunk.";
+      res.status(400).json({ error: message, receivedBytes: row.received_bytes });
+    }
+  });
+
+  // Start background Telegram save and return 202 immediately so client polls REAL progress.
+  router.post("/uploads/:uploadId/complete", auth, (req, res) => {
+    const user = req.user!;
+    const uploadId = String(req.params.uploadId);
+
+    const row = db
+      .prepare(
+        `SELECT id, user_id, file_id, name, total_size, received_bytes, stage, tg_uploaded_bytes, error_message, temp_path
+         FROM uploads
+         WHERE id = ? AND user_id = ?`,
+      )
+      .get(uploadId, user.id) as
+      | {
+          id: string;
+          user_id: number;
+          file_id: number;
+          name: string;
+          total_size: number;
+          received_bytes: number;
+          stage: string;
+          tg_uploaded_bytes: number;
+          error_message: string | null;
+          temp_path: string;
+        }
+      | undefined;
+
+    if (!row) {
+      res.status(404).json({ error: "Upload not found." });
+      return;
+    }
+
+    if (row.stage === "saved") {
+      res.json({ uploadId: row.id, stage: "saved", tgUploadedBytes: row.total_size });
+      return;
+    }
+    if (row.stage === "failed") {
+      res.status(502).json({ error: row.error_message || "Upload failed." });
+      return;
+    }
+    if (row.stage !== "uploading") {
+      res.status(202).json({
+        uploadId: row.id,
+        stage: row.stage,
+        tgUploadedBytes: row.tg_uploaded_bytes,
+      });
+      return;
+    }
+    if (row.received_bytes !== row.total_size) {
+      res.status(400).json({
+        error: "Upload is not finished yet.",
+        receivedBytes: row.received_bytes,
+        totalSize: row.total_size,
+      });
+      return;
+    }
+
+    db.prepare("UPDATE uploads SET stage = 'hashing', error_message = NULL WHERE id = ?").run(
+      row.id,
+    );
+
+    void runTelegramSaveJob(db, config, row);
+
+    res.status(202).json({
+      uploadId: row.id,
+      stage: "hashing",
+      tgUploadedBytes: 0,
+    });
+  });
+
+  // Cancel an unfinished chunk upload and remove its temp file immediately.
+  router.delete("/uploads/:uploadId", auth, async (req, res) => {
+    const user = req.user!;
+    const uploadId = String(req.params.uploadId);
+
+    const row = db
+      .prepare("SELECT id, file_id, stage, temp_path FROM uploads WHERE id = ? AND user_id = ?")
+      .get(uploadId, user.id) as
+      | { id: string; file_id: number; stage: string; temp_path: string }
+      | undefined;
+
+    if (!row) {
+      res.status(404).json({ error: "Upload not found." });
+      return;
+    }
+    if (row.stage !== "uploading" && row.stage !== "failed") {
+      res.status(409).json({ error: "Cannot cancel after Telegram upload has started." });
+      return;
+    }
+
+    await fsp.rm(row.temp_path, { force: true }).catch(() => {});
+    db.prepare("DELETE FROM uploads WHERE id = ?").run(row.id);
+    db.prepare("DELETE FROM files WHERE id = ? AND status IN ('uploading', 'failed')").run(
+      row.file_id,
+    );
+    res.json({ ok: true });
+  });
+
+  // Authenticated streaming download with HTTP Range support.
+  router.get("/files/:id/download", auth, async (req, res) => {
+    const user = req.user!;
+    const fileId = Number(req.params.id);
+    if (!Number.isInteger(fileId) || fileId <= 0) {
+      res.status(400).json({ error: "Invalid file ID." });
+      return;
+    }
+
+    const fileRow = db
+      .prepare(
+        `SELECT f.id, f.name, SUM(p.size) AS size
+         FROM files f
+         JOIN parts p ON p.file_id = f.id
+         WHERE f.id = ? AND f.user_id = ? AND f.status = 'saved'
+         GROUP BY f.id`,
+      )
+      .get(fileId, user.id) as { id: number; name: string; size: number } | undefined;
+
+    if (!fileRow) {
+      res.status(404).json({ error: "File not found." });
+      return;
+    }
+
+    const part = db
+      .prepare(
+        `SELECT main_message_id, backup_message_id
+         FROM parts
+         WHERE file_id = ?
+         ORDER BY "index" ASC
+         LIMIT 1`,
+      )
+      .get(fileId) as { main_message_id: number; backup_message_id: number } | undefined;
+
+    if (!part) {
+      res.status(404).json({ error: "File data is missing." });
+      return;
+    }
+
+    const totalSize = Number(fileRow.size);
+    const parsedRange = parseSingleRange(req.headers.range, totalSize);
+    if (parsedRange === "invalid") {
+      res.setHeader("Content-Range", `bytes */${totalSize}`);
+      res.status(416).end();
+      return;
+    }
+
+    await streamTelegramFile({
+      req,
+      res,
+      config,
+      fileName: fileRow.name,
+      totalSize,
+      part,
+      parsedRange,
+    });
+  });
+
+  return router;
+}

@@ -1,0 +1,271 @@
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import express from "express";
+import { loadConfig } from "./config.js";
+import { openDatabase } from "./db.js";
+import {
+  clearSessionCookie,
+  createRateLimiter,
+  createSession,
+  deleteSession,
+  getSessionUser,
+  hashPassword,
+  setSessionCookie,
+  sha256Hex,
+  verifyPassword,
+} from "./auth.js";
+import { cleanupExpiredUploads, createFilesRouter } from "./files.js";
+import { createSharesRouter } from "./shares.js";
+import { createAdminRouter } from "./admin.js";
+import { runDatabaseBackup } from "./backup.js";
+
+// Refuse to start if any required secret is missing.
+const config = loadConfig();
+const db = openDatabase(config.dataDir);
+
+const app = express();
+app.disable("x-powered-by");
+if (process.env.NODE_ENV === "production") {
+  // Trust Caddy reverse proxy so req.secure and req.ip reflect the real HTTPS visitor.
+  app.set("trust proxy", 1);
+}
+app.use(express.json({ limit: "64kb" }));
+
+// Browser security headers (aligned with client-side-security guidance).
+app.use((_req, res, next) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("Referrer-Policy", "no-referrer");
+  res.setHeader(
+    "Permissions-Policy",
+    "camera=(), microphone=(), geolocation=()",
+  );
+  res.setHeader(
+    "Content-Security-Policy",
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+  );
+  next();
+});
+
+const authLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  maxRequests: 20,
+  message: "Too many attempts. Please wait a few minutes and try again.",
+});
+
+app.get("/api/health", (_req, res) => {
+  res.json({ ok: true });
+});
+
+app.get("/api/auth/me", (req, res) => {
+  const found = getSessionUser(db, req);
+  if (!found) {
+    res.status(401).json({ error: "Not signed in." });
+    return;
+  }
+  res.json({
+    user: {
+      id: found.user.id,
+      email: found.user.email,
+      role: found.user.role,
+      quotaBytes: found.user.quota_bytes,
+    },
+  });
+});
+
+app.post("/api/auth/signup", authLimiter, async (req, res) => {
+  const email = typeof req.body?.email === "string" ? req.body.email.trim().toLowerCase() : "";
+  const password = typeof req.body?.password === "string" ? req.body.password : "";
+  const inviteCode =
+    typeof req.body?.inviteCode === "string" ? req.body.inviteCode.trim() : "";
+
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
+    res.status(400).json({ error: "Please enter a valid email address." });
+    return;
+  }
+  if (password.length < 10) {
+    res.status(400).json({ error: "Password must be at least 10 characters long." });
+    return;
+  }
+  if (!inviteCode) {
+    res.status(400).json({ error: "An invite code is required to create an account." });
+    return;
+  }
+
+  const codeHash = sha256Hex(inviteCode);
+  const passwordHash = await hashPassword(password);
+
+  try {
+    db.exec("BEGIN IMMEDIATE");
+
+    const invite = db
+      .prepare("SELECT code_hash, used_by FROM invites WHERE code_hash = ?")
+      .get(codeHash) as { code_hash: string; used_by: number | null } | undefined;
+
+    if (!invite || invite.used_by !== null) {
+      db.exec("ROLLBACK");
+      res.status(400).json({ error: "This invite code is invalid or has already been used." });
+      return;
+    }
+
+    const existing = db
+      .prepare("SELECT id FROM users WHERE email = ?")
+      .get(email) as { id: number } | undefined;
+
+    if (existing) {
+      db.exec("ROLLBACK");
+      res.status(409).json({ error: "An account with this email already exists." });
+      return;
+    }
+
+    // The very first user created becomes the owner; everyone else is a normal user.
+    const countRow = db
+      .prepare("SELECT COUNT(*) as count FROM users")
+      .get() as { count: number };
+    const role: "owner" | "user" = countRow.count === 0 ? "owner" : "user";
+    const now = Date.now();
+
+    const inserted = db
+      .prepare(
+        "INSERT INTO users (email, password_hash, role, created_at) VALUES (?, ?, ?, ?)",
+      )
+      .run(email, passwordHash, role, now);
+    const userId = Number(inserted.lastInsertRowid);
+
+    db.prepare(
+      "UPDATE invites SET used_by = ?, used_at = ? WHERE code_hash = ?",
+    ).run(userId, now, codeHash);
+
+    const createdUser = db
+      .prepare("SELECT quota_bytes FROM users WHERE id = ?")
+      .get(userId) as { quota_bytes: number };
+
+    db.exec("COMMIT");
+
+    const session = createSession(db, userId);
+    setSessionCookie(req, res, session.token);
+
+    res.status(201).json({
+      user: {
+        id: userId,
+        email,
+        role,
+        quotaBytes: Number(createdUser.quota_bytes),
+      },
+    });
+  } catch (err) {
+    try {
+      db.exec("ROLLBACK");
+    } catch {
+      // Ignore rollback errors if transaction already ended.
+    }
+    console.error("[auth] signup error:", err instanceof Error ? err.message : err);
+    res.status(500).json({ error: "Could not create account. Please try again." });
+  }
+});
+
+app.post("/api/auth/login", authLimiter, async (req, res) => {
+  const email = typeof req.body?.email === "string" ? req.body.email.trim().toLowerCase() : "";
+  const password = typeof req.body?.password === "string" ? req.body.password : "";
+
+  if (!email || !password) {
+    res.status(400).json({ error: "Please enter both email and password." });
+    return;
+  }
+
+  const row = db
+    .prepare(
+      "SELECT id, email, password_hash, role, quota_bytes, blocked FROM users WHERE email = ?",
+    )
+    .get(email) as
+    | {
+        id: number;
+        email: string;
+        password_hash: string;
+        role: "owner" | "user";
+        quota_bytes: number;
+        blocked: number;
+      }
+    | undefined;
+
+  if (!row) {
+    res.status(401).json({ error: "Wrong email or password." });
+    return;
+  }
+
+  const valid = await verifyPassword(password, row.password_hash);
+  if (!valid) {
+    res.status(401).json({ error: "Wrong email or password." });
+    return;
+  }
+
+  if (row.blocked) {
+    res.status(403).json({ error: "This account has been blocked by the owner." });
+    return;
+  }
+
+  const session = createSession(db, row.id);
+  setSessionCookie(req, res, session.token);
+
+  res.json({
+    user: {
+      id: row.id,
+      email: row.email,
+      role: row.role,
+      quotaBytes: row.quota_bytes,
+    },
+  });
+});
+
+app.post("/api/auth/logout", (req, res) => {
+  const found = getSessionUser(db, req);
+  if (found) {
+    deleteSession(db, found.tokenHash);
+  }
+  clearSessionCookie(req, res);
+  res.json({ ok: true });
+});
+
+app.use("/api", createFilesRouter(db, config));
+app.use("/api", createSharesRouter(db, config));
+app.use("/api", createAdminRouter(db, config));
+
+// Serve the built React frontend when web/dist exists (single-process production deploy).
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const webDistDir = path.resolve(__dirname, "../../web/dist");
+if (fs.existsSync(webDistDir)) {
+  app.use(express.static(webDistDir));
+  app.get(/^(?!\/api\/).*/, (_req, res) => {
+    res.sendFile(path.join(webDistDir, "index.html"));
+  });
+}
+
+const tmpUploadsDir = path.join(config.tmpDir, "uploads");
+void cleanupExpiredUploads(db, tmpUploadsDir);
+const cleanupTimer = setInterval(() => {
+  void cleanupExpiredUploads(db, tmpUploadsDir);
+}, 60 * 60 * 1000);
+cleanupTimer.unref();
+
+// Daily encrypted SQLite backup sent to BACKUP_CHANNEL_ID.
+const DAY_MS = 24 * 60 * 60 * 1000;
+const backupTimer = setInterval(() => {
+  void runDatabaseBackup(db, config)
+    .then((result) => {
+      console.log(
+        `[backup] Daily encrypted backup uploaded (message #${result.messageId}, ${result.sizeBytes} bytes).`,
+      );
+    })
+    .catch((err) => {
+      console.error(
+        "[backup] Daily backup failed:",
+        err instanceof Error ? err.message : err,
+      );
+    });
+}, DAY_MS);
+backupTimer.unref();
+
+app.listen(config.port, () => {
+  console.log(`SkyLocker server listening on http://localhost:${config.port}`);
+});

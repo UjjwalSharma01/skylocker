@@ -1,0 +1,911 @@
+import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
+import {
+  cancelUpload,
+  createFolder,
+  createShareLink,
+  deleteFile,
+  deleteFolder,
+  downloadFileWithProgress,
+  fetchFiles,
+  fetchFileShares,
+  fetchFolders,
+  fetchPendingUploads,
+  moveFile,
+  renameFolder,
+  revokeShareLink,
+  uploadFileResumable,
+  type CreatedShare,
+  type FileItem,
+  type FolderItem,
+  type PendingUploadItem,
+  type ShareSummary,
+  type UploadStage,
+  type UserProfile,
+} from "./api.ts";
+
+interface DriveProps {
+  user: UserProfile;
+  onLogout: () => Promise<void>;
+  onOpenAdmin?: () => void;
+  loggingOut: boolean;
+}
+
+type FolderFilter = "all" | "root" | number;
+
+interface UploadState {
+  file: File;
+  uploadId: string;
+  stage: UploadStage;
+  uploadedBytes: number;
+  tgUploadedBytes: number;
+  totalBytes: number;
+}
+
+interface DownloadState {
+  file: FileItem;
+  downloadedBytes: number;
+  totalBytes: number;
+  streamedToDisk: boolean;
+}
+
+function formatSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  if (bytes < 1024) return `${bytes} B`;
+  const kb = bytes / 1024;
+  if (kb < 1024) return `${kb.toFixed(1)} KB`;
+  const mb = kb / 1024;
+  if (mb < 1024) return `${mb.toFixed(1)} MB`;
+  const gb = mb / 1024;
+  return `${gb.toFixed(2)} GB`;
+}
+
+function formatDate(timestamp: number): string {
+  return new Date(timestamp).toLocaleString();
+}
+
+export default function Drive({ user, onLogout, onOpenAdmin, loggingOut }: DriveProps) {
+  const [folders, setFolders] = useState<FolderItem[]>([]);
+  const [selectedFolder, setSelectedFolder] = useState<FolderFilter>("all");
+  const [files, setFiles] = useState<FileItem[]>([]);
+  const [pendingUploads, setPendingUploads] = useState<PendingUploadItem[]>([]);
+  const [savedBytes, setSavedBytes] = useState(0);
+  const [pendingBytes, setPendingBytes] = useState(0);
+  const [quotaBytes, setQuotaBytes] = useState(user.quotaBytes);
+  const [maxFileSize, setMaxFileSize] = useState(2 * 1024 * 1024 * 1024);
+  const [loading, setLoading] = useState(true);
+  const [busyId, setBusyId] = useState<number | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [upload, setUpload] = useState<UploadState | null>(null);
+  const [download, setDownload] = useState<DownloadState | null>(null);
+
+  const [shareTarget, setShareTarget] = useState<FileItem | null>(null);
+  const [shareExpiresHours, setShareExpiresHours] = useState("24");
+  const [shareMaxDownloads, setShareMaxDownloads] = useState("");
+  const [createdShare, setCreatedShare] = useState<CreatedShare | null>(null);
+  const [fileShares, setFileShares] = useState<ShareSummary[]>([]);
+  const [shareBusy, setShareBusy] = useState(false);
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const uploadAbortRef = useRef<AbortController | null>(null);
+  const downloadAbortRef = useRef<AbortController | null>(null);
+
+  const refresh = useCallback(async (filter: FolderFilter) => {
+    try {
+      const [fileData, folderData, pendingData] = await Promise.all([
+        fetchFiles(filter),
+        fetchFolders(),
+        fetchPendingUploads().catch(() => [] as PendingUploadItem[]),
+      ]);
+      setFiles(fileData.files);
+      setPendingUploads(pendingData);
+      setSavedBytes(
+        Number.isFinite(fileData.savedBytes)
+          ? fileData.savedBytes
+          : Number.isFinite(fileData.usedBytes)
+            ? fileData.usedBytes
+            : 0,
+      );
+      setPendingBytes(
+        Number.isFinite(fileData.pendingBytes) ? fileData.pendingBytes : 0,
+      );
+      setQuotaBytes(
+        Number.isFinite(fileData.quotaBytes) ? fileData.quotaBytes : user.quotaBytes,
+      );
+      setMaxFileSize(
+        Number.isFinite(fileData.maxFileSize)
+          ? fileData.maxFileSize
+          : 2 * 1024 * 1024 * 1024,
+      );
+      setFolders(folderData);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load your files.");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refresh(selectedFolder);
+  }, [refresh, selectedFolder]);
+
+  async function handleCreateFolder() {
+    const name = window.prompt("New folder name:");
+    if (!name || !name.trim()) return;
+    setError(null);
+    setNotice(null);
+    try {
+      const created = await createFolder(name.trim());
+      setNotice(`Folder "${created.name}" created.`);
+      setSelectedFolder(created.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not create folder.");
+    }
+  }
+
+  async function handleRenameFolder(folder: FolderItem) {
+    const name = window.prompt("Rename folder:", folder.name);
+    if (!name || !name.trim() || name.trim() === folder.name) return;
+    setError(null);
+    setNotice(null);
+    try {
+      await renameFolder(folder.id, name.trim());
+      setNotice(`Renamed folder to "${name.trim()}".`);
+      await refresh(selectedFolder);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not rename folder.");
+    }
+  }
+
+  async function handleDeleteFolder(folder: FolderItem) {
+    const ok = window.confirm(
+      `Delete folder "${folder.name}"?\n\nYour files inside it will NOT be deleted — they will move to "No folder".`,
+    );
+    if (!ok) return;
+    setError(null);
+    setNotice(null);
+    try {
+      await deleteFolder(folder.id);
+      setNotice(`Deleted folder "${folder.name}". Files were moved to "No folder".`);
+      setSelectedFolder("all");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not delete folder.");
+    }
+  }
+
+  async function handleMoveFile(file: FileItem, targetValue: string) {
+    const folderId = targetValue === "" ? null : Number(targetValue);
+    setError(null);
+    setNotice(null);
+    setBusyId(file.id);
+    try {
+      await moveFile(file.id, folderId);
+      setNotice(`Moved "${file.name}".`);
+      await refresh(selectedFolder);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not move file.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleDeleteFile(file: FileItem) {
+    const ok = window.confirm(
+      `Delete "${file.name}" permanently?\n\nThis removes the file from BOTH Telegram channels and disables any share links.`,
+    );
+    if (!ok) return;
+    setError(null);
+    setNotice(null);
+    setBusyId(file.id);
+    try {
+      await deleteFile(file.id);
+      setNotice(`Deleted "${file.name}" from both Telegram channels.`);
+      await refresh(selectedFolder);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not delete file.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleDownloadFile(file: FileItem) {
+    if (download) return;
+    setError(null);
+    setNotice(null);
+    const controller = new AbortController();
+    downloadAbortRef.current = controller;
+
+    setDownload({
+      file,
+      downloadedBytes: 0,
+      totalBytes: file.size,
+      streamedToDisk: typeof (window as { showSaveFilePicker?: unknown }).showSaveFilePicker === "function",
+    });
+
+    try {
+      const result = await downloadFileWithProgress(file, {
+        signal: controller.signal,
+        onProgress: (info) => {
+          setDownload({
+            file,
+            downloadedBytes: info.downloadedBytes,
+            totalBytes: info.totalBytes,
+            streamedToDisk: info.streamedToDisk,
+          });
+        },
+      });
+      setNotice(
+        result.streamedToDisk
+          ? `Downloaded "${file.name}" directly to disk.`
+          : `Downloaded "${file.name}".`,
+      );
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        setNotice("Download canceled.");
+      } else {
+        setError(err instanceof Error ? err.message : "Could not download file.");
+      }
+    } finally {
+      downloadAbortRef.current = null;
+      setDownload(null);
+    }
+  }
+
+  async function openSharePanel(file: FileItem) {
+    setShareTarget(file);
+    setCreatedShare(null);
+    setError(null);
+    setShareBusy(true);
+    try {
+      const list = await fetchFileShares(file.id);
+      setFileShares(list);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load share links.");
+    } finally {
+      setShareBusy(false);
+    }
+  }
+
+  async function handleCreateShare() {
+    if (!shareTarget) return;
+    setShareBusy(true);
+    setError(null);
+    try {
+      const created = await createShareLink(shareTarget.id, {
+        expiresHours: Number(shareExpiresHours) || 24,
+        maxDownloads: shareMaxDownloads.trim() ? Number(shareMaxDownloads) : null,
+      });
+      setCreatedShare(created);
+      const list = await fetchFileShares(shareTarget.id);
+      setFileShares(list);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not create share link.");
+    } finally {
+      setShareBusy(false);
+    }
+  }
+
+  async function handleRevokeShare(prefix: string) {
+    if (!shareTarget) return;
+    setShareBusy(true);
+    setError(null);
+    try {
+      await revokeShareLink(shareTarget.id, prefix);
+      const list = await fetchFileShares(shareTarget.id);
+      setFileShares(list);
+      setNotice("Share link revoked.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not revoke share link.");
+    } finally {
+      setShareBusy(false);
+    }
+  }
+
+  async function handleFileSelect(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+
+    setError(null);
+    setNotice(null);
+
+    if (file.size <= 0) {
+      setError("Empty files cannot be uploaded.");
+      return;
+    }
+    if (file.size > maxFileSize) {
+      setError(`File is larger than the ${formatSize(maxFileSize)} limit.`);
+      return;
+    }
+
+    const controller = new AbortController();
+    uploadAbortRef.current = controller;
+    const targetFolderId = typeof selectedFolder === "number" ? selectedFolder : null;
+
+    setUpload({
+      file,
+      uploadId: "",
+      stage: "uploading",
+      uploadedBytes: 0,
+      tgUploadedBytes: 0,
+      totalBytes: file.size,
+    });
+
+    try {
+      await uploadFileResumable(file, {
+        folderId: targetFolderId,
+        signal: controller.signal,
+        onProgress: (info) => {
+          setUpload({
+            file,
+            uploadId: info.uploadId,
+            stage: info.stage,
+            uploadedBytes: info.uploadedBytes,
+            tgUploadedBytes: info.tgUploadedBytes,
+            totalBytes: info.totalBytes,
+          });
+        },
+      });
+      setNotice(`Uploaded "${file.name}" and saved a backup copy.`);
+      await refresh(selectedFolder);
+    } catch (err) {
+      if (controller.signal.aborted) {
+        setNotice("Upload canceled.");
+      } else {
+        setError(
+          err instanceof Error ? err.message : "Upload failed. Please try again.",
+        );
+      }
+      await refresh(selectedFolder);
+    } finally {
+      uploadAbortRef.current = null;
+      setUpload(null);
+    }
+  }
+
+  async function handleDiscardPending(item: PendingUploadItem) {
+    setError(null);
+    setNotice(null);
+    try {
+      await cancelUpload(item.id);
+      setNotice(`Removed incomplete upload "${item.name}". Quota freed.`);
+      await refresh(selectedFolder);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not discard upload.");
+    }
+  }
+
+  async function handleCancelUpload() {
+    const current = upload;
+    uploadAbortRef.current?.abort();
+    if (current?.uploadId && current.stage === "uploading") {
+      await cancelUpload(current.uploadId, current.file);
+    }
+    setUpload(null);
+    await refresh(selectedFolder);
+  }
+
+  const activeFolder =
+    typeof selectedFolder === "number"
+      ? folders.find((f) => f.id === selectedFolder) ?? null
+      : null;
+
+  const totalUsed = savedBytes + pendingBytes;
+  const quotaPct =
+    quotaBytes > 0 ? Math.min(100, (savedBytes / quotaBytes) * 100) : 0;
+  const pendingPct =
+    quotaBytes > 0 ? Math.min(100 - quotaPct, (pendingBytes / quotaBytes) * 100) : 0;
+
+  const serverUploadPct =
+    upload && upload.totalBytes > 0
+      ? Math.min(100, Math.round((upload.uploadedBytes / upload.totalBytes) * 100))
+      : 0;
+  const tgUploadPct =
+    upload && upload.totalBytes > 0
+      ? Math.min(100, Math.round((upload.tgUploadedBytes / upload.totalBytes) * 100))
+      : 0;
+
+  const downloadPct =
+    download && download.totalBytes > 0
+      ? Math.min(100, Math.round((download.downloadedBytes / download.totalBytes) * 100))
+      : 0;
+
+  return (
+    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
+      <header className="border-b border-slate-200 bg-white">
+        <div className="max-w-4xl mx-auto px-5 py-4 flex items-center justify-between gap-4">
+          <span className="font-semibold tracking-tight text-lg text-slate-950">
+            SkyLocker
+          </span>
+          <div className="flex items-center gap-3">
+            <span className="text-xs sm:text-sm text-slate-600 truncate max-w-[140px] sm:max-w-none">
+              {user.email}
+            </span>
+            <span className="hidden sm:inline-block rounded-full bg-slate-100 border border-slate-200 px-2.5 py-0.5 text-xs font-medium text-slate-700 capitalize">
+              {user.role}
+            </span>
+            {user.role === "owner" && onOpenAdmin ? (
+              <button
+                type="button"
+                onClick={onOpenAdmin}
+                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs sm:text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                Admin
+              </button>
+            ) : null}
+            <button
+              type="button"
+              onClick={() => void onLogout()}
+              disabled={loggingOut}
+              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs sm:text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60 cursor-pointer"
+            >
+              Log out
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="flex-1 max-w-4xl w-full mx-auto px-5 py-8 space-y-6">
+        <section className="rounded-xl border border-slate-200 bg-white p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-2 flex-1 min-w-0">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h1 className="text-lg font-semibold text-slate-950">
+                {activeFolder
+                  ? activeFolder.name
+                  : selectedFolder === "root"
+                    ? "No folder"
+                    : "All files"}
+              </h1>
+              <span className="text-xs text-slate-600">
+                {formatSize(savedBytes)} saved
+                {pendingBytes > 0 ? ` + ${formatSize(pendingBytes)} pending` : ""}
+                {" · "}
+                {formatSize(totalUsed)} / {formatSize(quotaBytes)}
+              </span>
+            </div>
+            <div className="h-2 w-full rounded-full bg-slate-100 overflow-hidden flex">
+              <div
+                className="h-full bg-sky-600 transition-all"
+                style={{ width: `${quotaPct}%` }}
+              />
+              {pendingBytes > 0 ? (
+                <div
+                  className="h-full bg-amber-400 transition-all"
+                  style={{ width: `${pendingPct}%` }}
+                />
+              ) : null}
+            </div>
+          </div>
+
+          <div className="shrink-0">
+            <input
+              ref={fileInputRef}
+              type="file"
+              className="sr-only"
+              onChange={(e) => void handleFileSelect(e)}
+              disabled={upload !== null}
+            />
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={upload !== null}
+              className="w-full sm:w-auto rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-60 transition-colors cursor-pointer"
+            >
+              Upload file
+            </button>
+          </div>
+        </section>
+
+        <section className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setSelectedFolder("all")}
+            className={`rounded-lg px-3 py-1.5 text-xs font-medium border transition-colors cursor-pointer ${
+              selectedFolder === "all"
+                ? "bg-slate-900 text-white border-slate-900"
+                : "bg-white text-slate-700 border-slate-300 hover:bg-slate-100"
+            }`}
+          >
+            All files
+          </button>
+          <button
+            type="button"
+            onClick={() => setSelectedFolder("root")}
+            className={`rounded-lg px-3 py-1.5 text-xs font-medium border transition-colors cursor-pointer ${
+              selectedFolder === "root"
+                ? "bg-slate-900 text-white border-slate-900"
+                : "bg-white text-slate-700 border-slate-300 hover:bg-slate-100"
+            }`}
+          >
+            No folder
+          </button>
+
+          {folders.map((folder) => (
+            <button
+              key={folder.id}
+              type="button"
+              onClick={() => setSelectedFolder(folder.id)}
+              className={`rounded-lg px-3 py-1.5 text-xs font-medium border transition-colors cursor-pointer ${
+                selectedFolder === folder.id
+                  ? "bg-slate-900 text-white border-slate-900"
+                  : "bg-white text-slate-700 border-slate-300 hover:bg-slate-100"
+              }`}
+            >
+              {folder.name} ({folder.fileCount})
+            </button>
+          ))}
+
+          <button
+            type="button"
+            onClick={() => void handleCreateFolder()}
+            className="rounded-lg px-3 py-1.5 text-xs font-medium border border-dashed border-slate-400 bg-white text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+          >
+            + New folder
+          </button>
+
+          {activeFolder ? (
+            <div className="ml-auto flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void handleRenameFolder(activeFolder)}
+                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                Rename folder
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleDeleteFolder(activeFolder)}
+                className="rounded-lg border border-red-200 bg-white px-2.5 py-1 text-xs font-medium text-red-700 hover:bg-red-50 cursor-pointer"
+              >
+                Delete folder
+              </button>
+            </div>
+          ) : null}
+        </section>
+
+        {upload ? (
+          <section className="rounded-xl border border-sky-200 bg-sky-50 p-4 space-y-2.5">
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-sky-950 truncate">
+                  {upload.file.name}
+                </p>
+                <p className="text-xs text-sky-800">
+                  {upload.stage === "uploading"
+                    ? `Step 1/2 — Uploading to server: ${formatSize(upload.uploadedBytes)} / ${formatSize(upload.totalBytes)} (${serverUploadPct}%)`
+                    : upload.stage === "hashing"
+                      ? "Step 2/2 — Computing SHA-256 checksum on server..."
+                      : upload.stage === "uploading_main"
+                        ? `Step 2/2 — Sending to Telegram: ${formatSize(upload.tgUploadedBytes)} / ${formatSize(upload.totalBytes)} (${tgUploadPct}%)`
+                        : upload.stage === "copying_backup"
+                          ? "Finalizing — Copying to backup channel..."
+                          : "Checking upload status..."}
+                </p>
+              </div>
+              {upload.stage === "uploading" ? (
+                <button
+                  type="button"
+                  onClick={() => void handleCancelUpload()}
+                  className="rounded-lg border border-sky-300 bg-white px-3 py-1 text-xs font-medium text-sky-900 hover:bg-sky-100 cursor-pointer"
+                >
+                  Cancel
+                </button>
+              ) : null}
+            </div>
+            <div className="h-2 w-full rounded-full bg-sky-100 overflow-hidden">
+              {upload.stage === "uploading" ? (
+                <div
+                  className="h-full bg-sky-600 transition-all"
+                  style={{ width: `${serverUploadPct}%` }}
+                />
+              ) : upload.stage === "uploading_main" ? (
+                <div
+                  className="h-full bg-emerald-600 transition-all"
+                  style={{ width: `${tgUploadPct}%` }}
+                />
+              ) : (
+                <div className="h-full w-1/3 bg-sky-500/70 animate-pulse" />
+              )}
+            </div>
+          </section>
+        ) : null}
+
+        {download ? (
+          <section className="rounded-xl border border-indigo-200 bg-indigo-50 p-4 space-y-2.5">
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-indigo-950 truncate">
+                  Downloading {download.file.name}
+                </p>
+                <p className="text-xs text-indigo-800">
+                  {formatSize(download.downloadedBytes)} / {formatSize(download.totalBytes)} ({downloadPct}%)
+                  {download.streamedToDisk
+                    ? " · streaming to disk"
+                    : " · browser downloads in memory"}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => downloadAbortRef.current?.abort()}
+                className="rounded-lg border border-indigo-300 bg-white px-3 py-1 text-xs font-medium text-indigo-900 hover:bg-indigo-100 cursor-pointer"
+              >
+                Cancel
+              </button>
+            </div>
+            <div className="h-2 w-full rounded-full bg-indigo-100 overflow-hidden">
+              <div
+                className="h-full bg-indigo-600 transition-all"
+                style={{ width: `${downloadPct}%` }}
+              />
+            </div>
+          </section>
+        ) : null}
+
+        {notice ? (
+          <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
+            {notice}
+          </div>
+        ) : null}
+
+        {!upload && pendingUploads.length > 0 ? (
+          <section className="rounded-xl border border-amber-200 bg-amber-50 p-4 space-y-2">
+            <p className="text-xs font-semibold text-amber-950">
+              Incomplete uploads ({pendingUploads.length})
+            </p>
+            <ul className="divide-y divide-amber-200/70">
+              {pendingUploads.map((item) => (
+                <li
+                  key={item.id}
+                  className="py-2 flex items-center justify-between gap-3 text-xs"
+                >
+                  <div className="min-w-0">
+                    <p className="font-medium text-amber-950 truncate">{item.name}</p>
+                    <p className="text-amber-800">
+                      {formatSize(item.receivedBytes)} / {formatSize(item.totalSize)} received
+                      {item.stage === "failed" ? ` · Failed${item.errorMessage ? `: ${item.errorMessage}` : ""}` : " · paused / incomplete"}
+                    </p>
+                  </div>
+                  {item.stage === "uploading" || item.stage === "failed" ? (
+                    <button
+                      type="button"
+                      onClick={() => void handleDiscardPending(item)}
+                      className="shrink-0 rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-xs font-medium text-amber-950 hover:bg-amber-100 cursor-pointer"
+                    >
+                      Discard
+                    </button>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
+
+        {error ? (
+          <div
+            role="alert"
+            className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
+          >
+            {error}
+          </div>
+        ) : null}
+
+        {shareTarget ? (
+          <section className="rounded-xl border border-slate-300 bg-white p-5 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-semibold text-slate-950">
+                  Share &ldquo;{shareTarget.name}&rdquo;
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Anyone with this link can download until it expires, reaches its limit, is revoked, or is reported.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShareTarget(null)}
+                className="rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-end gap-3">
+              <div className="space-y-1">
+                <label htmlFor="share-expiry" className="block text-xs font-medium text-slate-700">
+                  Expires in (hours)
+                </label>
+                <input
+                  id="share-expiry"
+                  type="number"
+                  min={1}
+                  max={720}
+                  value={shareExpiresHours}
+                  onChange={(e) => setShareExpiresHours(e.target.value)}
+                  className="w-28 rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm"
+                />
+              </div>
+              <div className="space-y-1">
+                <label htmlFor="share-limit" className="block text-xs font-medium text-slate-700">
+                  Max downloads (optional)
+                </label>
+                <input
+                  id="share-limit"
+                  type="number"
+                  min={1}
+                  placeholder="Unlimited"
+                  value={shareMaxDownloads}
+                  onChange={(e) => setShareMaxDownloads(e.target.value)}
+                  className="w-36 rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm"
+                />
+              </div>
+              <button
+                type="button"
+                disabled={shareBusy}
+                onClick={() => void handleCreateShare()}
+                className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60 cursor-pointer"
+              >
+                Create share link
+              </button>
+            </div>
+
+            {createdShare ? (
+              <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 space-y-1">
+                <p className="text-xs font-medium text-emerald-900">
+                  New share link (copy it now — it is stored hashed and won&rsquo;t be shown again):
+                </p>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    readOnly
+                    value={`${window.location.origin}${createdShare.urlPath}`}
+                    className="flex-1 rounded-md border border-emerald-300 bg-white px-2.5 py-1.5 text-xs font-mono text-slate-900"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard.writeText(
+                        `${window.location.origin}${createdShare.urlPath}`,
+                      );
+                      setNotice("Share link copied to clipboard.");
+                    }}
+                    className="rounded-md bg-emerald-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-800 cursor-pointer"
+                  >
+                    Copy
+                  </button>
+                </div>
+              </div>
+            ) : null}
+
+            {fileShares.length > 0 ? (
+              <div className="space-y-1.5 pt-2 border-t border-slate-100">
+                <p className="text-xs font-medium text-slate-700">Existing links</p>
+                <ul className="divide-y divide-slate-100 text-xs">
+                  {fileShares.map((s) => (
+                    <li key={s.id} className="py-2 flex items-center justify-between gap-3">
+                      <span className="text-slate-600">
+                        Link <code className="font-mono">{s.id.slice(0, 8)}...</code> ·{" "}
+                        {s.downloadCount}
+                        {s.maxDownloads !== null ? ` / ${s.maxDownloads}` : ""} downloads ·{" "}
+                        {s.revoked
+                          ? "Revoked"
+                          : s.expired
+                            ? "Expired"
+                            : `Expires ${new Date(s.expiresAt).toLocaleString()}`}
+                      </span>
+                      {!s.revoked && !s.expired ? (
+                        <button
+                          type="button"
+                          disabled={shareBusy}
+                          onClick={() => void handleRevokeShare(s.id)}
+                          className="rounded border border-red-200 px-2 py-0.5 text-red-700 hover:bg-red-50 cursor-pointer"
+                        >
+                          Revoke
+                        </button>
+                      ) : null}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+          </section>
+        ) : null}
+
+        <section className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+          {loading ? (
+            <div className="p-8 text-center text-sm text-slate-500">
+              Loading your files...
+            </div>
+          ) : files.length === 0 ? (
+            <div className="p-8 text-center space-y-1">
+              <p className="text-sm font-medium text-slate-800">
+                No files here yet
+              </p>
+              <p className="text-xs text-slate-500">
+                Click &ldquo;Upload file&rdquo; above to save a file (up to{" "}
+                {formatSize(maxFileSize)}).
+              </p>
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50 text-xs font-medium text-slate-600">
+                    <th className="px-4 py-3">Name</th>
+                    <th className="px-4 py-3 whitespace-nowrap">Size</th>
+                    <th className="px-4 py-3 whitespace-nowrap hidden md:table-cell">
+                      Uploaded
+                    </th>
+                    <th className="px-4 py-3 whitespace-nowrap">Folder</th>
+                    <th className="px-4 py-3 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-sm">
+                  {files.map((file) => (
+                    <tr key={file.id} className="hover:bg-slate-50">
+                      <td className="px-4 py-3 font-medium text-slate-900 max-w-[180px] sm:max-w-[260px] truncate">
+                        {file.name}
+                      </td>
+                      <td className="px-4 py-3 text-slate-600 whitespace-nowrap">
+                        {formatSize(file.size)}
+                      </td>
+                      <td className="px-4 py-3 text-slate-500 whitespace-nowrap hidden md:table-cell">
+                        {formatDate(file.createdAt)}
+                      </td>
+                      <td className="px-4 py-3 whitespace-nowrap">
+                        <select
+                          aria-label={`Folder for ${file.name}`}
+                          value={file.folderId === null ? "" : String(file.folderId)}
+                          disabled={busyId === file.id}
+                          onChange={(e) => void handleMoveFile(file, e.target.value)}
+                          className="rounded-md border border-slate-300 bg-white px-2 py-1 text-xs text-slate-700 disabled:opacity-60"
+                        >
+                          <option value="">No folder</option>
+                          {folders.map((folder) => (
+                            <option key={folder.id} value={String(folder.id)}>
+                              {folder.name}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      <td className="px-4 py-3 text-right whitespace-nowrap space-x-2">
+                        <button
+                          type="button"
+                          onClick={() => void openSharePanel(file)}
+                          className="inline-block rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-100 transition-colors cursor-pointer"
+                        >
+                          Share
+                        </button>
+                        <button
+                          type="button"
+                          disabled={download !== null}
+                          onClick={() => void handleDownloadFile(file)}
+                          className="inline-block rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-100 disabled:opacity-60 transition-colors cursor-pointer"
+                        >
+                          Download
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyId === file.id}
+                          onClick={() => void handleDeleteFile(file)}
+                          className="inline-block rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50 disabled:opacity-60 transition-colors cursor-pointer"
+                        >
+                          Delete
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      </main>
+
+      <footer className="border-t border-slate-200 bg-white">
+        <div className="max-w-4xl mx-auto px-5 py-4 text-xs text-slate-500">
+          SkyLocker uses the Telegram API and is not affiliated with Telegram.
+        </div>
+      </footer>
+    </div>
+  );
+}

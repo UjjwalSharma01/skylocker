@@ -1,0 +1,612 @@
+export interface UserProfile {
+  id: number;
+  email: string;
+  role: "owner" | "user";
+  quotaBytes: number;
+}
+
+async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(url, {
+    credentials: "same-origin",
+    headers: {
+      "Content-Type": "application/json",
+      ...(init?.headers ?? {}),
+    },
+    ...init,
+  });
+
+  const data = (await response.json().catch(() => ({}))) as {
+    error?: string;
+  } & T;
+
+  if (!response.ok) {
+    throw new Error(data.error || "Something went wrong. Please try again.");
+  }
+
+  return data;
+}
+
+export async function fetchCurrentUser(): Promise<UserProfile | null> {
+  const response = await fetch("/api/auth/me", {
+    credentials: "same-origin",
+  });
+  if (response.status === 401) {
+    return null;
+  }
+  if (!response.ok) {
+    throw new Error("Could not check login status.");
+  }
+  const data = (await response.json()) as { user: UserProfile };
+  return data.user;
+}
+
+export async function signUpWithInvite(input: {
+  email: string;
+  password: string;
+  inviteCode: string;
+}): Promise<UserProfile> {
+  const data = await requestJson<{ user: UserProfile }>("/api/auth/signup", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+  return data.user;
+}
+
+export async function logIn(input: {
+  email: string;
+  password: string;
+}): Promise<UserProfile> {
+  const data = await requestJson<{ user: UserProfile }>("/api/auth/login", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+  return data.user;
+}
+
+export async function logOut(): Promise<void> {
+  await requestJson<{ ok: boolean }>("/api/auth/logout", {
+    method: "POST",
+  });
+}
+
+export interface FileItem {
+  id: number;
+  folderId: number | null;
+  name: string;
+  size: number;
+  sha256: string | null;
+  status: string;
+  createdAt: number;
+}
+
+export interface FilesResponse {
+  files: FileItem[];
+  savedBytes: number;
+  pendingBytes: number;
+  usedBytes: number;
+  quotaBytes: number;
+  remainingBytes: number;
+  fileCount: number;
+  maxFileSize: number;
+}
+
+export interface FolderItem {
+  id: number;
+  name: string;
+  createdAt: number;
+  fileCount: number;
+}
+
+export async function fetchFolders(): Promise<FolderItem[]> {
+  const data = await requestJson<{ folders: FolderItem[] }>("/api/folders", {
+    method: "GET",
+  });
+  return data.folders;
+}
+
+export async function createFolder(name: string): Promise<FolderItem> {
+  const data = await requestJson<{ folder: FolderItem }>("/api/folders", {
+    method: "POST",
+    body: JSON.stringify({ name }),
+  });
+  return data.folder;
+}
+
+export async function renameFolder(id: number, name: string): Promise<void> {
+  await requestJson<{ ok: boolean }>(`/api/folders/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify({ name }),
+  });
+}
+
+export async function deleteFolder(id: number): Promise<void> {
+  await requestJson<{ ok: boolean }>(`/api/folders/${id}`, {
+    method: "DELETE",
+  });
+}
+
+export async function fetchFiles(folderFilter?: "all" | "root" | number): Promise<FilesResponse> {
+  const query =
+    folderFilter === "root"
+      ? "?folderId=root"
+      : typeof folderFilter === "number"
+        ? `?folderId=${folderFilter}`
+        : "";
+  return requestJson<FilesResponse>(`/api/files${query}`, {
+    method: "GET",
+  });
+}
+
+export async function moveFile(fileId: number, folderId: number | null): Promise<void> {
+  await requestJson<{ ok: boolean }>(`/api/files/${fileId}`, {
+    method: "PATCH",
+    body: JSON.stringify({ folderId }),
+  });
+}
+
+export async function deleteFile(fileId: number): Promise<void> {
+  await requestJson<{ ok: boolean }>(`/api/files/${fileId}`, {
+    method: "DELETE",
+  });
+}
+
+export type UploadStage =
+  | "uploading"
+  | "hashing"
+  | "uploading_main"
+  | "copying_backup"
+  | "saved"
+  | "failed";
+
+interface UploadStatusResponse {
+  uploadId: string;
+  fileId: number;
+  chunkSize: number;
+  receivedBytes: number;
+  stage: UploadStage;
+  tgUploadedBytes: number;
+  errorMessage: string | null;
+}
+
+const RESUME_KEY_PREFIX = "skylocker_upload_";
+
+function fileResumeKey(file: File): string {
+  return `${RESUME_KEY_PREFIX}${file.name}:${file.size}:${file.lastModified}`;
+}
+
+export async function uploadFileResumable(
+  file: File,
+  options: {
+    folderId?: number | null;
+    signal: AbortSignal;
+    onProgress: (info: {
+      stage: UploadStage;
+      uploadedBytes: number;
+      tgUploadedBytes: number;
+      totalBytes: number;
+      uploadId: string;
+    }) => void;
+  },
+): Promise<void> {
+  const resumeKey = fileResumeKey(file);
+  let uploadId = "";
+  let chunkSize = 4 * 1024 * 1024;
+  let offset = 0;
+  let stage: UploadStage = "uploading";
+
+  // Check if an earlier upload of this exact file can resume.
+  const savedId = localStorage.getItem(resumeKey);
+  if (savedId) {
+    try {
+      const status = await requestJson<UploadStatusResponse>(
+        `/api/uploads/${encodeURIComponent(savedId)}`,
+        { method: "GET", signal: options.signal },
+      );
+      if (status.stage === "saved") {
+        localStorage.removeItem(resumeKey);
+        return;
+      }
+      if (status.stage !== "failed") {
+        uploadId = status.uploadId;
+        chunkSize = status.chunkSize;
+        offset = status.receivedBytes;
+        stage = status.stage;
+      } else {
+        localStorage.removeItem(resumeKey);
+      }
+    } catch {
+      localStorage.removeItem(resumeKey);
+    }
+  }
+
+  if (!uploadId) {
+    const init = await requestJson<UploadStatusResponse>("/api/uploads/init", {
+      method: "POST",
+      signal: options.signal,
+      body: JSON.stringify({
+        name: file.name,
+        size: file.size,
+        folderId: options.folderId ?? null,
+      }),
+    });
+    uploadId = init.uploadId;
+    chunkSize = init.chunkSize;
+    offset = init.receivedBytes;
+    stage = init.stage;
+    localStorage.setItem(resumeKey, uploadId);
+  }
+
+  options.onProgress({
+    stage,
+    uploadedBytes: offset,
+    tgUploadedBytes: 0,
+    totalBytes: file.size,
+    uploadId,
+  });
+
+  // Phase A: Stream 4 MiB chunks from browser to server.
+  if (stage === "uploading") {
+    while (offset < file.size) {
+      const end = Math.min(offset + chunkSize, file.size);
+      const slice = file.slice(offset, end);
+
+      const response = await fetch(
+        `/api/uploads/${encodeURIComponent(uploadId)}/chunk?offset=${offset}`,
+        {
+          method: "PUT",
+          credentials: "same-origin",
+          signal: options.signal,
+          headers: {
+            "Content-Type": "application/octet-stream",
+          },
+          body: slice,
+        },
+      );
+
+      const data = (await response.json().catch(() => ({}))) as {
+        error?: string;
+        receivedBytes?: number;
+      };
+
+      if (!response.ok) {
+        throw new Error(
+          data.error || "Chunk upload failed. Select the file again to resume.",
+        );
+      }
+
+      offset = typeof data.receivedBytes === "number" ? data.receivedBytes : end;
+      options.onProgress({
+        stage: "uploading",
+        uploadedBytes: offset,
+        tgUploadedBytes: 0,
+        totalBytes: file.size,
+        uploadId,
+      });
+    }
+
+    // Kick off async Telegram upload (returns 202 immediately).
+    const completeData = await requestJson<{
+      uploadId?: string;
+      stage?: UploadStage;
+      file?: FileItem;
+    }>(`/api/uploads/${encodeURIComponent(uploadId)}/complete`, {
+      method: "POST",
+      signal: options.signal,
+    });
+    if (completeData.file || completeData.stage === "saved") {
+      localStorage.removeItem(resumeKey);
+      return;
+    }
+    if (!completeData.stage) {
+      localStorage.removeItem(resumeKey);
+      throw new Error(
+        "The backend server did not report an upload stage. Please restart the server and try again.",
+      );
+    }
+    stage = completeData.stage;
+  }
+
+  // Phase B: Poll REAL progress from Telegram's progressCallback until saved or failed.
+  while (true) {
+    if (options.signal.aborted) {
+      throw new DOMException("Upload aborted", "AbortError");
+    }
+
+    const status = await requestJson<UploadStatusResponse>(
+      `/api/uploads/${encodeURIComponent(uploadId)}`,
+      { method: "GET", signal: options.signal },
+    );
+
+    if (!status.stage) {
+      localStorage.removeItem(resumeKey);
+      throw new Error(
+        "Backend server is out of date. Please restart it (Ctrl+C, then npm.cmd start).",
+      );
+    }
+
+    options.onProgress({
+      stage: status.stage,
+      uploadedBytes: file.size,
+      tgUploadedBytes: Number(status.tgUploadedBytes) || 0,
+      totalBytes: file.size,
+      uploadId,
+    });
+
+    if (status.stage === "saved") {
+      localStorage.removeItem(resumeKey);
+      return;
+    }
+    if (status.stage === "failed") {
+      localStorage.removeItem(resumeKey);
+      throw new Error(status.errorMessage || "Upload to Telegram failed.");
+    }
+
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(resolve, 500);
+      options.signal.addEventListener(
+        "abort",
+        () => {
+          clearTimeout(timer);
+          reject(new DOMException("Upload aborted", "AbortError"));
+        },
+        { once: true },
+      );
+    });
+  }
+}
+
+export interface PendingUploadItem {
+  id: string;
+  fileId: number;
+  name: string;
+  totalSize: number;
+  receivedBytes: number;
+  stage: UploadStage;
+  tgUploadedBytes: number;
+  errorMessage: string | null;
+  expiresAt: number;
+}
+
+export async function fetchPendingUploads(): Promise<PendingUploadItem[]> {
+  const data = await requestJson<{ uploads: PendingUploadItem[] }>("/api/uploads", {
+    method: "GET",
+  });
+  return data.uploads;
+}
+
+export async function cancelUpload(uploadId: string, file?: File): Promise<void> {
+  if (file) {
+    localStorage.removeItem(fileResumeKey(file));
+  }
+  await fetch(`/api/uploads/${encodeURIComponent(uploadId)}`, {
+    method: "DELETE",
+    credentials: "same-origin",
+  }).catch(() => {});
+}
+
+interface SavePickerWindow extends Window {
+  showSaveFilePicker?: (options?: {
+    suggestedName?: string;
+  }) => Promise<{
+    createWritable: () => Promise<{
+      write: (chunk: Uint8Array) => Promise<void>;
+      close: () => Promise<void>;
+      abort: () => Promise<void>;
+    }>;
+  }>;
+}
+
+export async function downloadFileWithProgress(
+  file: FileItem,
+  options: {
+    signal: AbortSignal;
+    onProgress: (info: {
+      downloadedBytes: number;
+      totalBytes: number;
+      streamedToDisk: boolean;
+    }) => void;
+  },
+): Promise<{ streamedToDisk: boolean }> {
+  const win = window as SavePickerWindow;
+  const canStreamToDisk = typeof win.showSaveFilePicker === "function";
+
+  let writable: {
+    write: (chunk: Uint8Array) => Promise<void>;
+    close: () => Promise<void>;
+    abort: () => Promise<void>;
+  } | null = null;
+
+  if (canStreamToDisk) {
+    const handle = await win.showSaveFilePicker!({ suggestedName: file.name });
+    writable = await handle.createWritable();
+  }
+
+  try {
+    const response = await fetch(`/api/files/${file.id}/download`, {
+      method: "GET",
+      credentials: "same-origin",
+      signal: options.signal,
+    });
+
+    if (!response.ok) {
+      const errData = (await response.json().catch(() => ({}))) as { error?: string };
+      throw new Error(errData.error || "Could not download file.");
+    }
+
+    const totalHeader = Number(response.headers.get("content-length"));
+    const totalBytes =
+      Number.isFinite(totalHeader) && totalHeader > 0 ? totalHeader : file.size;
+
+    const reader = response.body?.getReader();
+    if (!reader) {
+      throw new Error("Streaming downloads are not supported by this browser.");
+    }
+
+    const memoryChunks: Uint8Array[] = [];
+    let downloadedBytes = 0;
+    options.onProgress({ downloadedBytes: 0, totalBytes, streamedToDisk: canStreamToDisk });
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        if (writable) {
+          await writable.write(value);
+        } else {
+          memoryChunks.push(value);
+        }
+        downloadedBytes += value.byteLength;
+        options.onProgress({
+          downloadedBytes,
+          totalBytes,
+          streamedToDisk: canStreamToDisk,
+        });
+      }
+    }
+
+    if (writable) {
+      await writable.close();
+      writable = null;
+    } else {
+      const blob = new Blob(memoryChunks as BlobPart[]);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = file.name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    return { streamedToDisk: canStreamToDisk };
+  } catch (err) {
+    if (writable) {
+      await writable.abort().catch(() => {});
+    }
+    throw err;
+  }
+}
+
+export interface CreatedShare {
+  token: string;
+  urlPath: string;
+  fileId: number;
+  fileName: string;
+  expiresAt: number;
+  maxDownloads: number | null;
+}
+
+export interface ShareSummary {
+  id: string;
+  expiresAt: number;
+  maxDownloads: number | null;
+  downloadCount: number;
+  revoked: boolean;
+  expired: boolean;
+  createdAt: number;
+}
+
+export async function createShareLink(
+  fileId: number,
+  input: { expiresHours: number; maxDownloads: number | null },
+): Promise<CreatedShare> {
+  const data = await requestJson<{ share: CreatedShare }>(`/api/files/${fileId}/shares`, {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+  return data.share;
+}
+
+export async function fetchFileShares(fileId: number): Promise<ShareSummary[]> {
+  const data = await requestJson<{ shares: ShareSummary[] }>(`/api/files/${fileId}/shares`, {
+    method: "GET",
+  });
+  return data.shares;
+}
+
+export async function revokeShareLink(fileId: number, prefix: string): Promise<void> {
+  await requestJson<{ ok: boolean }>(
+    `/api/files/${fileId}/shares/${encodeURIComponent(prefix)}`,
+    { method: "DELETE" },
+  );
+}
+
+export interface PublicShareInfo {
+  name: string;
+  size: number;
+  expiresAt: number;
+  maxDownloads: number | null;
+  downloadCount: number;
+}
+
+export async function fetchPublicShare(token: string): Promise<PublicShareInfo> {
+  const data = await requestJson<{ file: PublicShareInfo }>(
+    `/api/shares/${encodeURIComponent(token)}`,
+    { method: "GET" },
+  );
+  return data.file;
+}
+
+export async function reportShareLink(token: string, reason: string): Promise<string> {
+  const data = await requestJson<{ ok: boolean; message: string }>(
+    `/api/shares/${encodeURIComponent(token)}/report`,
+    {
+      method: "POST",
+      body: JSON.stringify({ reason }),
+    },
+  );
+  return data.message;
+}
+
+export interface AdminUser {
+  id: number;
+  email: string;
+  role: "owner" | "user";
+  quotaBytes: number;
+  blocked: number;
+  createdAt: number;
+  usedBytes: number;
+  fileCount: number;
+}
+
+export interface AdminFile {
+  id: number;
+  name: string;
+  size: number;
+  status: string;
+  createdAt: number;
+  ownerEmail: string;
+}
+
+export interface AdminReport {
+  id: number;
+  reason: string;
+  createdAt: number;
+  fileId: number;
+  fileName: string;
+  ownerEmail: string;
+}
+
+export interface AdminOverview {
+  users: AdminUser[];
+  files: AdminFile[];
+  reports: AdminReport[];
+}
+
+export async function fetchAdminOverview(): Promise<AdminOverview> {
+  return requestJson<AdminOverview>("/api/admin/overview", { method: "GET" });
+}
+
+export async function setUserBlocked(userId: number, blocked: boolean): Promise<void> {
+  await requestJson<{ ok: boolean }>(`/api/admin/users/${userId}/block`, {
+    method: "PATCH",
+    body: JSON.stringify({ blocked }),
+  });
+}
+
+export async function adminDeleteFile(fileId: number): Promise<void> {
+  await requestJson<{ ok: boolean }>(`/api/admin/files/${fileId}`, {
+    method: "DELETE",
+  });
+}
