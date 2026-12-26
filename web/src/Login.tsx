@@ -876,24 +876,19 @@ export default function Login({
             </section>
           )}
 
-          {!CLOUD_ENABLED && storageMode === "telegram" ? (
-            <button
-              type="button"
-              onClick={() => switchStorageMode("cloud")}
-              className="w-full rounded-[14px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)]/80 hover:border-[#3A3A3A] px-4 py-3 text-left transition-colors cursor-pointer space-y-1"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-[var(--color-ink)]">
-                  Email & share links
-                </span>
-                <span className="shrink-0 rounded-full border border-[#FFB020]/30 bg-[#FFB020]/10 px-2 py-0.5 text-[10px] font-medium text-[#FFD59A]">
-                  Under development
-                </span>
-              </div>
-              <p className="text-[11px] text-[var(--color-muted)] leading-relaxed">
-                Free cloud storage with shareable links in a Google Drive–style UI, backed by Telegram — paused for server costs. Tap to see details or support via UPI.
-              </p>
-            </button>
+          {storageMode === "telegram" ? (
+            <p className="text-center text-xs text-[var(--color-muted)] leading-relaxed">
+              Built on the official Telegram API and open source on{" "}
+              <a
+                href={GITHUB_REPO_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-medium text-[#3B82F6] hover:text-[#60A5FA] underline underline-offset-2 transition-colors"
+              >
+                GitHub
+              </a>
+              {" "}— inspect the code anytime.
+            </p>
           ) : null}
 
           <p className="text-center text-xs text-[var(--color-muted)]">
