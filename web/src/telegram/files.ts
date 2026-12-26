@@ -1,3 +1,4 @@
+import { Buffer as TgBuffer } from "buffer";
 import { Api, helpers } from "teleproto";
 import { getActiveClient, withFloodWaitCountdown } from "./client.ts";
 import { E2EE_TAG, decryptBytesInBrowser, encryptFileInBrowser } from "./e2ee.ts";
@@ -5,8 +6,35 @@ import { E2EE_TAG, decryptBytesInBrowser, encryptFileInBrowser } from "./e2ee.ts
 export const SKYLOCKER_TAG = "#skylocker";
 const FOLDER_PREFIX = "#slfolder:";
 const NAME_PREFIX = "#slname:";
+const LOCAL_META_KEY = "skylocker_tg_meta";
 const BIG_FILE_THRESHOLD = 10 * 1024 * 1024; // 10 MiB
 const UPLOAD_PART_SIZE = 512 * 1024; // 512 KiB (valid MTProto part size)
+
+interface LocalFileMeta {
+  folder?: string | null;
+  name?: string | null;
+}
+
+function loadLocalMetaMap(): Record<string, LocalFileMeta> {
+  try {
+    const raw = localStorage.getItem(LOCAL_META_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? (parsed as Record<string, LocalFileMeta>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveLocalMeta(msgId: number, patch: LocalFileMeta): void {
+  try {
+    const map = loadLocalMetaMap();
+    map[String(msgId)] = { ...(map[String(msgId)] ?? {}), ...patch };
+    localStorage.setItem(LOCAL_META_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage errors
+  }
+}
 
 export interface SavedFileItem {
   id: number;
@@ -104,11 +132,15 @@ export async function listSavedFiles(
 
       const doc = msg.media.document;
       const encrypted = text.includes(E2EE_TAG);
-      const { folder, customName } = parseCaptionMeta(text);
+      const { folder: capFolder, customName: capName } = parseCaptionMeta(text);
+      const localMap = loadLocalMetaMap();
+      const localMeta = localMap[String(msg.id)];
       const rawName = getDocumentFileName(doc, msg.id);
+      const folder = localMeta && "folder" in localMeta ? (localMeta.folder ?? null) : capFolder;
+      const name = localMeta && localMeta.name ? localMeta.name : (capName ?? rawName);
       items.push({
         id: msg.id,
-        name: customName ?? rawName,
+        name,
         size: Number(doc.size.toString()),
         date: msg.date * 1000,
         caption: text,
@@ -122,21 +154,34 @@ export async function listSavedFiles(
 }
 
 /**
- * Updates folder and/or display name of a Saved Messages file via EditMessage.
- * Instant metadata edit — never re-uploads file bytes.
+ * Updates folder and/or display name of a Saved Messages file.
+ * Tries Telegram EditMessage first (syncs across devices); if Telegram refuses
+ * editing that message (e.g. MESSAGE_ID_INVALID), saves cleanly in localStorage
+ * so drag-and-drop and rename always work.
  */
 export async function updateSavedFileMeta(
   item: SavedFileItem,
   patch: { folder?: string | null; name?: string | null },
   onFloodWait?: (secondsLeft: number) => void,
-): Promise<{ folder: string | null; name: string }> {
+): Promise<{ folder: string | null; name: string; syncedToTelegram: boolean }> {
   const client = getActiveClient();
   if (!client) throw new Error("Not signed in to Telegram.");
 
+  const localMap = loadLocalMetaMap();
+  const localCurrent = localMap[String(item.id)] ?? {};
   const currentMeta = parseCaptionMeta(item.caption);
-  const nextFolder = patch.folder !== undefined ? (patch.folder?.trim() || null) : currentMeta.folder;
+
+  const nextFolder =
+    patch.folder !== undefined
+      ? patch.folder?.trim() || null
+      : "folder" in localCurrent
+        ? localCurrent.folder ?? null
+        : currentMeta.folder;
+
   const nextCustomName =
-    patch.name !== undefined ? (patch.name?.trim() || null) : currentMeta.customName;
+    patch.name !== undefined
+      ? patch.name?.trim() || null
+      : localCurrent.name ?? currentMeta.customName;
 
   const nextCaption = buildCaption({
     encrypted: item.encrypted,
@@ -144,44 +189,41 @@ export async function updateSavedFileMeta(
     customName: nextCustomName,
   });
 
-  await withFloodWaitCountdown(onFloodWait, undefined, async () => {
-    await client.invoke(
-      new Api.messages.EditMessage({
-        peer: new Api.InputPeerSelf(),
-        id: item.id,
-        message: nextCaption,
-      }),
-    );
+  // Always update local metadata map so UI stays 100% consistent immediately.
+  saveLocalMeta(item.id, {
+    ...(patch.folder !== undefined ? { folder: nextFolder } : {}),
+    ...(patch.name !== undefined ? { name: nextCustomName } : {}),
   });
+
+  let syncedToTelegram = false;
+  try {
+    await withFloodWaitCountdown(onFloodWait, undefined, async () => {
+      await client.editMessage("me", {
+        message: item.id,
+        text: nextCaption,
+      });
+    });
+    syncedToTelegram = true;
+  } catch {
+    // Some Saved Messages items (older/forwarded/system) reject EditMessage;
+    // local metadata already saved cleanly above.
+    syncedToTelegram = false;
+  }
 
   return {
     folder: nextFolder,
     name: nextCustomName ?? item.name,
+    syncedToTelegram,
   };
 }
 
 /**
- * teleproto's TL Writer.bytes() calls value.copy(target, offset), which exists
- * on Node Buffers but not plain browser Uint8Arrays. Attach a tiny .copy() shim
- * so SaveFilePart / SaveBigFilePart work cleanly in every browser.
+ * teleproto's fieldCodec.ts checks Buffer.isBuffer(value) and Writer.bytes()
+ * calls value.copy(target, offset). Use teleproto's own bundled `buffer`
+ * package so uploads work for EVERY file type and size in every browser.
  */
-function toTlBytes(arrayBuf: ArrayBuffer): Uint8Array {
-  const u8 = new Uint8Array(arrayBuf) as Uint8Array & {
-    copy?: (
-      target: Uint8Array,
-      targetStart?: number,
-      start?: number,
-      end?: number,
-    ) => number;
-  };
-  if (typeof u8.copy !== "function") {
-    u8.copy = (target, targetStart = 0, start = 0, end = u8.length) => {
-      const slice = u8.subarray(start, end);
-      target.set(slice, targetStart);
-      return slice.length;
-    };
-  }
-  return u8;
+function toTlBytes(arrayBuf: ArrayBuffer): TgBuffer {
+  return TgBuffer.from(arrayBuf);
 }
 
 const MIME_BY_EXT: Record<string, string> = {

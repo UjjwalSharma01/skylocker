@@ -306,6 +306,16 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
       return;
     }
 
+    const TWO_GB = 2 * 1024 * 1024 * 1024;
+    const FOUR_GB = 4 * 1024 * 1024 * 1024;
+    if (file.size > FOUR_GB) {
+      setError("Upload up to 2 GB at once (4 GB with Telegram Premium).");
+      return;
+    }
+    if (file.size > TWO_GB) {
+      setNotice("This file is over 2 GB — Telegram allows up to 2 GB (4 GB with Telegram Premium).");
+    }
+
     const controller = new AbortController();
     transferAbortRef.current = controller;
     const startedAt = Date.now();
