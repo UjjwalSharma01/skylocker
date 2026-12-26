@@ -36,6 +36,8 @@ We saw this meme floating around on X. **So we took it literally and built a who
   <img src="docs/tg-meme.png" alt="Parody tweet meme joking about Telegram being free storage" width="520" />
   <br />
   
+  <p align="center"><sub><a href="https://x.com/telegram/status/2136470771820093480">Source: the post on X</a></sub></p>
+  
 </div>
 
 <br />
