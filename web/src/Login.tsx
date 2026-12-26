@@ -1,8 +1,8 @@
 import { useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent } from "react";
 import { RollText } from "./ui/RollText";
+import { LoadingDots } from "./ui/LoadingDots";
 
-type StorageMode = "cloud" | "telegram";
-type AuthTab = "login" | "signup";
+type StorageMode = "telegram" | "cloud";
 type PromptKind = "phone" | "code" | "password" | "email" | "emailCode";
 
 interface LoginProps {
@@ -71,30 +71,30 @@ export default function Login({
   onCloudSignup,
   onResumeTelegram,
   onTelegramSignedIn,
-  initialStorageMode = "cloud",
+  initialStorageMode = "telegram",
 }: LoginProps) {
   const hasBundled =
     Number(import.meta.env.VITE_API_ID) > 0 &&
     Boolean(import.meta.env.VITE_API_HASH?.trim());
 
   const [storageMode, setStorageMode] = useState<StorageMode>(initialStorageMode);
-  const [cloudTab, setCloudTab] = useState<AuthTab>("login");
 
-  // Cloud form state
+  // Unified Cloud form state (Sign in up front; invite code expands for new users)
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [inviteCode, setInviteCode] = useState("");
+  const [isNewUser, setIsNewUser] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
 
-  // Telegram form state
-  const [useCustomCreds, setUseCustomCreds] = useState(!hasBundled);
+  // Telegram form state — API ID/Hash sits cleanly below as a collapsible option
+  const [showApiCreds, setShowApiCreds] = useState(false);
   const [apiId, setApiId] = useState("");
   const [apiHash, setApiHash] = useState("");
   const [showApiHash, setShowApiHash] = useState(false);
   const [staySignedIn, setStaySignedIn] = useState(true);
   const [resumingTg, setResumingTg] = useState(false);
 
-  // Telegram multi-step prompt state
+  // Telegram multi-step prompt state (stays inside the same card)
   const [promptKind, setPromptKind] = useState<PromptKind | null>(null);
   const [promptHint, setPromptHint] = useState("");
   const [promptValue, setPromptValue] = useState("");
@@ -124,20 +124,19 @@ export default function Login({
     }
   }
 
-  function switchCloudTab(next: AuthTab) {
-    setCloudTab(next);
-    setError(null);
-  }
-
   async function handleCloudSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setError(null);
+    if (isNewUser && !inviteCode.trim()) {
+      showError("Enter your invite code to create a new account.");
+      return;
+    }
     setSubmitting(true);
     try {
-      if (cloudTab === "login") {
-        await onCloudLogin(email, password);
+      if (isNewUser) {
+        await onCloudSignup(email, password, inviteCode.trim());
       } else {
-        await onCloudSignup(email, password, inviteCode);
+        await onCloudLogin(email, password);
       }
       setPassword("");
       setInviteCode("");
@@ -221,19 +220,23 @@ export default function Login({
     e.preventDefault();
     setError(null);
 
+    const useCustom = showApiCreds || !hasBundled;
     let chosenApiId = Number(import.meta.env.VITE_API_ID);
     let chosenApiHash = (import.meta.env.VITE_API_HASH ?? "").trim();
 
-    if (useCustomCreds) {
-      chosenApiId = Number(apiId.trim());
-      chosenApiHash = apiHash.trim();
-      if (!Number.isInteger(chosenApiId) || chosenApiId <= 0 || !chosenApiHash) {
-        showError("Enter a valid numeric API ID and API Hash from my.telegram.org.");
+    if (useCustom) {
+      if (!apiId.trim() || !apiHash.trim()) {
+        setShowApiCreds(true);
+        showError("Enter your API ID and API Hash below (free from my.telegram.org) to connect.");
         return;
       }
-    } else if (!Number.isInteger(chosenApiId) || chosenApiId <= 0 || !chosenApiHash) {
-      showError("Enter your own Telegram API ID and API Hash from my.telegram.org.");
-      return;
+      chosenApiId = Number(apiId.trim());
+      chosenApiHash = apiHash.trim();
+      if (!Number.isInteger(chosenApiId) || chosenApiId <= 0) {
+        setShowApiCreds(true);
+        showError("Enter a valid numeric API ID from my.telegram.org.");
+        return;
+      }
     }
 
     setSubmitting(true);
@@ -243,7 +246,7 @@ export default function Login({
         apiId: chosenApiId,
         apiHash: chosenApiHash,
         staySignedIn,
-        saveCustomCreds: useCustomCreds,
+        saveCustomCreds: useCustom,
         callbacks: {
           phoneNumber: () =>
             ask("phone", "Include country code, e.g. +919876543210 or +15551234567"),
@@ -338,7 +341,7 @@ export default function Login({
             In your locker.
           </h1>
           <p className="text-sm sm:text-base text-[#F2F2F2]/85 max-w-md leading-relaxed">
-            Use an invite account, or connect your own Telegram straight from this browser.
+            Connect your own Telegram straight from this browser, or use an invite-only Cloud account.
           </p>
         </div>
 
@@ -364,7 +367,7 @@ export default function Login({
       {/* Right split: dark form panel */}
       <main className="flex flex-col justify-center items-center px-5 py-10 sm:px-10 lg:px-14">
         <div className="w-full max-w-[440px] space-y-6">
-          {/* Storage mode sliding pill switch */}
+          {/* Storage mode sliding pill switch — Your own Telegram first (default) */}
           <div
             role="tablist"
             aria-label="Storage mode"
@@ -374,170 +377,38 @@ export default function Login({
               aria-hidden="true"
               className="absolute top-1 bottom-1 left-1 w-[calc(50%-0.25rem)] rounded-[12px] bg-[#0A66F5] transition-transform duration-300 ease-out"
               style={{
-                transform: storageMode === "telegram" ? "translateX(100%)" : "translateX(0%)",
+                transform: storageMode === "cloud" ? "translateX(100%)" : "translateX(0%)",
               }}
             />
-            <button
-              type="button"
-              role="tab"
-              aria-selected={storageMode === "cloud"}
-              onClick={() => switchStorageMode("cloud")}
-              className={`relative z-10 rounded-[12px] py-2.5 text-sm font-medium transition-colors cursor-pointer ${
-                storageMode === "cloud" ? "text-[#F2F2F2]" : "text-[var(--color-muted)] hover:text-[var(--color-ink)]"
-              }`}
-            >
-              SkyLocker Cloud
-            </button>
             <button
               type="button"
               role="tab"
               aria-selected={storageMode === "telegram"}
               onClick={() => switchStorageMode("telegram")}
               className={`relative z-10 rounded-[12px] py-2.5 text-sm font-medium transition-colors cursor-pointer ${
-                storageMode === "telegram" ? "text-[#F2F2F2]" : "text-[var(--color-muted)] hover:text-[var(--color-ink)]"
+                storageMode === "telegram"
+                  ? "text-[#F2F2F2]"
+                  : "text-[var(--color-muted)] hover:text-[var(--color-ink)]"
               }`}
             >
               Your own Telegram
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={storageMode === "cloud"}
+              onClick={() => switchStorageMode("cloud")}
+              className={`relative z-10 rounded-[12px] py-2.5 text-sm font-medium transition-colors cursor-pointer ${
+                storageMode === "cloud"
+                  ? "text-[#F2F2F2]"
+                  : "text-[var(--color-muted)] hover:text-[var(--color-ink)]"
+              }`}
+            >
+              SkyLocker Cloud
+            </button>
           </div>
 
-          {storageMode === "cloud" ? (
-            <section className="space-y-5 sl-slide-in" key="cloud-panel">
-              {/* Sub switch: Sign in | Use invite */}
-              <div
-                role="tablist"
-                aria-label="Account access"
-                className="relative grid grid-cols-2 rounded-[14px] bg-[var(--color-panel)] border border-[var(--color-border-subtle)] p-1"
-              >
-                <span
-                  aria-hidden="true"
-                  className="absolute top-1 bottom-1 left-1 w-[calc(50%-0.25rem)] rounded-[10px] bg-[#2A2A2A] transition-transform duration-250 ease-out"
-                  style={{
-                    transform: cloudTab === "signup" ? "translateX(100%)" : "translateX(0%)",
-                  }}
-                />
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={cloudTab === "login"}
-                  onClick={() => switchCloudTab("login")}
-                  className={`relative z-10 rounded-[10px] py-2 text-sm font-medium transition-colors cursor-pointer ${
-                    cloudTab === "login" ? "text-[#F2F2F2]" : "text-[var(--color-muted)] hover:text-[var(--color-ink)]"
-                  }`}
-                >
-                  Sign in
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={cloudTab === "signup"}
-                  onClick={() => switchCloudTab("signup")}
-                  className={`relative z-10 rounded-[10px] py-2 text-sm font-medium transition-colors cursor-pointer ${
-                    cloudTab === "signup" ? "text-[#F2F2F2]" : "text-[var(--color-muted)] hover:text-[var(--color-ink)]"
-                  }`}
-                >
-                  Use invite
-                </button>
-              </div>
-
-              <form onSubmit={(e) => void handleCloudSubmit(e)} className="space-y-4">
-                <div className="space-y-1.5">
-                  <label htmlFor="sl-email" className="block text-sm font-medium text-[var(--color-ink)]">
-                    Email
-                  </label>
-                  <input
-                    id="sl-email"
-                    name="email"
-                    type="email"
-                    required
-                    autoComplete="email"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="you@example.com"
-                    className="w-full rounded-[14px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] px-4 py-3 text-base text-[var(--color-ink)] placeholder:text-[var(--color-muted)]/70 focus:border-[#0A66F5] focus:outline-none transition-colors"
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <label htmlFor="sl-password" className="block text-sm font-medium text-[var(--color-ink)]">
-                    Password
-                  </label>
-                  <div className="relative">
-                    <input
-                      id="sl-password"
-                      name="password"
-                      type={showPassword ? "text" : "password"}
-                      required
-                      minLength={cloudTab === "signup" ? 10 : 1}
-                      autoComplete={cloudTab === "signup" ? "new-password" : "current-password"}
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder={cloudTab === "signup" ? "At least 10 characters" : "Your password"}
-                      className="w-full rounded-[14px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] pl-4 pr-12 py-3 text-base text-[var(--color-ink)] placeholder:text-[var(--color-muted)]/70 focus:border-[#0A66F5] focus:outline-none transition-colors"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword((v) => !v)}
-                      aria-label={showPassword ? "Hide password" : "Show password"}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-[var(--color-muted)] hover:text-[var(--color-ink)] cursor-pointer"
-                    >
-                      <EyeIcon open={showPassword} />
-                    </button>
-                  </div>
-                </div>
-
-                {cloudTab === "signup" ? (
-                  <>
-                    <div className="space-y-1.5">
-                      <label htmlFor="sl-invite" className="block text-sm font-medium text-[var(--color-ink)]">
-                        Invite code
-                      </label>
-                      <input
-                        id="sl-invite"
-                        name="inviteCode"
-                        type="text"
-                        required
-                        autoComplete="off"
-                        value={inviteCode}
-                        onChange={(e) => setInviteCode(e.target.value)}
-                        placeholder="Paste your one-time invite code"
-                        className="w-full rounded-[14px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] px-4 py-3 text-sm font-mono text-[var(--color-ink)] placeholder:text-[var(--color-muted)]/70 focus:border-[#0A66F5] focus:outline-none transition-colors"
-                      />
-                    </div>
-                  </>
-                ) : null}
-
-                <div className="rounded-[14px] border border-[#FFB020]/30 bg-[#FFB020]/10 px-4 py-3 text-xs text-[#FFD59A] leading-relaxed">
-                  <strong>Privacy notice:</strong> Cloud files are encrypted before Telegram,
-                  and the server holds the key so the site owner can access them.
-                </div>
-
-                {error ? (
-                  <div
-                    key={errorKey}
-                    role="alert"
-                    className="sl-shake rounded-[14px] border border-[#FF5C5C]/40 bg-[#FF5C5C]/10 px-4 py-3 text-sm text-[#FF9B9B]"
-                  >
-                    {error}
-                  </div>
-                ) : null}
-
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="w-full rounded-[14px] bg-[#F2F2F2] text-[#0B0B0B] px-5 py-3.5 text-base font-medium hover:bg-[#CFC6FF] disabled:opacity-60 transition-colors cursor-pointer"
-                >
-                  <RollText>
-                    {submitting
-                      ? "Opening locker..."
-                      : cloudTab === "login"
-                        ? "Sign in"
-                        : "Create account"}
-                  </RollText>
-                </button>
-              </form>
-            </section>
-          ) : (
+          {storageMode === "telegram" ? (
             <section className="space-y-5 sl-slide-in" key="telegram-panel">
               <div className="rounded-[14px] border border-[#0A66F5]/35 bg-[#0A66F5]/10 px-4 py-3 text-xs text-[#F2F2F2]/90 leading-relaxed space-y-1">
                 <p className="font-semibold text-[#CFC6FF]">
@@ -550,18 +421,22 @@ export default function Login({
               </div>
 
               {resumingTg ? (
-                <p className="text-sm text-[var(--color-muted)] text-center py-6">
-                  Checking saved session...
-                </p>
+                <div className="flex items-center justify-center gap-3 py-8 text-sm text-[var(--color-muted)]">
+                  <span>Checking saved session</span>
+                  <LoadingDots label="Checking saved session" className="text-[#0A66F5]" />
+                </div>
               ) : promptKind ? (
                 <form
                   key={promptKind}
                   onSubmit={submitPrompt}
                   className="space-y-4 sl-slide-in"
                 >
-                  {/* Step indicator */}
+                  {/* Step indicator inside same card */}
                   {tgStepIndex > 0 ? (
-                    <div className="flex items-center gap-2 text-xs text-[var(--color-muted)]" aria-label={`Step ${tgStepIndex} of 3`}>
+                    <div
+                      className="flex items-center gap-2 text-xs text-[var(--color-muted)]"
+                      aria-label={`Step ${tgStepIndex} of 3`}
+                    >
                       {[1, 2, 3].map((step) => (
                         <span
                           key={step}
@@ -667,75 +542,6 @@ export default function Login({
                 </form>
               ) : (
                 <form onSubmit={(e) => void startTelegramLogin(e)} className="space-y-4">
-                  {hasBundled ? (
-                    <label className="flex items-center gap-2.5 text-xs text-[var(--color-muted)] cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={useCustomCreds}
-                        onChange={(e) => setUseCustomCreds(e.target.checked)}
-                        className="accent-[#0A66F5]"
-                      />
-                      Use my own Telegram API ID &amp; Hash
-                    </label>
-                  ) : null}
-
-                  {useCustomCreds ? (
-                    <div className="space-y-3 rounded-[16px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] p-4">
-                      <p className="text-xs text-[var(--color-muted)] leading-relaxed">
-                        Get free keys at{" "}
-                        <a
-                          href="https://my.telegram.org"
-                          target="_blank"
-                          rel="noreferrer"
-                          className="text-[#CFC6FF] underline hover:text-[#F2F2F2]"
-                        >
-                          my.telegram.org
-                        </a>{" "}
-                        → API development tools. They stay in this browser only.
-                      </p>
-                      <div className="space-y-1.5">
-                        <label htmlFor="tg-api-id" className="block text-sm font-medium text-[var(--color-ink)]">
-                          API ID
-                        </label>
-                        <input
-                          id="tg-api-id"
-                          type="text"
-                          inputMode="numeric"
-                          required
-                          value={apiId}
-                          onChange={(e) => setApiId(e.target.value)}
-                          placeholder="12345678"
-                          className="w-full rounded-[14px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-4 py-2.5 text-base text-[var(--color-ink)] placeholder:text-[var(--color-muted)]/70 focus:border-[#0A66F5] focus:outline-none"
-                        />
-                      </div>
-                      <div className="space-y-1.5">
-                        <label htmlFor="tg-api-hash" className="block text-sm font-medium text-[var(--color-ink)]">
-                          API Hash
-                        </label>
-                        <div className="relative">
-                          <input
-                            id="tg-api-hash"
-                            type={showApiHash ? "text" : "password"}
-                            required
-                            autoComplete="off"
-                            value={apiHash}
-                            onChange={(e) => setApiHash(e.target.value)}
-                            placeholder="Your API hash"
-                            className="w-full rounded-[14px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] pl-4 pr-12 py-2.5 text-base text-[var(--color-ink)] placeholder:text-[var(--color-muted)]/70 focus:border-[#0A66F5] focus:outline-none"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => setShowApiHash((v) => !v)}
-                            aria-label={showApiHash ? "Hide API hash" : "Show API hash"}
-                            className="absolute right-3 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-[var(--color-muted)] hover:text-[var(--color-ink)] cursor-pointer"
-                          >
-                            <EyeIcon open={showApiHash} />
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  ) : null}
-
                   <label className="flex items-start gap-2.5 text-xs text-[var(--color-muted)] cursor-pointer">
                     <input
                       type="checkbox"
@@ -762,12 +568,211 @@ export default function Login({
                   <button
                     type="submit"
                     disabled={submitting}
-                    className="w-full rounded-[14px] bg-[#F2F2F2] text-[#0B0B0B] px-5 py-3.5 text-base font-medium hover:bg-[#CFC6FF] disabled:opacity-60 transition-colors cursor-pointer"
+                    className="w-full rounded-[14px] bg-[#F2F2F2] text-[#0B0B0B] px-5 py-3.5 text-base font-medium hover:bg-[#CFC6FF] transition-colors cursor-pointer inline-flex items-center justify-center gap-2.5"
                   >
-                    <RollText>{submitting ? "Connecting..." : "Continue with Telegram"}</RollText>
+                    {submitting ? (
+                      <>
+                        <span>Connecting</span>
+                        <LoadingDots label="Connecting to Telegram" />
+                      </>
+                    ) : (
+                      <RollText>Continue with Telegram</RollText>
+                    )}
                   </button>
+
+                  {/* Lower collapsible API ID & Hash section */}
+                  <div className="rounded-[16px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => setShowApiCreds((v) => !v)}
+                      aria-expanded={showApiCreds}
+                      className="w-full flex items-center justify-between gap-2 px-4 py-3 text-xs font-medium text-[var(--color-muted)] hover:text-[var(--color-ink)] transition-colors cursor-pointer"
+                    >
+                      <span>
+                        {hasBundled
+                          ? "Use your own API ID & Hash (optional)"
+                          : "API ID & Hash (required to connect)"}
+                      </span>
+                      <span aria-hidden="true">{showApiCreds ? "−" : "+"}</span>
+                    </button>
+
+                    {showApiCreds ? (
+                      <div className="px-4 pb-4 space-y-3 border-t border-[var(--color-border-subtle)] pt-3">
+                        <p className="text-xs text-[var(--color-muted)] leading-relaxed">
+                          Get free keys at{" "}
+                          <a
+                            href="https://my.telegram.org"
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-[#CFC6FF] underline hover:text-[#F2F2F2]"
+                          >
+                            my.telegram.org
+                          </a>{" "}
+                          → API development tools. They stay in this browser only.
+                        </p>
+                        <div className="space-y-1.5">
+                          <label htmlFor="tg-api-id" className="block text-sm font-medium text-[var(--color-ink)]">
+                            API ID
+                          </label>
+                          <input
+                            id="tg-api-id"
+                            type="text"
+                            inputMode="numeric"
+                            value={apiId}
+                            onChange={(e) => setApiId(e.target.value)}
+                            placeholder="12345678"
+                            className="w-full rounded-[14px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-4 py-2.5 text-base text-[var(--color-ink)] placeholder:text-[var(--color-muted)]/70 focus:border-[#0A66F5] focus:outline-none"
+                          />
+                        </div>
+                        <div className="space-y-1.5">
+                          <label htmlFor="tg-api-hash" className="block text-sm font-medium text-[var(--color-ink)]">
+                            API Hash
+                          </label>
+                          <div className="relative">
+                            <input
+                              id="tg-api-hash"
+                              type={showApiHash ? "text" : "password"}
+                              autoComplete="off"
+                              value={apiHash}
+                              onChange={(e) => setApiHash(e.target.value)}
+                              placeholder="Your API hash"
+                              className="w-full rounded-[14px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] pl-4 pr-12 py-2.5 text-base text-[var(--color-ink)] placeholder:text-[var(--color-muted)]/70 focus:border-[#0A66F5] focus:outline-none"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setShowApiHash((v) => !v)}
+                              aria-label={showApiHash ? "Hide API hash" : "Show API hash"}
+                              className="absolute right-3 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-[var(--color-muted)] hover:text-[var(--color-ink)] cursor-pointer"
+                            >
+                              <EyeIcon open={showApiHash} />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
                 </form>
               )}
+            </section>
+          ) : (
+            <section className="space-y-5 sl-slide-in" key="cloud-panel">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="font-display font-semibold text-xl text-[var(--color-ink)]">
+                  {isNewUser ? "Create account" : "Sign in"}
+                </h2>
+                <span className="rounded-full border border-[#CFC6FF]/35 bg-[#CFC6FF]/10 px-2.5 py-1 text-[11px] font-medium text-[#CFC6FF]">
+                  Invite-only
+                </span>
+              </div>
+
+              <form onSubmit={(e) => void handleCloudSubmit(e)} className="space-y-4">
+                <div className="space-y-1.5">
+                  <label htmlFor="sl-email" className="block text-sm font-medium text-[var(--color-ink)]">
+                    Email
+                  </label>
+                  <input
+                    id="sl-email"
+                    name="email"
+                    type="email"
+                    required
+                    autoComplete="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="you@example.com"
+                    className="w-full rounded-[14px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] px-4 py-3 text-base text-[var(--color-ink)] placeholder:text-[var(--color-muted)]/70 focus:border-[#0A66F5] focus:outline-none transition-colors"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label htmlFor="sl-password" className="block text-sm font-medium text-[var(--color-ink)]">
+                    Password
+                  </label>
+                  <div className="relative">
+                    <input
+                      id="sl-password"
+                      name="password"
+                      type={showPassword ? "text" : "password"}
+                      required
+                      minLength={isNewUser ? 10 : 1}
+                      autoComplete={isNewUser ? "new-password" : "current-password"}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder={isNewUser ? "At least 10 characters" : "Your password"}
+                      className="w-full rounded-[14px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] pl-4 pr-12 py-3 text-base text-[var(--color-ink)] placeholder:text-[var(--color-muted)]/70 focus:border-[#0A66F5] focus:outline-none transition-colors"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((v) => !v)}
+                      aria-label={showPassword ? "Hide password" : "Show password"}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-[var(--color-muted)] hover:text-[var(--color-ink)] cursor-pointer"
+                    >
+                      <EyeIcon open={showPassword} />
+                    </button>
+                  </div>
+                </div>
+
+                {isNewUser ? (
+                  <div className="space-y-1.5 sl-slide-in">
+                    <label htmlFor="sl-invite" className="block text-sm font-medium text-[var(--color-ink)]">
+                      Invite code
+                    </label>
+                    <input
+                      id="sl-invite"
+                      name="inviteCode"
+                      type="text"
+                      required
+                      autoComplete="off"
+                      value={inviteCode}
+                      onChange={(e) => setInviteCode(e.target.value)}
+                      placeholder="Paste your one-time invite code"
+                      className="w-full rounded-[14px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] px-4 py-3 text-sm font-mono text-[var(--color-ink)] placeholder:text-[var(--color-muted)]/70 focus:border-[#0A66F5] focus:outline-none transition-colors"
+                    />
+                  </div>
+                ) : null}
+
+                <div className="rounded-[14px] border border-[#FFB020]/30 bg-[#FFB020]/10 px-4 py-3 text-xs text-[#FFD59A] leading-relaxed">
+                  <strong>Privacy notice:</strong> Cloud files are encrypted before Telegram,
+                  and the server holds the key so the site owner can access them.
+                </div>
+
+                {error ? (
+                  <div
+                    key={errorKey}
+                    role="alert"
+                    className="sl-shake rounded-[14px] border border-[#FF5C5C]/40 bg-[#FF5C5C]/10 px-4 py-3 text-sm text-[#FF9B9B]"
+                  >
+                    {error}
+                  </div>
+                ) : null}
+
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="w-full rounded-[14px] bg-[#F2F2F2] text-[#0B0B0B] px-5 py-3.5 text-base font-medium hover:bg-[#CFC6FF] transition-colors cursor-pointer inline-flex items-center justify-center gap-2.5"
+                >
+                  {submitting ? (
+                    <>
+                      <span>{isNewUser ? "Creating" : "Signing in"}</span>
+                      <LoadingDots label="Submitting" />
+                    </>
+                  ) : (
+                    <RollText>{isNewUser ? "Create account" : "Sign in"}</RollText>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsNewUser((v) => !v);
+                    setError(null);
+                  }}
+                  className="w-full text-center text-xs text-[var(--color-muted)] hover:text-[var(--color-ink)] py-1 transition-colors cursor-pointer"
+                >
+                  {isNewUser
+                    ? "Already have an account? Sign in"
+                    : "New here? Have an invite code"}
+                </button>
+              </form>
             </section>
           )}
 

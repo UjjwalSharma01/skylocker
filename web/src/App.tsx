@@ -137,7 +137,7 @@ function MainApp() {
 
   return (
     <Login
-      initialStorageMode={mode === "personal-login" ? "telegram" : "cloud"}
+      initialStorageMode="telegram"
       onBackToLanding={() => setMode("landing")}
       onCloudLogin={handleCloudLogin}
       onCloudSignup={handleCloudSignup}
