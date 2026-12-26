@@ -123,10 +123,12 @@ export default function LegalPage({ doc, onNavigate }: LegalPageProps) {
                   file metadata (name, size, checksum, detected type), share links, and a basic activity log.
                 </p>
                 <p className="text-sm text-[var(--color-ink)]/85">
-                  Cloud files are encrypted with AES-256-GCM before they are uploaded to the site
-                  owner&rsquo;s private Telegram channels. Because the server holds the encryption key,
-                  <strong> the site owner can access uploaded Cloud files</strong>. Do not upload sensitive
-                  or private documents to Cloud mode unless you trust the site owner.
+                  Cloud files are encrypted with AES-256-GCM before they are uploaded to Telegram.
+                  The site owner commits not to open or browse your files except when required for
+                  abuse reports or legal obligations. Because the server holds the encryption key,
+                  Cloud mode is technically accessible by the site owner — if you want files that
+                  only you can open, use <strong>Your own Telegram</strong> with{" "}
+                  <strong>Vault</strong> turned on.
                 </p>
               </section>
 
