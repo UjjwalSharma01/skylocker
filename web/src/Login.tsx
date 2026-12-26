@@ -692,7 +692,7 @@ export default function Login({
                 </div>
 
                 <p className="relative z-10 text-sm text-[var(--color-ink)]/90 leading-relaxed">
-                  Free Google Drive–style cloud storage with shareable links — no Telegram account needed.
+                  Free cloud storage with shareable links in a Google Drive–style UI, backed by Telegram — no Telegram account needed.
                 </p>
 
                 <ul className="relative z-10 space-y-2 text-xs text-[var(--color-muted)] leading-relaxed">
@@ -891,7 +891,7 @@ export default function Login({
                 </span>
               </div>
               <p className="text-[11px] text-[var(--color-muted)] leading-relaxed">
-                Free Google Drive–style cloud storage & shareable links — paused for server costs. Tap to see details or support via UPI.
+                Free cloud storage with shareable links in a Google Drive–style UI, backed by Telegram — paused for server costs. Tap to see details or support via UPI.
               </p>
             </button>
           ) : null}
