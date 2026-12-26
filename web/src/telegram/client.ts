@@ -52,6 +52,7 @@ export function clearBrowserSessionStorage(): void {
       localStorage.removeItem(key);
     }
     localStorage.removeItem(LEGACY_BROWSER_CREDS_KEY);
+    localStorage.removeItem("skylocker_tg_manifest_cache");
     sessionStorage.removeItem("skylocker_vault_enabled");
     sessionStorage.removeItem("skylocker_vault_passphrase");
   } catch {

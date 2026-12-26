@@ -7,7 +7,12 @@ import {
   type ChangeEvent,
   type DragEvent,
 } from "react";
-import type { SavedFileItem } from "./telegram/files.ts";
+import type {
+  FolderManifest,
+  FolderView,
+  ManifestRef,
+  SavedFileItem,
+} from "./telegram/files.ts";
 import { PromptModal, type PromptModalState } from "./ui/PromptModal.tsx";
 import { FileIcon } from "./ui/FileIcon.tsx";
 import { EmptyState } from "./ui/EmptyState.tsx";
@@ -24,29 +29,32 @@ type FolderFilter = "all" | "root" | string;
 type SortMode = "newest" | "oldest" | "name" | "largest";
 type ViewMode = "list" | "grid";
 
-const FOLDERS_STORAGE_KEY = "skylocker_tg_folders";
 const VAULT_ENABLED_SESSION_KEY = "skylocker_vault_enabled";
 const VAULT_PASS_SESSION_KEY = "skylocker_vault_passphrase";
 const DRAG_FILE_MIME = "application/x-skylocker-tg-file-id";
+const MANIFEST_CACHE_KEY = "skylocker_tg_manifest_cache";
 
-function loadLocalFolders(): string[] {
+function loadCachedManifestSync(): FolderManifest {
   try {
-    const raw = localStorage.getItem(FOLDERS_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter((x): x is string => typeof x === "string" && x.trim().length > 0);
+    const raw = localStorage.getItem(MANIFEST_CACHE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as FolderManifest;
+      if (parsed && parsed.v === 1 && Array.isArray(parsed.folders)) {
+        return parsed;
+      }
+    }
   } catch {
-    return [];
+    // ignore corrupt cache
   }
+  return { v: 1, updatedAt: 0, folders: [], fileFolders: {} };
 }
 
-function saveLocalFolders(names: string[]): void {
-  try {
-    localStorage.setItem(FOLDERS_STORAGE_KEY, JSON.stringify(names));
-  } catch {
-    // ignore storage errors
-  }
+function FolderLockIcon({ className = "h-3 w-3 shrink-0" }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true">
+      <path d="M12 2a5 5 0 0 0-5 5v3H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-1V7a5 5 0 0 0-5-5Zm-3 8V7a3 3 0 1 1 6 0v3H9Z" />
+    </svg>
+  );
 }
 
 function formatSize(bytes: number): string {
@@ -83,7 +91,13 @@ function getPersonalPreviewKind(
 
 export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
   const [files, setFiles] = useState<SavedFileItem[]>([]);
-  const [localFolders, setLocalFolders] = useState<string[]>(() => loadLocalFolders());
+  const [manifest, setManifest] = useState<FolderManifest>(() => loadCachedManifestSync());
+  const [manifestRef, setManifestRef] = useState<ManifestRef>({ msgId: null, isDoc: false });
+  const [manifestCorrupt, setManifestCorrupt] = useState(false);
+  const [folders, setFolders] = useState<FolderView[]>([]);
+  const [fileFolderMap, setFileFolderMap] = useState<Record<number, string | null>>({});
+  const [lockedFolderCount, setLockedFolderCount] = useState(0);
+  const [folderUnlockFailed, setFolderUnlockFailed] = useState(false);
   const [selectedFolder, setSelectedFolder] = useState<FolderFilter>("all");
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [loading, setLoading] = useState(true);
@@ -167,21 +181,27 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
   const canStreamToDisk =
     typeof (window as { showSaveFilePicker?: unknown }).showSaveFilePicker === "function";
 
-  // Merge local empty folders + folders discovered in Telegram Saved Messages captions.
-  const folders = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const name of localFolders) {
-      map.set(name, 0);
+  const activePassphrase = encryptionEnabled && vaultPassphrase ? vaultPassphrase : undefined;
+
+  // Re-resolve folder names (and decrypt Vault-encrypted folder names in memory)
+  // whenever the Telegram manifest, files, or Vault passphrase changes.
+  useEffect(() => {
+    let active = true;
+    async function resolve() {
+      const mod = await import("./telegram/files.ts");
+      const fileIds = files.map((f) => f.id);
+      const resolved = await mod.resolveFolderViews(manifest, fileIds, activePassphrase);
+      if (!active) return;
+      setFolders(resolved.folders);
+      setFileFolderMap(resolved.fileFolderMap);
+      setLockedFolderCount(resolved.lockedCount);
+      setFolderUnlockFailed(resolved.unlockFailed);
     }
-    for (const f of files) {
-      if (f.folder) {
-        map.set(f.folder, (map.get(f.folder) ?? 0) + 1);
-      }
-    }
-    return Array.from(map.entries())
-      .map(([name, fileCount]) => ({ name, fileCount }))
-      .sort((a, b) => a.name.localeCompare(b.name));
-  }, [files, localFolders]);
+    void resolve();
+    return () => {
+      active = false;
+    };
+  }, [manifest, files, activePassphrase]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -200,22 +220,21 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
     setError(null);
     try {
       const mod = await import("./telegram/files.ts");
-      const list = await mod.listSavedFiles((sec) => setFloodWaitSec(sec));
-      setFiles(list);
+      const pass =
+        sessionStorage.getItem(VAULT_ENABLED_SESSION_KEY) === "1"
+          ? sessionStorage.getItem(VAULT_PASS_SESSION_KEY) || undefined
+          : undefined;
+      const snap = await mod.loadDriveSnapshot({
+        passphrase: pass,
+        onFloodWait: (sec) => setFloodWaitSec(sec),
+      });
+      setFiles(snap.files);
+      setManifest(snap.manifest);
+      setManifestRef(snap.manifestRef);
+      setManifestCorrupt(snap.manifestCorrupt);
       setSelectedIds([]);
-      // Persist discovered folder names from other devices locally too.
-      const discovered = new Set(loadLocalFolders());
-      let changed = false;
-      for (const f of list) {
-        if (f.folder && !discovered.has(f.folder)) {
-          discovered.add(f.folder);
-          changed = true;
-        }
-      }
-      if (changed) {
-        const merged = Array.from(discovered);
-        setLocalFolders(merged);
-        saveLocalFolders(merged);
+      if (snap.migratedFromLegacy) {
+        setNotice("Migrated your existing folders to Telegram so they sync across devices.");
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Could not read Saved Messages.";
@@ -311,8 +330,8 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
       selectedFolder === "all"
         ? files
         : selectedFolder === "root"
-          ? files.filter((f) => !f.folder)
-          : files.filter((f) => f.folder === selectedFolder);
+          ? files.filter((f) => !fileFolderMap[f.id])
+          : files.filter((f) => fileFolderMap[f.id] === selectedFolder);
     const q = searchQuery.trim().toLowerCase();
     const filtered = q ? inFolder.filter((f) => f.name.toLowerCase().includes(q)) : inFolder;
     const sorted = [...filtered];
@@ -321,7 +340,7 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
     else if (sortMode === "largest") sorted.sort((a, b) => b.size - a.size);
     else sorted.sort((a, b) => b.date - a.date);
     return sorted;
-  }, [files, selectedFolder, searchQuery, sortMode]);
+  }, [files, fileFolderMap, selectedFolder, searchQuery, sortMode]);
 
   const totalBytes = useMemo(() => files.reduce((sum, f) => sum + f.size, 0), [files]);
 
@@ -354,24 +373,40 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
     const controller = new AbortController();
     transferAbortRef.current = controller;
     const startedAt = Date.now();
-    const targetFolder =
+    const targetFolderId =
       selectedFolder !== "all" && selectedFolder !== "root" ? selectedFolder : null;
+    const targetFolderView = targetFolderId
+      ? folders.find((f) => f.id === targetFolderId) ?? null
+      : null;
     setUploadState({ name: file.name, done: 0, total: file.size, startedAt });
 
-    const activePassphrase = encryptionEnabled && vaultPassphrase ? vaultPassphrase : undefined;
     try {
       const mod = await import("./telegram/files.ts");
       const res = await mod.uploadSavedFile(file, {
         signal: controller.signal,
         passphrase: activePassphrase,
-        folder: targetFolder,
         onProgress: (done, total) => setUploadState({ name: file.name, done, total, startedAt }),
         onFloodWait: (sec) => setFloodWaitSec(sec),
       });
+      if (targetFolderId && res.messageId !== null && !manifestCorrupt) {
+        try {
+          const saved = await mod.assignFilesToFolderInManifest(
+            manifest,
+            manifestRef,
+            [res.messageId],
+            targetFolderId,
+            { onFloodWait: (sec) => setFloodWaitSec(sec) },
+          );
+          setManifest(saved.manifest);
+          setManifestRef(saved.ref);
+        } catch {
+          // Upload itself succeeded; file stays safe in "No folder" if manifest edit fails.
+        }
+      }
       setNotice(
         res.encrypted
           ? `Encrypted with Vault & uploaded "${file.name}".`
-          : `Uploaded "${file.name}"${targetFolder ? ` to "${targetFolder}"` : ""}.`,
+          : `Uploaded "${file.name}"${targetFolderView ? ` to "${targetFolderView.name}"` : ""}.`,
       );
       await loadFiles();
     } catch (err) {
@@ -438,23 +473,35 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
     }
   }
 
-  async function moveItemsToFolder(ids: number[], targetFolder: string | null) {
+  async function moveItemsToFolder(ids: number[], targetFolderId: string | null) {
     if (ids.length === 0) return;
+    if (manifestCorrupt) {
+      setError("Folder data in Saved Messages could not be read. Refresh or fix it before moving files.");
+      return;
+    }
     setError(null);
     setNotice(null);
     setBusy(true);
     try {
       const mod = await import("./telegram/files.ts");
-      const targets = files.filter((f) => ids.includes(f.id));
-      for (const item of targets) {
-        await mod.updateSavedFileMeta(item, { folder: targetFolder }, (sec) => setFloodWaitSec(sec));
-      }
+      const saved = await mod.assignFilesToFolderInManifest(
+        manifest,
+        manifestRef,
+        ids,
+        targetFolderId,
+        { onFloodWait: (sec) => setFloodWaitSec(sec) },
+      );
+      setManifest(saved.manifest);
+      setManifestRef(saved.ref);
+      const label = targetFolderId
+        ? folders.find((f) => f.id === targetFolderId)?.name ?? "folder"
+        : "No folder";
       setNotice(
         ids.length === 1
-          ? `Moved file to "${targetFolder ?? "No folder"}".`
-          : `Moved ${ids.length} files to "${targetFolder ?? "No folder"}".`,
+          ? `Moved file to "${label}".`
+          : `Moved ${ids.length} files to "${label}".`,
       );
-      await loadFiles();
+      setSelectedIds([]);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not move file.");
     } finally {
@@ -464,50 +511,97 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
   }
 
   function handleCreateFolder() {
+    if (manifestCorrupt) {
+      setError("Folder data in Saved Messages could not be read. Existing files are safe in No folder.");
+      return;
+    }
     setModal({
       mode: "prompt",
       title: "New folder",
+      description: activePassphrase
+        ? "Synced to Telegram with Vault-encrypted folder name."
+        : "Synced to your Telegram Saved Messages across devices.",
       placeholder: "e.g. Photos, Receipts, Projects",
       confirmLabel: "Create folder",
-      onSubmit: (name) => {
-        if (folders.some((f) => f.name.toLowerCase() === name.toLowerCase())) {
+      onSubmit: async (name) => {
+        if (folders.some((f) => !f.locked && f.name.toLowerCase() === name.toLowerCase())) {
           setError(`Folder "${name}" already exists.`);
           return;
         }
-        const next = [...localFolders, name];
-        setLocalFolders(next);
-        saveLocalFolders(next);
-        setSelectedFolder(name);
-        setNotice(`Folder "${name}" created. Drag files onto it to organize.`);
-      },
-    });
-  }
-
-  function handleRenameFolder(oldName: string) {
-    setModal({
-      mode: "prompt",
-      title: "Rename folder",
-      initialValue: oldName,
-      placeholder: "Folder name",
-      confirmLabel: "Save name",
-      onSubmit: async (nextName) => {
-        if (nextName === oldName) return;
         setError(null);
         setNotice(null);
         setBusy(true);
         try {
           const mod = await import("./telegram/files.ts");
-          const inside = files.filter((f) => f.folder === oldName);
-          for (const item of inside) {
-            await mod.updateSavedFileMeta(item, { folder: nextName }, (sec) => setFloodWaitSec(sec));
-          }
-          const updated = localFolders.map((n) => (n === oldName ? nextName : n));
-          if (!updated.includes(nextName)) updated.push(nextName);
-          setLocalFolders(updated);
-          saveLocalFolders(updated);
-          setSelectedFolder(nextName);
+          const saved = await mod.createFolderInManifest(manifest, manifestRef, name, {
+            passphrase: activePassphrase,
+            onFloodWait: (sec) => setFloodWaitSec(sec),
+          });
+          setManifest(saved.manifest);
+          setManifestRef(saved.ref);
+          setSelectedFolder(saved.folderId);
+          setNotice(
+            activePassphrase
+              ? `Created encrypted folder "${name}" in Telegram.`
+              : `Folder "${name}" created and synced to Telegram.`,
+          );
+        } catch (err) {
+          setError(err instanceof Error ? err.message : "Could not create folder.");
+        } finally {
+          setFloodWaitSec(0);
+          setBusy(false);
+        }
+      },
+    });
+  }
+
+  function handleRenameFolder(folder: FolderView) {
+    if (folder.locked) {
+      setError("Enter your Vault passphrase in Settings to rename this locked folder.");
+      return;
+    }
+    if (manifestCorrupt) {
+      setError("Folder data in Saved Messages could not be read.");
+      return;
+    }
+    setModal({
+      mode: "prompt",
+      title: "Rename folder",
+      description:
+        activePassphrase || folder.encrypted
+          ? "Updates the encrypted folder name in Telegram."
+          : "Updates the folder name in Telegram across all devices.",
+      initialValue: folder.name,
+      placeholder: "Folder name",
+      confirmLabel: "Save name",
+      onSubmit: async (nextName) => {
+        if (nextName === folder.name) return;
+        if (
+          folders.some(
+            (f) => f.id !== folder.id && !f.locked && f.name.toLowerCase() === nextName.toLowerCase(),
+          )
+        ) {
+          setError(`Folder "${nextName}" already exists.`);
+          return;
+        }
+        setError(null);
+        setNotice(null);
+        setBusy(true);
+        try {
+          const mod = await import("./telegram/files.ts");
+          const saved = await mod.renameFolderInManifest(
+            manifest,
+            manifestRef,
+            folder.id,
+            nextName,
+            {
+              passphrase: activePassphrase,
+              onFloodWait: (sec) => setFloodWaitSec(sec),
+            },
+          );
+          setManifest(saved.manifest);
+          setManifestRef(saved.ref);
           setNotice(`Renamed folder to "${nextName}".`);
-          await loadFiles();
         } catch (err) {
           setError(err instanceof Error ? err.message : "Could not rename folder.");
         } finally {
@@ -518,10 +612,14 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
     });
   }
 
-  function handleDeleteFolder(name: string) {
+  function handleDeleteFolder(folder: FolderView) {
+    if (manifestCorrupt) {
+      setError("Folder data in Saved Messages could not be read.");
+      return;
+    }
     setModal({
       mode: "confirm",
-      title: `Delete "${name}"?`,
+      title: `Delete "${folder.name}"?`,
       description: 'Your files inside it will NOT be deleted — they will move to "No folder".',
       confirmLabel: "Delete folder",
       danger: true,
@@ -531,16 +629,13 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
         setBusy(true);
         try {
           const mod = await import("./telegram/files.ts");
-          const inside = files.filter((f) => f.folder === name);
-          for (const item of inside) {
-            await mod.updateSavedFileMeta(item, { folder: null }, (sec) => setFloodWaitSec(sec));
-          }
-          const updated = localFolders.filter((n) => n !== name);
-          setLocalFolders(updated);
-          saveLocalFolders(updated);
+          const saved = await mod.deleteFolderInManifest(manifest, manifestRef, folder.id, {
+            onFloodWait: (sec) => setFloodWaitSec(sec),
+          });
+          setManifest(saved.manifest);
+          setManifestRef(saved.ref);
           setSelectedFolder("all");
-          setNotice(`Deleted folder "${name}". Files were moved to "No folder".`);
-          await loadFiles();
+          setNotice(`Deleted folder "${folder.name}". Files were moved to "No folder".`);
         } catch (err) {
           setError(err instanceof Error ? err.message : "Could not delete folder.");
         } finally {
@@ -566,7 +661,7 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
         setBusy(true);
         try {
           const mod = await import("./telegram/files.ts");
-          await mod.updateSavedFileMeta(item, { name: nextName }, (sec) => setFloodWaitSec(sec));
+          await mod.updateSavedFileName(item, nextName, (sec) => setFloodWaitSec(sec));
           setNotice(`Renamed file to "${nextName}".`);
           await loadFiles();
         } catch (err) {
@@ -717,7 +812,8 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
       disabled: uploadState !== null || downloadState !== null,
     });
     items.push({ label: "Rename", onClick: () => handleRenameFile(item), disabled: busy });
-    if (item.folder) {
+    const currentFolderId = fileFolderMap[item.id] ?? null;
+    if (currentFolderId) {
       items.push({
         label: "Move to: No folder",
         onClick: () => void moveItemsToFolder([item.id], null),
@@ -725,10 +821,10 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
       });
     }
     for (const folder of folders) {
-      if (folder.name !== item.folder) {
+      if (folder.id !== currentFolderId) {
         items.push({
           label: `Move to: ${folder.name}`,
-          onClick: () => void moveItemsToFolder([item.id], folder.name),
+          onClick: () => void moveItemsToFolder([item.id], folder.id),
           disabled: busy,
         });
       }
@@ -737,14 +833,16 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
     return items;
   }
 
-  const activeFolderName =
-    selectedFolder !== "all" && selectedFolder !== "root" ? selectedFolder : null;
+  const activeFolder =
+    selectedFolder !== "all" && selectedFolder !== "root"
+      ? folders.find((f) => f.id === selectedFolder) ?? null
+      : null;
   const viewTitle =
     selectedFolder === "all"
       ? "My files"
       : selectedFolder === "root"
         ? "No folder"
-        : selectedFolder;
+        : activeFolder?.name ?? "My files";
 
   const uploadPct =
     uploadState && uploadState.total > 0
@@ -771,7 +869,7 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
               Drop file to upload
             </p>
             <p className="text-xs text-[#9A9A9A]">
-              Saved to {activeFolderName ?? "Saved Messages"}
+              Saved to {activeFolder?.name ?? "Saved Messages"}
             </p>
           </div>
         </div>
@@ -849,26 +947,35 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
                 </p>
               ) : (
                 folders.map((folder) => {
-                  const isDropTarget = dropTargetKey === `sidebar-${folder.name}`;
+                  const isDropTarget = dropTargetKey === `sidebar-${folder.id}`;
                   return (
                     <button
-                      key={folder.name}
+                      key={folder.id}
                       type="button"
-                      onClick={() => setSelectedFolder(folder.name)}
-                      onDragOver={(e) => handleFolderDragOver(e, `sidebar-${folder.name}`)}
+                      onClick={() => setSelectedFolder(folder.id)}
+                      onDragOver={(e) => handleFolderDragOver(e, `sidebar-${folder.id}`)}
                       onDragLeave={() =>
-                        setDropTargetKey((k) => (k === `sidebar-${folder.name}` ? null : k))
+                        setDropTargetKey((k) => (k === `sidebar-${folder.id}` ? null : k))
                       }
-                      onDrop={(e) => void handleFolderDrop(e, folder.name)}
+                      onDrop={(e) => void handleFolderDrop(e, folder.id)}
                       className={`w-full flex items-center justify-between gap-2 rounded-[12px] px-3 py-2 text-left transition-all cursor-pointer ${
                         isDropTarget
                           ? "bg-[#0A66F5]/25 text-[#F2F2F2] ring-2 ring-[#0A66F5]"
-                          : selectedFolder === folder.name
+                          : selectedFolder === folder.id
                             ? "bg-[#242424] text-[#F2F2F2] font-medium"
                             : "text-[var(--color-muted)] hover:bg-[#202020] hover:text-[var(--color-ink)]"
                       }`}
                     >
-                      <span className="truncate">{folder.name}</span>
+                      <span className="inline-flex items-center gap-1.5 min-w-0">
+                        {folder.encrypted ? (
+                          <FolderLockIcon
+                            className={`h-3 w-3 shrink-0 ${
+                              folder.locked ? "text-[#FFD59A]" : "text-emerald-400"
+                            }`}
+                          />
+                        ) : null}
+                        <span className="truncate">{folder.name}</span>
+                      </span>
                       <span className="text-xs opacity-60 tabular-nums">{folder.fileCount}</span>
                     </button>
                   );
@@ -994,18 +1101,19 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
               <h1 className="font-display font-semibold text-3xl sm:text-4xl text-[var(--color-ink)] truncate">
                 {viewTitle}
               </h1>
-              {activeFolderName ? (
+              {activeFolder ? (
                 <div className="flex items-center gap-2 pt-1.5">
                   <button
                     type="button"
-                    onClick={() => handleRenameFolder(activeFolderName)}
-                    className="rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] px-3 py-1.5 text-xs font-medium text-[var(--color-ink)] hover:bg-[#242424] transition-colors cursor-pointer"
+                    disabled={activeFolder.locked}
+                    onClick={() => handleRenameFolder(activeFolder)}
+                    className="rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] px-3 py-1.5 text-xs font-medium text-[var(--color-ink)] hover:bg-[#242424] disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer"
                   >
                     Rename folder
                   </button>
                   <button
                     type="button"
-                    onClick={() => handleDeleteFolder(activeFolderName)}
+                    onClick={() => handleDeleteFolder(activeFolder)}
                     className="rounded-[10px] border border-[#FF5C5C]/30 bg-[#FF5C5C]/10 px-3 py-1.5 text-xs font-medium text-[#FF8A8A] hover:bg-[#FF5C5C]/20 transition-colors cursor-pointer"
                   >
                     Delete folder
@@ -1082,16 +1190,17 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
             </button>
             {folders.map((folder) => (
               <button
-                key={folder.name}
+                key={folder.id}
                 type="button"
-                onClick={() => setSelectedFolder(folder.name)}
-                className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-medium border ${
-                  selectedFolder === folder.name
+                onClick={() => setSelectedFolder(folder.id)}
+                className={`shrink-0 inline-flex items-center gap-1 rounded-full px-3.5 py-1.5 text-xs font-medium border ${
+                  selectedFolder === folder.id
                     ? "bg-[#F2F2F2] text-[#0B0B0B] border-[#F2F2F2]"
                     : "bg-[var(--color-panel)] text-[var(--color-muted)] border-[var(--color-border-subtle)]"
                 }`}
               >
-                {folder.name}
+                {folder.encrypted ? <FolderLockIcon className="h-3 w-3 shrink-0" /> : null}
+                <span>{folder.name}</span>
               </button>
             ))}
             <button
@@ -1163,6 +1272,27 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
               </div>
             );
           })()}
+
+          {manifestCorrupt ? (
+            <div className="rounded-[14px] border border-[#FFB020]/40 bg-[#FFB020]/10 px-4 py-3 text-xs text-[#FFD59A] leading-relaxed">
+              Folder data in Saved Messages could not be read. None of your files were deleted — they are all safe below.
+            </div>
+          ) : lockedFolderCount > 0 ? (
+            <div className="rounded-[14px] border border-[#2A2A2A] bg-[var(--color-panel)] px-4 py-3 text-xs text-[var(--color-muted)] flex flex-wrap items-center justify-between gap-2">
+              <span>
+                {folderUnlockFailed
+                  ? `Your Vault password could not unlock ${lockedFolderCount} encrypted ${lockedFolderCount === 1 ? "folder" : "folders"}.`
+                  : `${lockedFolderCount} encrypted ${lockedFolderCount === 1 ? "folder is" : "folders are"} locked. Enter your Vault password to see ${lockedFolderCount === 1 ? "its name" : "their names"}.`}
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowSettings(true)}
+                className="text-xs font-medium text-[#CFC6FF] hover:text-[#F2F2F2] cursor-pointer"
+              >
+                Open Vault
+              </button>
+            </div>
+          ) : null}
 
           {floodWaitSec > 0 ? (
             <div className="rounded-[14px] border border-[#FFB020]/40 bg-[#FFB020]/15 px-4 py-3 text-xs text-[#FFD59A]">
@@ -1251,17 +1381,17 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
               </div>
               <div className="grid gap-3 grid-cols-2 sm:grid-cols-3 lg:grid-cols-4">
                 {folders.map((folder) => {
-                  const isDropTarget = dropTargetKey === `card-${folder.name}`;
+                  const isDropTarget = dropTargetKey === `card-${folder.id}`;
                   return (
                     <button
-                      key={folder.name}
+                      key={folder.id}
                       type="button"
-                      onClick={() => setSelectedFolder(folder.name)}
-                      onDragOver={(e) => handleFolderDragOver(e, `card-${folder.name}`)}
+                      onClick={() => setSelectedFolder(folder.id)}
+                      onDragOver={(e) => handleFolderDragOver(e, `card-${folder.id}`)}
                       onDragLeave={() =>
-                        setDropTargetKey((k) => (k === `card-${folder.name}` ? null : k))
+                        setDropTargetKey((k) => (k === `card-${folder.id}` ? null : k))
                       }
-                      onDrop={(e) => void handleFolderDrop(e, folder.name)}
+                      onDrop={(e) => void handleFolderDrop(e, folder.id)}
                       className={`rounded-[18px] border p-4 text-left transition-all cursor-pointer ${
                         isDropTarget
                           ? "border-[#0A66F5] bg-[#0A66F5]/20 ring-2 ring-[#0A66F5] scale-[1.02]"
@@ -1269,10 +1399,22 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2 mb-3">
-                        <span className="inline-flex h-9 w-9 items-center justify-center rounded-[12px] bg-[#FF8A2A]/15 text-[#FFD59A]">
-                          <svg viewBox="0 0 24 24" fill="currentColor" className="h-5 w-5" aria-hidden="true">
-                            <path d="M3 7a2 2 0 0 1 2-2h4.2a2 2 0 0 1 1.4.6l1.4 1.4H19a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" />
-                          </svg>
+                        <span
+                          className={`inline-flex h-9 w-9 items-center justify-center rounded-[12px] ${
+                            folder.locked
+                              ? "bg-[#FFB020]/15 text-[#FFD59A]"
+                              : folder.encrypted
+                                ? "bg-emerald-500/15 text-emerald-300"
+                                : "bg-[#FF8A2A]/15 text-[#FFD59A]"
+                          }`}
+                        >
+                          {folder.locked ? (
+                            <FolderLockIcon className="h-4 w-4" />
+                          ) : (
+                            <svg viewBox="0 0 24 24" fill="currentColor" className="h-5 w-5" aria-hidden="true">
+                              <path d="M3 7a2 2 0 0 1 2-2h4.2a2 2 0 0 1 1.4.6l1.4 1.4H19a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" />
+                            </svg>
+                          )}
                         </span>
                         <span className="text-xs text-[var(--color-muted)] tabular-nums">
                           {folder.fileCount}
@@ -1284,7 +1426,9 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
                       <p className="text-[11px] text-[var(--color-muted)] mt-0.5">
                         {isDropTarget
                           ? "Drop to move here"
-                          : `${folder.fileCount} ${folder.fileCount === 1 ? "file" : "files"}`}
+                          : folder.locked
+                            ? "Unlock Vault to view name"
+                            : `${folder.fileCount} ${folder.fileCount === 1 ? "file" : "files"}`}
                       </p>
                     </button>
                   );
@@ -1531,7 +1675,7 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
             <option value="">Move to...</option>
             <option value="__root__">No folder</option>
             {folders.map((folder) => (
-              <option key={folder.name} value={folder.name}>
+              <option key={folder.id} value={folder.id}>
                 {folder.name}
               </option>
             ))}

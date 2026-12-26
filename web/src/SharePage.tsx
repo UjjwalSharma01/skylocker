@@ -7,6 +7,7 @@ import {
 } from "./api.ts";
 import { FileIcon } from "./ui/FileIcon.tsx";
 import { RollText } from "./ui/RollText.tsx";
+import { CLOUD_ENABLED } from "./config.ts";
 
 interface SharePageProps {
   token: string;
@@ -36,6 +37,10 @@ export default function SharePage({ token }: SharePageProps) {
   const [reportDone, setReportDone] = useState<string | null>(null);
 
   const loadShare = useCallback(async () => {
+    if (!CLOUD_ENABLED) {
+      setLoading(false);
+      return;
+    }
     try {
       const status = await fetchPublicShare(token);
       if (status.requiresPassword && !status.unlocked) {
@@ -122,7 +127,30 @@ export default function SharePage({ token }: SharePageProps) {
           <div className="sl-grain absolute inset-0 pointer-events-none opacity-35" aria-hidden="true" />
 
           <div className="relative z-10 p-7 sm:p-9 space-y-6">
-            {loading ? (
+            {!CLOUD_ENABLED ? (
+              <div className="text-center space-y-4 py-2">
+                <div className="mx-auto inline-flex h-12 w-12 items-center justify-center rounded-[16px] bg-[#0B0B0B]/70 border border-[#2A2A2A] text-[#FFD59A]">
+                  <svg viewBox="0 0 24 24" fill="currentColor" className="h-5 w-5" aria-hidden="true">
+                    <path d="M12 2a5 5 0 0 0-5 5v3H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-1V7a5 5 0 0 0-5-5Zm-3 8V7a3 3 0 1 1 6 0v3H9Z" />
+                  </svg>
+                </div>
+                <span className="inline-flex rounded-full border border-[#FFB020]/35 bg-[#FFB020]/10 px-3 py-1 text-[11px] font-medium text-[#FFD59A]">
+                  Under development
+                </span>
+                <h1 className="font-display font-semibold text-2xl text-[#F2F2F2]">
+                  Share links are coming soon
+                </h1>
+                <p className="text-sm text-[#9A9A9A] leading-relaxed">
+                  Right now, you can store, preview, and download files directly in your own Telegram.
+                </p>
+                <a
+                  href="/"
+                  className="inline-flex w-full items-center justify-center rounded-[14px] bg-[#F2F2F2] text-[#0B0B0B] px-5 py-3.5 text-base font-medium hover:bg-[#CFC6FF] transition-colors"
+                >
+                  <RollText>Go home</RollText>
+                </a>
+              </div>
+            ) : loading ? (
               <p className="text-sm text-[#9A9A9A] text-center py-6">Loading file...</p>
             ) : reportDone ? (
               <div className="rounded-[14px] border border-[#FFB020]/35 bg-[#FFB020]/10 p-4 text-sm text-[#FFD59A] text-center leading-relaxed">

@@ -7,6 +7,7 @@ import Lenis from "lenis";
 import "lenis/dist/lenis.css";
 import { RollText } from "./ui/RollText";
 import { GITHUB_REPO_URL, GitHubIcon } from "./ui/GitHubLink";
+import { CLOUD_ENABLED, SUPPORT_UPI_ID, SUPPORT_UPI_URL } from "./config.ts";
 
 gsap.registerPlugin(ScrollTrigger, SplitText, useGSAP);
 
@@ -87,6 +88,18 @@ function renderBrickRow(
 export default function Landing({ onOpenLogin, onOpenLegal }: LandingProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const [wordIndex, setWordIndex] = useState(0);
+  const [showUpi, setShowUpi] = useState(false);
+  const [upiCopied, setUpiCopied] = useState(false);
+
+  async function handleCopyUpi() {
+    try {
+      await navigator.clipboard.writeText(SUPPORT_UPI_ID);
+      setUpiCopied(true);
+      window.setTimeout(() => setUpiCopied(false), 2000);
+    } catch {
+      // Fallback ignored if clipboard permission denied; ID is visible to copy manually.
+    }
+  }
 
   // Subtle rotating word in hero subtitle every 2.5s (respects reduced motion).
   useEffect(() => {
@@ -554,24 +567,41 @@ export default function Landing({ onOpenLogin, onOpenLegal }: LandingProps) {
             <article className="sl-store-card relative rounded-[24px] sl-card-cloud text-[#0B0B0B] p-7 sm:p-10 min-h-[280px] sm:min-h-[340px] flex flex-col justify-between overflow-hidden will-change-transform">
               <div className="sl-grain absolute inset-0 pointer-events-none opacity-25" aria-hidden="true" />
               <div className="relative z-10 space-y-3">
-                <h3 className="font-display font-semibold text-3xl sm:text-4xl text-[#0B0B0B]">
-                  SkyLocker Cloud
-                </h3>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <h3 className="font-display font-semibold text-3xl sm:text-4xl text-[#0B0B0B]">
+                    SkyLocker Cloud
+                  </h3>
+                  {!CLOUD_ENABLED ? (
+                    <span className="rounded-full bg-[#0B0B0B]/85 text-[#FFD59A] px-3 py-1 text-[11px] font-semibold">
+                      Under development
+                    </span>
+                  ) : null}
+                </div>
                 <p className="text-base sm:text-lg text-[#0B0B0B]/85 max-w-md leading-relaxed">
-                  Invite-only. Share links with passwords and limits.
+                  {CLOUD_ENABLED
+                    ? "Invite-only. Share links with passwords and limits."
+                    : "Email login and share links with passwords and limits. Coming soon."}
                 </p>
               </div>
               <div className="relative z-10 pt-8 flex flex-wrap items-center justify-between gap-3">
                 <span className="text-sm font-medium text-[#0B0B0B]/75">
-                  No Telegram account needed
+                  {CLOUD_ENABLED
+                    ? "No Telegram account needed"
+                    : "No Telegram account needed — coming soon"}
                 </span>
-                <button
-                  type="button"
-                  onClick={onOpenLogin}
-                  className="rounded-[14px] bg-[#0B0B0B] text-[#F2F2F2] px-5 py-2.5 text-sm font-medium hover:bg-[#161616] transition-colors cursor-pointer"
-                >
-                  <RollText>Sign in</RollText>
-                </button>
+                {CLOUD_ENABLED ? (
+                  <button
+                    type="button"
+                    onClick={onOpenLogin}
+                    className="rounded-[14px] bg-[#0B0B0B] text-[#F2F2F2] px-5 py-2.5 text-sm font-medium hover:bg-[#161616] transition-colors cursor-pointer"
+                  >
+                    <RollText>Sign in</RollText>
+                  </button>
+                ) : (
+                  <span className="rounded-[14px] bg-[#0B0B0B]/20 text-[#0B0B0B] px-4 py-2 text-xs font-semibold">
+                    Under development
+                  </span>
+                )}
               </div>
             </article>
 
@@ -665,7 +695,112 @@ export default function Landing({ onOpenLogin, onOpenLegal }: LandingProps) {
           </div>
         </section>
 
-        {/* 6. Closing card */}
+        {/* 6. Status & Support */}
+        <section id="support" className="scroll-mt-24 grid gap-5 md:grid-cols-3">
+          <div className="rounded-[24px] bg-[#161616] border border-[#2A2A2A] p-7 space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-display font-semibold text-xl text-[#F2F2F2]">
+                Available now
+              </h2>
+              <span className="rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-300">
+                Live
+              </span>
+            </div>
+            <ul className="space-y-2.5 text-sm text-[#F2F2F2]/85 leading-relaxed">
+              <li className="flex items-start gap-2.5">
+                <span aria-hidden="true" className="mt-1.5 h-1.5 w-1.5 rounded-full bg-emerald-400 shrink-0" />
+                <span>Free storage in your own Telegram</span>
+              </li>
+              <li className="flex items-start gap-2.5">
+                <span aria-hidden="true" className="mt-1.5 h-1.5 w-1.5 rounded-full bg-emerald-400 shrink-0" />
+                <span>Upload, preview and download</span>
+              </li>
+              <li className="flex items-start gap-2.5">
+                <span aria-hidden="true" className="mt-1.5 h-1.5 w-1.5 rounded-full bg-emerald-400 shrink-0" />
+                <span>Optional Vault encryption</span>
+              </li>
+            </ul>
+          </div>
+
+          <div className="rounded-[24px] bg-[#161616] border border-[#2A2A2A] p-7 space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-display font-semibold text-xl text-[#F2F2F2]">
+                Coming soon
+              </h2>
+              <span className="rounded-full bg-[#FFB020]/10 border border-[#FFB020]/30 px-2.5 py-0.5 text-[10px] font-semibold text-[#FFD59A]">
+                Under development
+              </span>
+            </div>
+            <ul className="space-y-2.5 text-sm text-[#9A9A9A] leading-relaxed">
+              <li className="flex items-start gap-2.5">
+                <span aria-hidden="true" className="mt-1.5 h-1.5 w-1.5 rounded-full bg-[#FFD59A]/80 shrink-0" />
+                <span>Free cloud storage with email login, no Telegram needed</span>
+              </li>
+              <li className="flex items-start gap-2.5">
+                <span aria-hidden="true" className="mt-1.5 h-1.5 w-1.5 rounded-full bg-[#FFD59A]/80 shrink-0" />
+                <span>Share links</span>
+              </li>
+            </ul>
+          </div>
+
+          <div className="rounded-[24px] bg-[#161616] border border-[#2A2A2A] p-7 flex flex-col justify-between gap-5">
+            <div className="space-y-2">
+              <h2 className="font-display font-semibold text-xl text-[#F2F2F2]">
+                Support
+              </h2>
+              <p className="text-sm text-[#9A9A9A] leading-relaxed">
+                Solo indie project, built on a small budget.
+              </p>
+            </div>
+
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setShowUpi((v) => !v)}
+                  aria-expanded={showUpi}
+                  className="rounded-[12px] bg-[#F2F2F2] text-[#0B0B0B] px-4 py-2 text-xs font-semibold hover:bg-[#CFC6FF] transition-colors cursor-pointer"
+                >
+                  Optional support via UPI
+                </button>
+                <a
+                  href={GITHUB_REPO_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-[12px] border border-[#2A2A2A] bg-[#0B0B0B] text-[#F2F2F2] px-4 py-2 text-xs font-medium hover:bg-[#1F1F1F] transition-colors"
+                >
+                  <GitHubIcon className="h-3.5 w-3.5" />
+                  <span>GitHub</span>
+                </a>
+              </div>
+
+              {showUpi ? (
+                <div className="rounded-[14px] border border-[#2A2A2A] bg-[#0B0B0B] p-3 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <code className="font-mono text-xs text-[#F2F2F2] select-all truncate">
+                      {SUPPORT_UPI_ID}
+                    </code>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyUpi()}
+                      className="shrink-0 rounded-[8px] border border-[#2A2A2A] bg-[#161616] px-2.5 py-1 text-[11px] font-medium text-[#F2F2F2] hover:bg-[#242424] transition-colors cursor-pointer"
+                    >
+                      {upiCopied ? "Copied" : "Copy"}
+                    </button>
+                  </div>
+                  <a
+                    href={SUPPORT_UPI_URL}
+                    className="inline-flex w-full items-center justify-center rounded-[8px] bg-[#0A66F5] px-3 py-1.5 text-[11px] font-semibold text-[#F2F2F2] hover:bg-[#2577F7] transition-colors"
+                  >
+                    Open UPI app
+                  </a>
+                </div>
+              ) : null}
+            </div>
+          </div>
+        </section>
+
+        {/* 7. Closing card */}
         <section className="rounded-[24px] bg-[#161616] border border-[#2A2A2A] px-6 sm:px-12 py-14 sm:py-20 text-center space-y-6">
           <div className="overflow-hidden">
             <h2 className="sl-section-heading font-display font-semibold text-4xl sm:text-6xl text-[#F2F2F2]">
@@ -673,8 +808,9 @@ export default function Landing({ onOpenLogin, onOpenLegal }: LandingProps) {
             </h2>
           </div>
           <p className="text-base text-[#9A9A9A] max-w-md mx-auto">
-            Sign in with your invite account, or connect your own Telegram right
-            from the browser.
+            {CLOUD_ENABLED
+              ? "Sign in with your invite account, or connect your own Telegram right from the browser."
+              : "Connect your own Telegram right from the browser. No server required."}
           </p>
           <div className="flex flex-wrap items-center justify-center gap-3">
             <button

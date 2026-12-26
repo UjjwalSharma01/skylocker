@@ -9,6 +9,7 @@ import {
 import { RollText } from "./ui/RollText";
 import { LoadingDots } from "./ui/LoadingDots";
 import { CountryPicker } from "./ui/CountryPicker";
+import { CLOUD_ENABLED } from "./config.ts";
 
 type StorageMode = "telegram" | "cloud";
 type PromptKind = "code" | "password" | "email" | "emailCode";
@@ -86,7 +87,9 @@ export default function Login({
   const hasBundledKeys =
     Number.isInteger(bundledApiId) && bundledApiId > 0 && Boolean(bundledApiHash);
 
-  const [storageMode, setStorageMode] = useState<StorageMode>(initialStorageMode);
+  const [storageMode, setStorageMode] = useState<StorageMode>(
+    CLOUD_ENABLED ? initialStorageMode : "telegram",
+  );
 
   // Unified Cloud form state (Sign in up front; invite code expands for new users)
   const [email, setEmail] = useState("");
@@ -130,6 +133,7 @@ export default function Login({
   }
 
   function switchStorageMode(next: StorageMode) {
+    if (!CLOUD_ENABLED && next === "cloud") return;
     setStorageMode(next);
     setError(null);
     if (next === "telegram" && !promptKind && hasBundledKeys) {
@@ -358,7 +362,9 @@ export default function Login({
             In your locker.
           </h1>
           <p className="text-sm sm:text-base text-[#F2F2F2]/85 max-w-md leading-relaxed">
-            Connect your own Telegram straight from this browser, or use an invite-only Cloud account.
+            {CLOUD_ENABLED
+              ? "Connect your own Telegram straight from this browser, or use an invite-only Cloud account."
+              : "Connect your own Telegram straight from this browser. No server required."}
           </p>
         </div>
 
@@ -384,48 +390,59 @@ export default function Login({
       {/* Right split: dark form panel */}
       <main className="flex flex-col justify-center items-center px-5 py-10 sm:px-10 lg:px-14">
         <div className="w-full max-w-[440px] space-y-6">
-          {/* Storage mode sliding pill switch — Your own Telegram first (default) */}
-          <div
-            role="tablist"
-            aria-label="Storage mode"
-            className="relative grid grid-cols-2 rounded-[16px] bg-[var(--color-panel)] border border-[var(--color-border-subtle)] p-1"
-          >
-            <span
-              aria-hidden="true"
-              className="absolute top-1 bottom-1 left-1 w-[calc(50%-0.25rem)] rounded-[12px] bg-[#0A66F5] transition-transform duration-300 ease-out"
-              style={{
-                transform: storageMode === "cloud" ? "translateX(100%)" : "translateX(0%)",
-              }}
-            />
-            <button
-              type="button"
-              role="tab"
-              aria-selected={storageMode === "telegram"}
-              onClick={() => switchStorageMode("telegram")}
-              className={`relative z-10 rounded-[12px] py-2.5 text-sm font-medium transition-colors cursor-pointer ${
-                storageMode === "telegram"
-                  ? "text-[#F2F2F2]"
-                  : "text-[var(--color-muted)] hover:text-[var(--color-ink)]"
-              }`}
+          {/* Storage mode sliding pill switch — hide Cloud completely when disabled */}
+          {CLOUD_ENABLED ? (
+            <div
+              role="tablist"
+              aria-label="Storage mode"
+              className="relative grid grid-cols-2 rounded-[16px] bg-[var(--color-panel)] border border-[var(--color-border-subtle)] p-1"
             >
-              Your own Telegram
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={storageMode === "cloud"}
-              onClick={() => switchStorageMode("cloud")}
-              className={`relative z-10 rounded-[12px] py-2.5 text-sm font-medium transition-colors cursor-pointer ${
-                storageMode === "cloud"
-                  ? "text-[#F2F2F2]"
-                  : "text-[var(--color-muted)] hover:text-[var(--color-ink)]"
-              }`}
-            >
-              SkyLocker Cloud
-            </button>
-          </div>
+              <span
+                aria-hidden="true"
+                className="absolute top-1 bottom-1 left-1 w-[calc(50%-0.25rem)] rounded-[12px] bg-[#0A66F5] transition-transform duration-300 ease-out"
+                style={{
+                  transform: storageMode === "cloud" ? "translateX(100%)" : "translateX(0%)",
+                }}
+              />
+              <button
+                type="button"
+                role="tab"
+                aria-selected={storageMode === "telegram"}
+                onClick={() => switchStorageMode("telegram")}
+                className={`relative z-10 rounded-[12px] py-2.5 text-sm font-medium transition-colors cursor-pointer ${
+                  storageMode === "telegram"
+                    ? "text-[#F2F2F2]"
+                    : "text-[var(--color-muted)] hover:text-[var(--color-ink)]"
+                }`}
+              >
+                Your own Telegram
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={storageMode === "cloud"}
+                onClick={() => switchStorageMode("cloud")}
+                className={`relative z-10 rounded-[12px] py-2.5 text-sm font-medium transition-colors cursor-pointer ${
+                  storageMode === "cloud"
+                    ? "text-[#F2F2F2]"
+                    : "text-[var(--color-muted)] hover:text-[var(--color-ink)]"
+                }`}
+              >
+                SkyLocker Cloud
+              </button>
+            </div>
+          ) : (
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-display font-semibold text-xl text-[var(--color-ink)]">
+                Your own Telegram
+              </h2>
+              <span className="rounded-full border border-[#0A66F5]/35 bg-[#0A66F5]/10 px-2.5 py-1 text-[11px] font-medium text-[#CFC6FF]">
+                Available now
+              </span>
+            </div>
+          )}
 
-          {storageMode === "telegram" ? (
+          {storageMode === "telegram" || !CLOUD_ENABLED ? (
             <section className="space-y-5 sl-slide-in" key="telegram-panel">
               <div className="rounded-[14px] border border-[#0A66F5]/35 bg-[#0A66F5]/10 px-4 py-3 text-xs text-[#F2F2F2]/90 leading-relaxed space-y-1">
                 <p className="font-semibold text-[#CFC6FF]">
@@ -770,6 +787,15 @@ export default function Login({
               </form>
             </section>
           )}
+
+          {!CLOUD_ENABLED ? (
+            <div className="rounded-[12px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)]/70 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs text-[var(--color-muted)]">
+              <span>SkyLocker Cloud & share links</span>
+              <span className="shrink-0 rounded-full border border-[#FFB020]/30 bg-[#FFB020]/10 px-2 py-0.5 text-[10px] font-medium text-[#FFD59A]">
+                Under development
+              </span>
+            </div>
+          ) : null}
 
           <p className="text-center text-xs text-[var(--color-muted)]">
             Uses the Telegram API. Not affiliated with Telegram.

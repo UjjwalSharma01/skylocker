@@ -14,6 +14,7 @@ import PersonalDrive from "./PersonalDrive.tsx";
 import LegalPage, { type LegalDoc } from "./LegalPage.tsx";
 import { LockerOpening } from "./ui/LockerOpening.tsx";
 import { LoadingDots } from "./ui/LoadingDots.tsx";
+import { CLOUD_ENABLED } from "./config.ts";
 
 const Landing = lazy(() => import("./Landing.tsx"));
 
@@ -64,10 +65,12 @@ function MainApp({ onNavigate }: { onNavigate: (path: "/" | "/privacy" | "/terms
 
     async function checkSessions() {
       let foundUser: UserProfile | null = null;
-      try {
-        foundUser = await fetchCurrentUser();
-      } catch {
-        foundUser = null;
+      if (CLOUD_ENABLED) {
+        try {
+          foundUser = await fetchCurrentUser();
+        } catch {
+          foundUser = null;
+        }
       }
 
       if (!active) return;
@@ -160,7 +163,9 @@ function MainApp({ onNavigate }: { onNavigate: (path: "/" | "/privacy" | "/terms
   async function handleLogout() {
     setLoggingOut(true);
     try {
-      await logOut();
+      if (CLOUD_ENABLED) {
+        await logOut();
+      }
     } finally {
       setUser(null);
       setShowAdmin(false);

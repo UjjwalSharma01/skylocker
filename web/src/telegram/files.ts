@@ -1,18 +1,99 @@
 import { Buffer as TgBuffer } from "buffer";
 import { Api, helpers } from "teleproto";
 import { getActiveClient, withFloodWaitCountdown } from "./client.ts";
-import { E2EE_TAG, decryptBytesInBrowser, encryptFileInBrowser } from "./e2ee.ts";
+import {
+  E2EE_TAG,
+  decryptBytesInBrowser,
+  decryptFolderName,
+  encryptFileInBrowser,
+  encryptFolderName,
+} from "./e2ee.ts";
 
 export const SKYLOCKER_TAG = "#skylocker";
+export const FOLDER_MANIFEST_TAG = "#slfolders";
 const FOLDER_PREFIX = "#slfolder:";
 const NAME_PREFIX = "#slname:";
+
 const LOCAL_META_KEY = "skylocker_tg_meta";
+const LEGACY_FOLDERS_KEY = "skylocker_tg_folders";
+const MIGRATED_MARKER_KEY = "skylocker_tg_folders_migrated";
+const MANIFEST_CACHE_KEY = "skylocker_tg_manifest_cache";
+
 const BIG_FILE_THRESHOLD = 10 * 1024 * 1024; // 10 MiB
 const UPLOAD_PART_SIZE = 512 * 1024; // 512 KiB (valid MTProto part size)
+const TEXT_MANIFEST_MAX_CHARS = 3400; // Safely below Telegram's 4096-char text limit
 
 interface LocalFileMeta {
   folder?: string | null;
   name?: string | null;
+}
+
+export interface FolderEntry {
+  id: string;
+  /** Plaintext name (only when Vault was OFF when created/renamed). */
+  name?: string;
+  /** Encrypted folder name ("SLF1:...") when Vault was ON. Never overwritten with plaintext. */
+  encName?: string;
+  createdAt: number;
+}
+
+export interface FolderManifest {
+  v: 1;
+  updatedAt: number;
+  folders: FolderEntry[];
+  /** Maps Telegram message ID (string) -> FolderEntry.id. */
+  fileFolders: Record<string, string>;
+}
+
+export interface ManifestRef {
+  msgId: number | null;
+  isDoc: boolean;
+}
+
+export interface FolderView {
+  id: string;
+  name: string;
+  fileCount: number;
+  createdAt: number;
+  encrypted: boolean;
+  locked: boolean;
+}
+
+export interface DriveSnapshot {
+  files: SavedFileItem[];
+  manifest: FolderManifest;
+  manifestRef: ManifestRef;
+  manifestCorrupt: boolean;
+  migratedFromLegacy: boolean;
+}
+
+export interface SavedFileItem {
+  id: number;
+  name: string;
+  size: number;
+  date: number;
+  caption: string;
+  /** Legacy caption folder name (used only for one-time migration / broken-manifest fallback). */
+  legacyFolder: string | null;
+  encrypted: boolean;
+  message: Api.Message;
+}
+
+function createEmptyManifest(): FolderManifest {
+  return {
+    v: 1,
+    updatedAt: 0,
+    folders: [],
+    fileFolders: {},
+  };
+}
+
+function generateFolderId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(6));
+  const hex = Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+  return `f_${hex}`;
 }
 
 function loadLocalMetaMap(): Record<string, LocalFileMeta> {
@@ -36,15 +117,125 @@ function saveLocalMeta(msgId: number, patch: LocalFileMeta): void {
   }
 }
 
-export interface SavedFileItem {
-  id: number;
-  name: string;
-  size: number;
-  date: number;
-  caption: string;
-  folder: string | null;
-  encrypted: boolean;
-  message: Api.Message;
+function loadLegacyLocalFolders(): string[] {
+  try {
+    const raw = localStorage.getItem(LEGACY_FOLDERS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((x): x is string => typeof x === "string" && x.trim().length > 0);
+  } catch {
+    return [];
+  }
+}
+
+function isAlreadyMigrated(): boolean {
+  try {
+    return localStorage.getItem(MIGRATED_MARKER_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function markLegacyMigratedAndClearFolders(): void {
+  try {
+    localStorage.setItem(MIGRATED_MARKER_KEY, "1");
+    localStorage.removeItem(LEGACY_FOLDERS_KEY);
+    // Keep any legacy file rename overrides, strip obsolete folder keys so stale
+    // local folders never resurrect across devices.
+    const metaMap = loadLocalMetaMap();
+    let changed = false;
+    for (const key of Object.keys(metaMap)) {
+      if ("folder" in metaMap[key]) {
+        delete metaMap[key].folder;
+        if (Object.keys(metaMap[key]).length === 0) {
+          delete metaMap[key];
+        }
+        changed = true;
+      }
+    }
+    if (changed) {
+      if (Object.keys(metaMap).length === 0) localStorage.removeItem(LOCAL_META_KEY);
+      else localStorage.setItem(LOCAL_META_KEY, JSON.stringify(metaMap));
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function loadCachedManifest(): FolderManifest | null {
+  try {
+    const raw = localStorage.getItem(MANIFEST_CACHE_KEY);
+    if (!raw) return null;
+    return parseManifestJson(raw);
+  } catch {
+    return null;
+  }
+}
+
+function saveCachedManifest(manifest: FolderManifest): void {
+  try {
+    // Stores the raw manifest verbatim so encName stays encrypted in localStorage too.
+    localStorage.setItem(MANIFEST_CACHE_KEY, JSON.stringify(manifest));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function clearCachedManifest(): void {
+  try {
+    localStorage.removeItem(MANIFEST_CACHE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function parseManifestJson(raw: string): FolderManifest | null {
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object") return null;
+    const obj = parsed as Record<string, unknown>;
+    if (obj.v !== 1) return null;
+    if (!Array.isArray(obj.folders)) return null;
+
+    const folders: FolderEntry[] = [];
+    const seenIds = new Set<string>();
+    for (const item of obj.folders) {
+      if (!item || typeof item !== "object") continue;
+      const entry = item as Record<string, unknown>;
+      const id = typeof entry.id === "string" ? entry.id.trim() : "";
+      if (!id || seenIds.has(id)) continue;
+      const hasName = typeof entry.name === "string" && entry.name.trim().length > 0;
+      const hasEncName = typeof entry.encName === "string" && entry.encName.startsWith("SLF1:");
+      if (!hasName && !hasEncName) continue;
+      seenIds.add(id);
+      const createdAt =
+        typeof entry.createdAt === "number" && Number.isFinite(entry.createdAt)
+          ? entry.createdAt
+          : Date.now();
+      folders.push({
+        id,
+        ...(hasEncName ? { encName: entry.encName as string } : { name: (entry.name as string).trim() }),
+        createdAt,
+      });
+    }
+
+    const fileFolders: Record<string, string> = {};
+    if (obj.fileFolders && typeof obj.fileFolders === "object" && !Array.isArray(obj.fileFolders)) {
+      for (const [k, v] of Object.entries(obj.fileFolders as Record<string, unknown>)) {
+        if (/^\d+$/.test(k) && typeof v === "string" && seenIds.has(v)) {
+          fileFolders[k] = v;
+        }
+      }
+    }
+
+    const updatedAt =
+      typeof obj.updatedAt === "number" && Number.isFinite(obj.updatedAt) ? obj.updatedAt : 0;
+
+    return { v: 1, updatedAt, folders, fileFolders };
+  } catch {
+    return null;
+  }
 }
 
 function encodeMeta(text: string): string {
@@ -86,20 +277,26 @@ const MANAGED_NOTE = "Managed by SkyLocker — please don't delete or edit this 
 
 function buildCaption(opts: {
   encrypted: boolean;
-  folder?: string | null;
   customName?: string | null;
 }): string {
   const lines = [
     MANAGED_NOTE,
     opts.encrypted ? `${SKYLOCKER_TAG} ${E2EE_TAG}` : SKYLOCKER_TAG,
   ];
-  if (opts.folder && opts.folder.trim()) {
-    lines.push(`${FOLDER_PREFIX}${encodeMeta(opts.folder.trim())}`);
-  }
   if (opts.customName && opts.customName.trim()) {
     lines.push(`${NAME_PREFIX}${encodeMeta(opts.customName.trim())}`);
   }
   return lines.join("\n");
+}
+
+function buildManifestText(manifest: FolderManifest): string {
+  return `${MANAGED_NOTE}\n${SKYLOCKER_TAG} ${FOLDER_MANIFEST_TAG}\n${JSON.stringify(manifest)}`;
+}
+
+function extractJsonFromManifestText(text: string): string | null {
+  const start = text.indexOf("{");
+  if (start === -1) return null;
+  return text.slice(start).trim();
 }
 
 function getDocumentFileName(doc: Api.Document, fallbackId: number): string {
@@ -112,88 +309,529 @@ function getDocumentFileName(doc: Api.Document, fallbackId: number): string {
 }
 
 /**
- * Lists document messages in the user's Saved Messages tagged with #skylocker.
+ * teleproto's fieldCodec.ts checks Buffer.isBuffer(value) and Writer.bytes()
+ * calls value.copy(target, offset). Use teleproto's own bundled `buffer`
+ * package so uploads work for EVERY file type and size in every browser.
  */
-export async function listSavedFiles(
+function toTlBytes(arrayBuf: ArrayBuffer): TgBuffer {
+  return TgBuffer.from(arrayBuf);
+}
+
+/**
+ * Writes the folder manifest to Telegram Saved Messages (source of truth).
+ * Uses a text message when small (instant editMessage), and transparently upgrades
+ * to a JSON document if the manifest grows past Telegram's text length limit.
+ * Never deletes an existing manifest until the replacement write succeeds.
+ */
+export async function saveManifestToTelegram(
+  manifest: FolderManifest,
+  currentRef: ManifestRef,
   onFloodWait?: (secondsLeft: number) => void,
-  signal?: AbortSignal,
-): Promise<SavedFileItem[]> {
+): Promise<{ manifest: FolderManifest; ref: ManifestRef }> {
   const client = getActiveClient();
   if (!client) throw new Error("Not signed in to Telegram.");
 
-  return withFloodWaitCountdown(onFloodWait, signal, async () => {
+  const nextManifest: FolderManifest = {
+    v: 1,
+    updatedAt: Date.now(),
+    folders: manifest.folders,
+    fileFolders: manifest.fileFolders,
+  };
+
+  const fullText = buildManifestText(nextManifest);
+  const useDoc = fullText.length > TEXT_MANIFEST_MAX_CHARS;
+
+  let nextRef: ManifestRef;
+
+  if (!useDoc) {
+    // Prefer editing an existing text manifest in place.
+    if (currentRef.msgId !== null && !currentRef.isDoc) {
+      try {
+        await withFloodWaitCountdown(onFloodWait, undefined, async () => {
+          await client.editMessage("me", {
+            message: currentRef.msgId!,
+            text: fullText,
+          });
+        });
+        saveCachedManifest(nextManifest);
+        return { manifest: nextManifest, ref: currentRef };
+      } catch {
+        // Fall through to sending a fresh manifest message (old one removed after).
+      }
+    }
+
+    const sent = await withFloodWaitCountdown(onFloodWait, undefined, async () => {
+      return client.sendMessage("me", { message: fullText });
+    });
+    nextRef = { msgId: sent.id, isDoc: false };
+  } else {
+    // Scale past 4096 chars via a compact JSON document tagged #skylocker #slfolders.
+    const jsonBytes = new TextEncoder().encode(JSON.stringify(nextManifest));
+    const fileId = helpers.generateRandomLong(true);
+    const totalParts = Math.max(1, Math.ceil(jsonBytes.length / UPLOAD_PART_SIZE));
+
+    for (let partIndex = 0; partIndex < totalParts; partIndex++) {
+      const offset = partIndex * UPLOAD_PART_SIZE;
+      const end = Math.min(offset + UPLOAD_PART_SIZE, jsonBytes.length);
+      const slice = jsonBytes.slice(offset, end);
+      const bytes = toTlBytes(slice.buffer);
+
+      await withFloodWaitCountdown(onFloodWait, undefined, async () => {
+        const ok = await client.invoke(
+          new Api.upload.SaveFilePart({
+            fileId,
+            filePart: partIndex,
+            bytes: bytes as never,
+          }),
+        );
+        if (!ok) {
+          throw new Error("Telegram refused folder manifest upload.");
+        }
+      });
+    }
+
+    const inputFile = new Api.InputFile({
+      id: fileId,
+      parts: totalParts,
+      name: "sl_folders.json",
+      md5Checksum: "",
+    });
+
+    const updates = await withFloodWaitCountdown(onFloodWait, undefined, async () => {
+      return client.invoke(
+        new Api.messages.SendMedia({
+          peer: new Api.InputPeerSelf(),
+          media: new Api.InputMediaUploadedDocument({
+            file: inputFile,
+            mimeType: "application/json",
+            forceFile: true,
+            attributes: [
+              new Api.DocumentAttributeFilename({ fileName: "sl_folders.json" }),
+            ],
+          }),
+          message: `${MANAGED_NOTE}\n${SKYLOCKER_TAG} ${FOLDER_MANIFEST_TAG}`,
+          randomId: helpers.generateRandomLong(true),
+        }),
+      );
+    });
+
+    const newId = extractMessageIdFromUpdates(updates);
+    nextRef = { msgId: newId, isDoc: true };
+  }
+
+  // Delete superseded manifest ONLY after the new manifest write succeeded.
+  if (currentRef.msgId !== null && nextRef.msgId !== null && currentRef.msgId !== nextRef.msgId) {
+    try {
+      await client.deleteMessages("me", [currentRef.msgId], { revoke: true });
+    } catch {
+      // Non-fatal: highest updatedAt/msgId wins on next read.
+    }
+  }
+
+  saveCachedManifest(nextManifest);
+  return { manifest: nextManifest, ref: nextRef };
+}
+
+function extractMessageIdFromUpdates(updates: Api.TypeUpdates): number | null {
+  if (updates instanceof Api.Updates || updates instanceof Api.UpdatesCombined) {
+    for (const u of updates.updates) {
+      if (u instanceof Api.UpdateMessageID) return u.id;
+      if (u instanceof Api.UpdateNewMessage && u.message instanceof Api.Message) {
+        return u.message.id;
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Resolves a raw Telegram manifest into UI-ready folder entries and file->folderId map.
+ * Encrypted folder names stay locked (never lost or overwritten) until unlocked by passphrase.
+ */
+export async function resolveFolderViews(
+  manifest: FolderManifest,
+  fileIds: number[],
+  passphrase?: string,
+): Promise<{
+  folders: FolderView[];
+  fileFolderMap: Record<number, string | null>;
+  lockedCount: number;
+  unlockFailed: boolean;
+}> {
+  const validIds = new Set(manifest.folders.map((f) => f.id));
+  const counts = new Map<string, number>();
+  const fileFolderMap: Record<number, string | null> = {};
+
+  for (const fid of fileIds) {
+    const mapped = manifest.fileFolders[String(fid)];
+    if (mapped && validIds.has(mapped)) {
+      fileFolderMap[fid] = mapped;
+      counts.set(mapped, (counts.get(mapped) ?? 0) + 1);
+    } else {
+      fileFolderMap[fid] = null;
+    }
+  }
+
+  let lockedCount = 0;
+  let unlockFailed = false;
+  const folders: FolderView[] = [];
+
+  for (const entry of manifest.folders) {
+    if (entry.encName) {
+      if (passphrase) {
+        try {
+          const decrypted = await decryptFolderName(entry.encName, passphrase);
+          folders.push({
+            id: entry.id,
+            name: decrypted,
+            fileCount: counts.get(entry.id) ?? 0,
+            createdAt: entry.createdAt,
+            encrypted: true,
+            locked: false,
+          });
+          continue;
+        } catch {
+          unlockFailed = true;
+        }
+      }
+      lockedCount++;
+      folders.push({
+        id: entry.id,
+        name: "Locked folder",
+        fileCount: counts.get(entry.id) ?? 0,
+        createdAt: entry.createdAt,
+        encrypted: true,
+        locked: true,
+      });
+    } else {
+      folders.push({
+        id: entry.id,
+        name: entry.name ?? "Untitled folder",
+        fileCount: counts.get(entry.id) ?? 0,
+        createdAt: entry.createdAt,
+        encrypted: false,
+        locked: false,
+      });
+    }
+  }
+
+  folders.sort((a, b) => {
+    if (a.locked !== b.locked) return a.locked ? 1 : -1;
+    return a.name.localeCompare(b.name);
+  });
+
+  return { folders, fileFolderMap, lockedCount, unlockFailed };
+}
+
+/**
+ * Loads both Saved Messages files AND the Telegram folder manifest (source of truth).
+ * Migrates legacy localStorage folders and legacy #slfolder: captions once without losing
+ * any folder or file. Never deletes files if folder data is missing or corrupt.
+ */
+export async function loadDriveSnapshot(options?: {
+  passphrase?: string;
+  onFloodWait?: (secondsLeft: number) => void;
+  signal?: AbortSignal;
+}): Promise<DriveSnapshot> {
+  const client = getActiveClient();
+  if (!client) throw new Error("Not signed in to Telegram.");
+
+  return withFloodWaitCountdown(options?.onFloodWait, options?.signal, async () => {
     const items: SavedFileItem[] = [];
+    const manifestCandidates: Array<{
+      msg: Api.Message;
+      isDoc: boolean;
+      text: string;
+    }> = [];
+    const localMap = loadLocalMetaMap();
+
     for await (const msg of client.iterMessages("me", { limit: 500 })) {
-      if (signal?.aborted) break;
+      if (options?.signal?.aborted) break;
       const text = msg.message || "";
       if (!text.includes(SKYLOCKER_TAG)) continue;
+
+      // Capture #slfolders manifest messages separately so they NEVER show up as files.
+      if (text.includes(FOLDER_MANIFEST_TAG)) {
+        const isDoc =
+          msg.media instanceof Api.MessageMediaDocument &&
+          msg.media.document instanceof Api.Document;
+        manifestCandidates.push({ msg, isDoc, text });
+        continue;
+      }
+
       if (!(msg.media instanceof Api.MessageMediaDocument)) continue;
       if (!(msg.media.document instanceof Api.Document)) continue;
 
       const doc = msg.media.document;
       const encrypted = text.includes(E2EE_TAG);
       const { folder: capFolder, customName: capName } = parseCaptionMeta(text);
-      const localMap = loadLocalMetaMap();
       const localMeta = localMap[String(msg.id)];
       const rawName = getDocumentFileName(doc, msg.id);
-      const folder = localMeta && "folder" in localMeta ? (localMeta.folder ?? null) : capFolder;
       const name = localMeta && localMeta.name ? localMeta.name : (capName ?? rawName);
+
       items.push({
         id: msg.id,
         name,
         size: Number(doc.size.toString()),
         date: msg.date * 1000,
         caption: text,
-        folder,
+        legacyFolder: capFolder,
         encrypted,
         message: msg,
       });
     }
-    return items;
+
+    // Parse manifest candidates; pick the newest valid one by updatedAt then msg.id.
+    let bestManifest: FolderManifest | null = null;
+    let bestRef: ManifestRef = { msgId: null, isDoc: false };
+    let sawManifestMessage = false;
+
+    for (const cand of manifestCandidates) {
+      sawManifestMessage = true;
+      let rawJson: string | null = null;
+      if (cand.isDoc) {
+        try {
+          const chunks: Uint8Array[] = [];
+          for await (const chunk of client.iterDownload(cand.msg, { signal: options?.signal })) {
+            const bytes = new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength);
+            chunks.push(bytes.slice());
+          }
+          const totalLen = chunks.reduce((s, c) => s + c.byteLength, 0);
+          const joined = new Uint8Array(totalLen);
+          let pos = 0;
+          for (const c of chunks) {
+            joined.set(c, pos);
+            pos += c.byteLength;
+          }
+          rawJson = new TextDecoder().decode(joined);
+        } catch {
+          rawJson = null;
+        }
+      } else {
+        rawJson = extractJsonFromManifestText(cand.text);
+      }
+
+      const parsed = rawJson ? parseManifestJson(rawJson) : null;
+      if (!parsed) continue;
+      if (
+        !bestManifest ||
+        parsed.updatedAt > bestManifest.updatedAt ||
+        (parsed.updatedAt === bestManifest.updatedAt && cand.msg.id > (bestRef.msgId ?? 0))
+      ) {
+        bestManifest = parsed;
+        bestRef = { msgId: cand.msg.id, isDoc: cand.isDoc };
+      }
+    }
+
+    // If manifest message(s) exist in Telegram but NONE could be parsed, DO NOT overwrite
+    // the broken message automatically and DO NOT delete any files.
+    if (sawManifestMessage && !bestManifest) {
+      const cached = loadCachedManifest();
+      return {
+        files: items,
+        manifest: cached ?? createEmptyManifest(),
+        manifestRef: bestRef,
+        manifestCorrupt: true,
+        migratedFromLegacy: false,
+      };
+    }
+
+    let manifest = bestManifest ?? createEmptyManifest();
+    let manifestRef = bestRef;
+    let migratedFromLegacy = false;
+
+    // One-time migration from legacy localStorage folders/meta and legacy #slfolder: captions.
+    // Never overwrites folders or assignments already present in Telegram.
+    const alreadyMigrated = isAlreadyMigrated();
+    const legacyLocalFolders = alreadyMigrated ? [] : loadLegacyLocalFolders();
+    const hasLegacyLocalMetaFolders =
+      !alreadyMigrated && Object.values(localMap).some((m) => Boolean(m.folder));
+    const hasLegacyCaptionFolders = items.some(
+      (f) => f.legacyFolder && !manifest.fileFolders[String(f.id)],
+    );
+
+    const needsMigration =
+      !bestManifest && (legacyLocalFolders.length > 0 || hasLegacyLocalMetaFolders || hasLegacyCaptionFolders);
+
+    // Also migrate legacy #slfolder: caption assignments if manifest exists but file isn't mapped yet
+    // and we haven't already migrated localStorage.
+    if (needsMigration) {
+      const nameToId = new Map<string, string>();
+      for (const f of manifest.folders) {
+        if (f.name) nameToId.set(f.name.toLowerCase(), f.id);
+      }
+
+      const ensureFolder = async (folderName: string): Promise<string> => {
+        const clean = folderName.trim();
+        const key = clean.toLowerCase();
+        const existing = nameToId.get(key);
+        if (existing) return existing;
+
+        const id = generateFolderId();
+        const entry: FolderEntry = options?.passphrase
+          ? {
+              id,
+              encName: await encryptFolderName(clean, options.passphrase),
+              createdAt: Date.now(),
+            }
+          : { id, name: clean, createdAt: Date.now() };
+        manifest.folders.push(entry);
+        nameToId.set(key, id);
+        return id;
+      };
+
+      for (const name of legacyLocalFolders) {
+        await ensureFolder(name);
+      }
+
+      for (const item of items) {
+        if (manifest.fileFolders[String(item.id)]) continue;
+        const localFolder = alreadyMigrated ? null : (localMap[String(item.id)]?.folder ?? null);
+        const sourceFolder = localFolder ?? item.legacyFolder;
+        if (sourceFolder && sourceFolder.trim()) {
+          const folderId = await ensureFolder(sourceFolder);
+          manifest.fileFolders[String(item.id)] = folderId;
+        }
+      }
+
+      if (manifest.folders.length > 0) {
+        try {
+          const saved = await saveManifestToTelegram(manifest, manifestRef, options?.onFloodWait);
+          manifest = saved.manifest;
+          manifestRef = saved.ref;
+          migratedFromLegacy = true;
+          markLegacyMigratedAndClearFolders();
+        } catch {
+          // Keep legacy data untouched so migration retries safely next time.
+          saveCachedManifest(manifest);
+        }
+      }
+    } else if (bestManifest) {
+      // Telegram is authoritative — refresh local cache and clear any stale legacy keys.
+      saveCachedManifest(bestManifest);
+      if (!alreadyMigrated) {
+        markLegacyMigratedAndClearFolders();
+      }
+    }
+
+    return {
+      files: items,
+      manifest,
+      manifestRef,
+      manifestCorrupt: false,
+      migratedFromLegacy,
+    };
   });
 }
 
+export async function createFolderInManifest(
+  manifest: FolderManifest,
+  ref: ManifestRef,
+  name: string,
+  options?: { passphrase?: string; onFloodWait?: (sec: number) => void },
+): Promise<{ manifest: FolderManifest; ref: ManifestRef; folderId: string }> {
+  const clean = name.trim();
+  const id = generateFolderId();
+  const entry: FolderEntry = options?.passphrase
+    ? { id, encName: await encryptFolderName(clean, options.passphrase), createdAt: Date.now() }
+    : { id, name: clean, createdAt: Date.now() };
+
+  const next: FolderManifest = {
+    ...manifest,
+    folders: [...manifest.folders, entry],
+  };
+  const saved = await saveManifestToTelegram(next, ref, options?.onFloodWait);
+  return { ...saved, folderId: id };
+}
+
+export async function renameFolderInManifest(
+  manifest: FolderManifest,
+  ref: ManifestRef,
+  folderId: string,
+  nextName: string,
+  options?: { passphrase?: string; onFloodWait?: (sec: number) => void },
+): Promise<{ manifest: FolderManifest; ref: ManifestRef }> {
+  const clean = nextName.trim();
+  const encNext = options?.passphrase ? await encryptFolderName(clean, options.passphrase) : null;
+
+  const nextFolders = manifest.folders.map((f) => {
+    if (f.id !== folderId) return f;
+    if (encNext) {
+      return { id: f.id, encName: encNext, createdAt: f.createdAt };
+    }
+    return { id: f.id, name: clean, createdAt: f.createdAt };
+  });
+
+  const next: FolderManifest = {
+    ...manifest,
+    folders: nextFolders,
+  };
+  return saveManifestToTelegram(next, ref, options?.onFloodWait);
+}
+
 /**
- * Updates folder and/or display name of a Saved Messages file.
- * Tries Telegram EditMessage first (syncs across devices); if Telegram refuses
- * editing that message (e.g. MESSAGE_ID_INVALID), saves cleanly in localStorage
- * so drag-and-drop and rename always work.
+ * Deletes a folder entry from the manifest ONLY.
+ * Files inside it are NEVER deleted — they simply move back to "No folder".
  */
-export async function updateSavedFileMeta(
+export async function deleteFolderInManifest(
+  manifest: FolderManifest,
+  ref: ManifestRef,
+  folderId: string,
+  options?: { onFloodWait?: (sec: number) => void },
+): Promise<{ manifest: FolderManifest; ref: ManifestRef }> {
+  const nextFolders = manifest.folders.filter((f) => f.id !== folderId);
+  const nextFileFolders: Record<string, string> = {};
+  for (const [msgId, mappedId] of Object.entries(manifest.fileFolders)) {
+    if (mappedId !== folderId) {
+      nextFileFolders[msgId] = mappedId;
+    }
+  }
+  const next: FolderManifest = {
+    ...manifest,
+    folders: nextFolders,
+    fileFolders: nextFileFolders,
+  };
+  return saveManifestToTelegram(next, ref, options?.onFloodWait);
+}
+
+export async function assignFilesToFolderInManifest(
+  manifest: FolderManifest,
+  ref: ManifestRef,
+  fileIds: number[],
+  folderId: string | null,
+  options?: { onFloodWait?: (sec: number) => void },
+): Promise<{ manifest: FolderManifest; ref: ManifestRef }> {
+  const nextFileFolders = { ...manifest.fileFolders };
+  for (const fid of fileIds) {
+    if (folderId) nextFileFolders[String(fid)] = folderId;
+    else delete nextFileFolders[String(fid)];
+  }
+  const next: FolderManifest = {
+    ...manifest,
+    fileFolders: nextFileFolders,
+  };
+  return saveManifestToTelegram(next, ref, options?.onFloodWait);
+}
+
+/**
+ * Updates a file's display name in its Telegram caption (with local fallback
+ * for older/forwarded messages that reject EditMessage).
+ */
+export async function updateSavedFileName(
   item: SavedFileItem,
-  patch: { folder?: string | null; name?: string | null },
+  nextName: string,
   onFloodWait?: (secondsLeft: number) => void,
-): Promise<{ folder: string | null; name: string; syncedToTelegram: boolean }> {
+): Promise<{ name: string; syncedToTelegram: boolean }> {
   const client = getActiveClient();
   if (!client) throw new Error("Not signed in to Telegram.");
 
-  const localMap = loadLocalMetaMap();
-  const localCurrent = localMap[String(item.id)] ?? {};
-  const currentMeta = parseCaptionMeta(item.caption);
-
-  const nextFolder =
-    patch.folder !== undefined
-      ? patch.folder?.trim() || null
-      : "folder" in localCurrent
-        ? localCurrent.folder ?? null
-        : currentMeta.folder;
-
-  const nextCustomName =
-    patch.name !== undefined
-      ? patch.name?.trim() || null
-      : localCurrent.name ?? currentMeta.customName;
-
+  const clean = nextName.trim() || item.name;
   const nextCaption = buildCaption({
     encrypted: item.encrypted,
-    folder: nextFolder,
-    customName: nextCustomName,
+    customName: clean,
   });
 
-  // Always update local metadata map so UI stays 100% consistent immediately.
-  saveLocalMeta(item.id, {
-    ...(patch.folder !== undefined ? { folder: nextFolder } : {}),
-    ...(patch.name !== undefined ? { name: nextCustomName } : {}),
-  });
+  saveLocalMeta(item.id, { name: clean });
 
   let syncedToTelegram = false;
   try {
@@ -205,25 +843,10 @@ export async function updateSavedFileMeta(
     });
     syncedToTelegram = true;
   } catch {
-    // Some Saved Messages items (older/forwarded/system) reject EditMessage;
-    // local metadata already saved cleanly above.
     syncedToTelegram = false;
   }
 
-  return {
-    folder: nextFolder,
-    name: nextCustomName ?? item.name,
-    syncedToTelegram,
-  };
-}
-
-/**
- * teleproto's fieldCodec.ts checks Buffer.isBuffer(value) and Writer.bytes()
- * calls value.copy(target, offset). Use teleproto's own bundled `buffer`
- * package so uploads work for EVERY file type and size in every browser.
- */
-function toTlBytes(arrayBuf: ArrayBuffer): TgBuffer {
-  return TgBuffer.from(arrayBuf);
+  return { name: clean, syncedToTelegram };
 }
 
 const MIME_BY_EXT: Record<string, string> = {
@@ -276,7 +899,8 @@ function resolveMimeType(file: File): string {
  * Uploads a browser File straight to Saved Messages tagged #skylocker.
  * Uses sliced 512 KiB chunks for ALL file sizes (SaveFilePart <= 10 MiB,
  * SaveBigFilePart > 10 MiB) and calls Api.messages.SendMedia directly with an
- * explicit mimeType — avoiding teleproto's Buffer/mime.getType browser bugs.
+ * explicit mimeType. Returns messageId so callers can attach the file to a
+ * folder inside the Telegram manifest without leaking folder names in captions.
  */
 export async function uploadSavedFile(
   file: File,
@@ -285,9 +909,8 @@ export async function uploadSavedFile(
     onProgress: (uploadedBytes: number, totalBytes: number) => void;
     onFloodWait?: (secondsLeft: number) => void;
     passphrase?: string;
-    folder?: string | null;
   },
-): Promise<{ encrypted: boolean }> {
+): Promise<{ encrypted: boolean; messageId: number | null }> {
   const client = getActiveClient();
   if (!client) throw new Error("Not signed in to Telegram.");
 
@@ -302,10 +925,7 @@ export async function uploadSavedFile(
     encrypted = true;
   }
 
-  const caption = buildCaption({
-    encrypted,
-    folder: options.folder ?? null,
-  });
+  const caption = buildCaption({ encrypted });
 
   const totalSize = uploadTarget.size;
   const isBig = totalSize > BIG_FILE_THRESHOLD;
@@ -361,8 +981,8 @@ export async function uploadSavedFile(
         md5Checksum: "",
       });
 
-  await withFloodWaitCountdown(options.onFloodWait, options.signal, async () => {
-    await client.invoke(
+  const updates = await withFloodWaitCountdown(options.onFloodWait, options.signal, async () => {
+    return client.invoke(
       new Api.messages.SendMedia({
         peer: new Api.InputPeerSelf(),
         media: new Api.InputMediaUploadedDocument({
@@ -379,7 +999,10 @@ export async function uploadSavedFile(
     );
   });
 
-  return { encrypted };
+  return {
+    encrypted,
+    messageId: extractMessageIdFromUpdates(updates),
+  };
 }
 
 interface SavePickerWindow extends Window {
@@ -432,7 +1055,6 @@ export async function downloadSavedFile(
   }
 
   try {
-    // Re-fetch message so file reference is always fresh.
     const freshMsg = await withFloodWaitCountdown(
       options.onFloodWait,
       options.signal,
@@ -611,6 +1233,7 @@ export async function fetchSavedFileBlob(
 
 /**
  * Deletes a file from Saved Messages ONLY after verifying it is tagged #skylocker.
+ * Never deletes folder manifest messages.
  */
 export async function deleteSavedFile(
   item: SavedFileItem,
@@ -622,6 +1245,9 @@ export async function deleteSavedFile(
 
   if (!item.caption.includes(SKYLOCKER_TAG)) {
     throw new Error("Refusing to delete a message that is not tagged #skylocker.");
+  }
+  if (item.caption.includes(FOLDER_MANIFEST_TAG)) {
+    throw new Error("Refusing to delete the folder manifest message.");
   }
 
   await withFloodWaitCountdown(onFloodWait, signal, async () => {

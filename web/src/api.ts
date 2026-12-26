@@ -1,3 +1,5 @@
+import { CLOUD_ENABLED } from "./config.ts";
+
 export interface UserProfile {
   id: number;
   email: string;
@@ -6,6 +8,9 @@ export interface UserProfile {
 }
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+  if (!CLOUD_ENABLED) {
+    throw new Error("SkyLocker Cloud is currently under development.");
+  }
   const response = await fetch(url, {
     credentials: "same-origin",
     headers: {
@@ -35,6 +40,9 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export async function fetchCurrentUser(): Promise<UserProfile | null> {
+  if (!CLOUD_ENABLED) {
+    return null;
+  }
   const response = await fetch("/api/auth/me", {
     credentials: "same-origin",
   });
