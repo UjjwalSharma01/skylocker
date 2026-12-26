@@ -1056,11 +1056,21 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
             </div>
           </section>
 
-          {!canStreamToDisk ? (
-            <div className="rounded-[14px] border border-[#FFB020]/30 bg-[#FFB020]/10 px-4 py-3 text-xs text-[#FFD59A] leading-relaxed">
-              <strong>Browser note:</strong> Keep this tab open and don&rsquo;t lock your screen during large uploads or downloads.
-            </div>
-          ) : null}
+          {(() => {
+            const activeTransfer = uploadState ?? downloadState;
+            if (!activeTransfer) return null;
+            const isLarge = activeTransfer.total >= 50 * 1024 * 1024;
+            const isMobile =
+              typeof navigator !== "undefined" &&
+              /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+            if (!isLarge && !isMobile) return null;
+            return (
+              <div className="rounded-[14px] border border-[#FFB020]/30 bg-[#FFB020]/10 px-4 py-3 text-xs text-[#FFD59A] leading-relaxed">
+                <strong>Keep this tab open</strong> and don&rsquo;t lock your screen until{" "}
+                <span className="font-medium text-[#F2F2F2]">{activeTransfer.name}</span> finishes.
+              </div>
+            );
+          })()}
 
           {floodWaitSec > 0 ? (
             <div className="rounded-[14px] border border-[#FFB020]/40 bg-[#FFB020]/15 px-4 py-3 text-xs text-[#FFD59A]">
