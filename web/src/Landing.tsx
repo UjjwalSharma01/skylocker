@@ -1,3 +1,14 @@
+import { useEffect, useRef, useState } from "react";
+import gsap from "gsap";
+import { ScrollTrigger } from "gsap/ScrollTrigger";
+import { SplitText } from "gsap/SplitText";
+import { useGSAP } from "@gsap/react";
+import Lenis from "lenis";
+import "lenis/dist/lenis.css";
+import { RollText } from "./ui/RollText";
+
+gsap.registerPlugin(ScrollTrigger, SplitText, useGSAP);
+
 interface LandingProps {
   onOpenLogin: () => void;
 }
@@ -44,9 +55,303 @@ const MOCK_FILES = [
   { name: "studio-cover.jpg", size: "4.1 MB", date: "Dec 18", kind: "Image", color: "#0A66F5" },
 ];
 
-export default function Landing({ onOpenLogin }: LandingProps) {
+const ROTATING_WORDS = ["photos", "videos", "notes", "backups"];
+const WORDMARK_LETTERS = Array.from("SkyLocker");
+
+function renderBrickRow(
+  items: { label: string; bg: string }[],
+  rowClass: string
+) {
+  // Duplicate items twice so the horizontal marquee loops seamlessly.
+  const loopItems = [...items, ...items];
   return (
-    <div className="min-h-screen bg-[#0B0B0B] text-[#F2F2F2] px-3 sm:px-6 py-4 space-y-6 sm:space-y-8 overflow-x-clip">
+    <div className="overflow-hidden">
+      <div className={`${rowClass} flex items-center gap-3 sm:gap-4 w-max will-change-transform`}>
+        {loopItems.map((brick, idx) => (
+          <div
+            key={`${brick.label}-${idx}`}
+            aria-hidden={idx >= items.length ? true : undefined}
+            className={`flex items-center gap-2.5 rounded-[18px] px-5 sm:px-7 py-3.5 sm:py-4 text-sm sm:text-lg font-display font-semibold whitespace-nowrap shrink-0 ${brick.bg}`}
+          >
+            {FOUR_POINT_STAR}
+            <span>{brick.label}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export default function Landing({ onOpenLogin }: LandingProps) {
+  const rootRef = useRef<HTMLDivElement>(null);
+  const [wordIndex, setWordIndex] = useState(0);
+
+  // Subtle rotating word in hero subtitle every 2.5s (respects reduced motion).
+  useEffect(() => {
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduce) return;
+    const id = window.setInterval(() => {
+      setWordIndex((prev) => (prev + 1) % ROTATING_WORDS.length);
+    }, 2500);
+    return () => window.clearInterval(id);
+  }, []);
+
+  // Lenis smooth scrolling — Landing page only, synced to GSAP ticker, destroyed on unmount.
+  useEffect(() => {
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduce) return;
+
+    const lenis = new Lenis({
+      autoRaf: false,
+      respectReducedMotion: true,
+      anchors: true,
+    });
+
+    lenis.on("scroll", ScrollTrigger.update);
+
+    const onTick = (time: number) => {
+      lenis.raf(time * 1000);
+    };
+
+    gsap.ticker.add(onTick);
+    gsap.ticker.lagSmoothing(0);
+
+    return () => {
+      gsap.ticker.remove(onTick);
+      lenis.destroy();
+    };
+  }, []);
+
+  // GSAP entrance + scroll animations scoped to the landing page.
+  useGSAP(
+    () => {
+      const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      if (reduce) return;
+
+      const mm = gsap.matchMedia();
+
+      // Hero headline line-by-line reveal with SplitText (keeps aria-label intact).
+      const heroTitle = rootRef.current?.querySelector(".sl-hero-title");
+      let heroSplit: SplitText | null = null;
+      if (heroTitle) {
+        heroSplit = SplitText.create(heroTitle, {
+          type: "lines",
+          mask: "lines",
+          linesClass: "sl-split-line",
+        });
+        gsap.from(heroSplit.lines, {
+          yPercent: 110,
+          opacity: 0,
+          duration: 0.85,
+          stagger: 0.1,
+          ease: "power4.out",
+          clearProps: "transform,opacity",
+        });
+      }
+
+      gsap.from(".sl-hero-sub, .sl-hero-ctas", {
+        y: 22,
+        opacity: 0,
+        duration: 0.75,
+        stagger: 0.08,
+        delay: 0.2,
+        ease: "power4.out",
+        clearProps: "transform,opacity",
+      });
+
+      // Sample Drive window frame rises on load and tilts flat on scroll.
+      gsap.fromTo(
+        ".sl-hero-preview",
+        { y: 48, opacity: 0 },
+        {
+          y: 0,
+          opacity: 1,
+          duration: 0.9,
+          delay: 0.35,
+          ease: "power4.out",
+        }
+      );
+
+      gsap.fromTo(
+        ".sl-hero-preview-inner",
+        { rotateX: 12, scale: 0.96, transformPerspective: 1100 },
+        {
+          rotateX: 0,
+          scale: 1,
+          ease: "none",
+          scrollTrigger: {
+            trigger: ".sl-hero-preview",
+            start: "top 92%",
+            end: "center 55%",
+            scrub: 0.6,
+          },
+        }
+      );
+
+      // Section headings reveal from behind a mask on scroll.
+      gsap.utils.toArray<HTMLElement>(".sl-section-heading").forEach((heading) => {
+        gsap.from(heading, {
+          yPercent: 100,
+          opacity: 0,
+          duration: 0.8,
+          ease: "power4.out",
+          clearProps: "transform,opacity",
+          scrollTrigger: {
+            trigger: heading,
+            start: "top 88%",
+            once: true,
+          },
+        });
+      });
+
+      // Desktop-only enhanced motion (no pinning on phones).
+      mm.add("(min-width: 768px) and (pointer: fine)", () => {
+        // Subtle card lift on scroll inside "Two ways to store".
+        gsap.from(".sl-store-card", {
+          y: 44,
+          opacity: 0,
+          duration: 0.8,
+          stagger: 0.14,
+          ease: "power4.out",
+          clearProps: "transform,opacity",
+          scrollTrigger: {
+            trigger: "#how-it-works",
+            start: "top 80%",
+            once: true,
+          },
+        });
+
+        // Subtle pointer-follow magnetic feel on primary landing CTAs.
+        const magnets = gsap.utils.toArray<HTMLElement>(".sl-magnetic");
+        const cleanups: Array<() => void> = [];
+        magnets.forEach((el) => {
+          const xTo = gsap.quickTo(el, "x", { duration: 0.35, ease: "power3.out" });
+          const yTo = gsap.quickTo(el, "y", { duration: 0.35, ease: "power3.out" });
+
+          const onMove = (e: MouseEvent) => {
+            const rect = el.getBoundingClientRect();
+            const dx = (e.clientX - (rect.left + rect.width / 2)) * 0.16;
+            const dy = (e.clientY - (rect.top + rect.height / 2)) * 0.16;
+            xTo(Math.max(-10, Math.min(10, dx)));
+            yTo(Math.max(-8, Math.min(8, dy)));
+          };
+          const onLeave = () => {
+            xTo(0);
+            yTo(0);
+          };
+
+          el.addEventListener("mousemove", onMove);
+          el.addEventListener("mouseleave", onLeave);
+          cleanups.push(() => {
+            el.removeEventListener("mousemove", onMove);
+            el.removeEventListener("mouseleave", onLeave);
+          });
+        });
+
+        // Subtle tilt-on-pointer for the two gradient storage cards.
+        const cards = gsap.utils.toArray<HTMLElement>(".sl-store-card");
+        cards.forEach((card) => {
+          const rxTo = gsap.quickTo(card, "rotateX", { duration: 0.4, ease: "power3.out" });
+          const ryTo = gsap.quickTo(card, "rotateY", { duration: 0.4, ease: "power3.out" });
+          gsap.set(card, { transformPerspective: 1000 });
+
+          const onMove = (e: MouseEvent) => {
+            const rect = card.getBoundingClientRect();
+            const px = (e.clientX - rect.left) / rect.width - 0.5;
+            const py = (e.clientY - rect.top) / rect.height - 0.5;
+            rxTo(-py * 4);
+            ryTo(px * 4);
+          };
+          const onLeave = () => {
+            rxTo(0);
+            ryTo(0);
+          };
+
+          card.addEventListener("mousemove", onMove);
+          card.addEventListener("mouseleave", onLeave);
+          cleanups.push(() => {
+            card.removeEventListener("mousemove", onMove);
+            card.removeEventListener("mouseleave", onLeave);
+          });
+        });
+
+        return () => {
+          cleanups.forEach((fn) => fn());
+        };
+      });
+
+      // Endless rolling brick rows, alternating directions, paused when off screen.
+      const rowTweens: gsap.core.Tween[] = [];
+      const rowConfigs = [
+        { selector: ".sl-marquee-1", from: 0, to: -50, duration: 28 },
+        { selector: ".sl-marquee-2", from: -50, to: 0, duration: 32 },
+        { selector: ".sl-marquee-3", from: 0, to: -50, duration: 26 },
+      ];
+      rowConfigs.forEach(({ selector, from, to, duration }) => {
+        const tween = gsap.fromTo(
+          selector,
+          { xPercent: from },
+          {
+            xPercent: to,
+            duration,
+            ease: "none",
+            repeat: -1,
+            paused: true,
+          }
+        );
+        rowTweens.push(tween);
+      });
+
+      ScrollTrigger.create({
+        trigger: ".sl-marquee-section",
+        start: "top bottom",
+        end: "bottom top",
+        onEnter: () => rowTweens.forEach((t) => t.play()),
+        onEnterBack: () => rowTweens.forEach((t) => t.play()),
+        onLeave: () => rowTweens.forEach((t) => t.pause()),
+        onLeaveBack: () => rowTweens.forEach((t) => t.pause()),
+      });
+
+      // Security locker dial turns with scroll.
+      gsap.to(".sl-locker-dial", {
+        rotate: 180,
+        ease: "none",
+        scrollTrigger: {
+          trigger: "#security",
+          start: "top 85%",
+          end: "bottom 35%",
+          scrub: 0.5,
+        },
+      });
+
+      // Footer giant wordmark rises letter by letter.
+      gsap.from(".sl-wordmark-letter", {
+        yPercent: 105,
+        opacity: 0,
+        duration: 0.75,
+        stagger: 0.045,
+        ease: "power4.out",
+        clearProps: "transform,opacity",
+        scrollTrigger: {
+          trigger: ".sl-footer",
+          start: "top 85%",
+          once: true,
+        },
+      });
+
+      return () => {
+        heroSplit?.revert();
+        mm.revert();
+      };
+    },
+    { scope: rootRef }
+  );
+
+  return (
+    <div
+      ref={rootRef}
+      className="min-h-screen bg-[#0B0B0B] text-[#F2F2F2] px-3 sm:px-6 py-4 space-y-6 sm:space-y-8 overflow-x-clip"
+    >
       {/* 1. Floating pill nav */}
       <header className="sticky top-4 z-40 flex justify-center pointer-events-none">
         <nav
@@ -69,22 +374,22 @@ export default function Landing({ onOpenLogin }: LandingProps) {
           </a>
           <a
             href="#how-it-works"
-            className="hidden sm:inline-block rounded-full px-3 py-1.5 text-sm font-medium text-[#9A9A9A] hover:text-[#F2F2F2] transition-colors whitespace-nowrap"
+            className="hidden sm:inline-flex rounded-full px-3 py-1.5 text-sm font-medium text-[#9A9A9A] hover:text-[#F2F2F2] transition-colors whitespace-nowrap"
           >
-            How it works
+            <RollText>How it works</RollText>
           </a>
           <a
             href="#security"
-            className="hidden sm:inline-block rounded-full px-3 py-1.5 text-sm font-medium text-[#9A9A9A] hover:text-[#F2F2F2] transition-colors whitespace-nowrap"
+            className="hidden sm:inline-flex rounded-full px-3 py-1.5 text-sm font-medium text-[#9A9A9A] hover:text-[#F2F2F2] transition-colors whitespace-nowrap"
           >
-            Security
+            <RollText>Security</RollText>
           </a>
           <button
             type="button"
             onClick={onOpenLogin}
             className="rounded-full bg-[#F2F2F2] text-[#0B0B0B] px-4 py-1.5 text-sm font-medium hover:bg-[#CFC6FF] transition-colors whitespace-nowrap cursor-pointer"
           >
-            Sign in
+            <RollText>Sign in</RollText>
           </button>
         </nav>
       </header>
@@ -92,39 +397,52 @@ export default function Landing({ onOpenLogin }: LandingProps) {
       <main id="top" className="max-w-[1360px] mx-auto space-y-6 sm:space-y-8">
         {/* 2. Hero gradient panel */}
         <section className="relative rounded-[28px] sm:rounded-[40px] sl-hero-gradient overflow-hidden px-5 sm:px-10 md:px-14 pt-14 sm:pt-20 pb-8 sm:pb-14">
+          <div
+            className="sl-drift-layer absolute -inset-10 pointer-events-none opacity-60"
+            aria-hidden="true"
+            style={{
+              background:
+                "radial-gradient(60% 55% at 25% 25%, rgba(10,102,245,0.55) 0%, transparent 70%), radial-gradient(50% 50% at 80% 70%, rgba(255,138,42,0.45) 0%, transparent 70%)",
+            }}
+          />
           <div className="sl-grain absolute inset-0 pointer-events-none opacity-40" aria-hidden="true" />
           <div className="relative z-10 max-w-5xl mx-auto text-center space-y-6">
             <h1
-              className="font-display font-semibold text-[#F2F2F2] leading-[0.95] tracking-[-0.04em]"
+              className="sl-hero-title font-display font-semibold text-[#F2F2F2] leading-[0.95] tracking-[-0.04em]"
               style={{ fontSize: "clamp(48px, 9vw, 132px)" }}
+              aria-label="Your files. In your locker."
             >
               Your files.
               <br />
               In your locker.
             </h1>
-            <p className="text-base sm:text-xl text-[#F2F2F2]/90 max-w-xl mx-auto font-normal leading-relaxed">
-              Upload, preview and share files, stored on Telegram.
+            <p className="sl-hero-sub text-base sm:text-xl text-[#F2F2F2]/90 max-w-xl mx-auto font-normal leading-relaxed">
+              Upload, preview and share{" "}
+              <span className="inline-block min-w-[4.5ch] font-semibold text-[#F2F2F2] border-b border-[#F2F2F2]/40">
+                {ROTATING_WORDS[wordIndex]}
+              </span>
+              , stored on Telegram.
             </p>
-            <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+            <div className="sl-hero-ctas flex flex-wrap items-center justify-center gap-3 pt-2">
               <button
                 type="button"
                 onClick={onOpenLogin}
-                className="rounded-[14px] bg-[#0B0B0B] text-[#F2F2F2] px-6 py-3.5 text-sm sm:text-base font-medium hover:bg-[#161616] transition-colors cursor-pointer"
+                className="sl-magnetic rounded-[14px] bg-[#0B0B0B] text-[#F2F2F2] px-6 py-3.5 text-sm sm:text-base font-medium hover:bg-[#161616] transition-colors cursor-pointer"
               >
-                Open your locker
+                <RollText>Open your locker</RollText>
               </button>
               <a
                 href="#how-it-works"
-                className="rounded-[14px] bg-[#F2F2F2]/90 text-[#0B0B0B] px-6 py-3.5 text-sm sm:text-base font-medium hover:bg-[#F2F2F2] transition-colors"
+                className="sl-magnetic rounded-[14px] bg-[#F2F2F2]/90 text-[#0B0B0B] px-6 py-3.5 text-sm sm:text-base font-medium hover:bg-[#F2F2F2] transition-colors"
               >
-                See how it works
+                <RollText>See how it works</RollText>
               </a>
             </div>
           </div>
 
           {/* Drive preview window frame (sample dummy files) */}
-          <div className="relative z-10 mt-12 sm:mt-16 max-w-5xl mx-auto">
-            <div className="rounded-[24px] bg-[#0B0B0B]/95 border border-[#2A2A2A] shadow-2xl overflow-hidden">
+          <div className="sl-hero-preview relative z-10 mt-12 sm:mt-16 max-w-5xl mx-auto">
+            <div className="sl-hero-preview-inner rounded-[24px] bg-[#0B0B0B]/95 border border-[#2A2A2A] shadow-2xl overflow-hidden will-change-transform">
               {/* Window chrome */}
               <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-[#2A2A2A] bg-[#161616]">
                 <div className="flex items-center gap-1.5 shrink-0" aria-hidden="true">
@@ -215,13 +533,13 @@ export default function Landing({ onOpenLogin }: LandingProps) {
 
         {/* 3. Two ways to store */}
         <section id="how-it-works" className="scroll-mt-24 space-y-5">
-          <div className="px-2">
-            <h2 className="font-display font-semibold text-3xl sm:text-5xl text-[#F2F2F2]">
+          <div className="px-2 overflow-hidden">
+            <h2 className="sl-section-heading font-display font-semibold text-3xl sm:text-5xl text-[#F2F2F2]">
               Two ways to store
             </h2>
           </div>
           <div className="grid gap-5 md:grid-cols-2">
-            <article className="relative rounded-[24px] sl-card-cloud text-[#0B0B0B] p-7 sm:p-10 min-h-[280px] sm:min-h-[340px] flex flex-col justify-between overflow-hidden">
+            <article className="sl-store-card relative rounded-[24px] sl-card-cloud text-[#0B0B0B] p-7 sm:p-10 min-h-[280px] sm:min-h-[340px] flex flex-col justify-between overflow-hidden will-change-transform">
               <div className="sl-grain absolute inset-0 pointer-events-none opacity-25" aria-hidden="true" />
               <div className="relative z-10 space-y-3">
                 <h3 className="font-display font-semibold text-3xl sm:text-4xl text-[#0B0B0B]">
@@ -240,12 +558,12 @@ export default function Landing({ onOpenLogin }: LandingProps) {
                   onClick={onOpenLogin}
                   className="rounded-[14px] bg-[#0B0B0B] text-[#F2F2F2] px-5 py-2.5 text-sm font-medium hover:bg-[#161616] transition-colors cursor-pointer"
                 >
-                  Sign in
+                  <RollText>Sign in</RollText>
                 </button>
               </div>
             </article>
 
-            <article className="relative rounded-[24px] sl-card-personal text-[#0B0B0B] p-7 sm:p-10 min-h-[280px] sm:min-h-[340px] flex flex-col justify-between overflow-hidden">
+            <article className="sl-store-card relative rounded-[24px] sl-card-personal text-[#0B0B0B] p-7 sm:p-10 min-h-[280px] sm:min-h-[340px] flex flex-col justify-between overflow-hidden will-change-transform">
               <div className="sl-grain absolute inset-0 pointer-events-none opacity-25" aria-hidden="true" />
               <div className="relative z-10 space-y-3">
                 <h3 className="font-display font-semibold text-3xl sm:text-4xl text-[#0B0B0B]">
@@ -264,7 +582,7 @@ export default function Landing({ onOpenLogin }: LandingProps) {
                   onClick={onOpenLogin}
                   className="rounded-[14px] bg-[#0B0B0B] text-[#F2F2F2] px-5 py-2.5 text-sm font-medium hover:bg-[#161616] transition-colors cursor-pointer"
                 >
-                  Connect Telegram
+                  <RollText>Connect Telegram</RollText>
                 </button>
               </div>
             </article>
@@ -272,58 +590,45 @@ export default function Landing({ onOpenLogin }: LandingProps) {
         </section>
 
         {/* 4. Drop it. Keep it. Share it. */}
-        <section className="rounded-[28px] sm:rounded-[40px] bg-[#161616] border border-[#2A2A2A] py-14 sm:py-20 overflow-hidden space-y-10">
-          <div className="px-6 text-center">
-            <h2 className="font-display font-semibold text-3xl sm:text-6xl text-[#F2F2F2]">
+        <section className="sl-marquee-section rounded-[28px] sm:rounded-[40px] bg-[#161616] border border-[#2A2A2A] py-14 sm:py-20 overflow-hidden space-y-10">
+          <div className="px-6 text-center overflow-hidden">
+            <h2 className="sl-section-heading font-display font-semibold text-3xl sm:text-6xl text-[#F2F2F2]">
               Drop it. Keep it. Share it.
             </h2>
           </div>
 
           <div className="space-y-4">
-            <div className="flex items-center justify-center gap-3 sm:gap-4 px-4 overflow-hidden">
-              {BRICK_ROW_1.map((brick) => (
-                <div
-                  key={brick.label}
-                  className={`flex items-center gap-2.5 rounded-[18px] px-5 sm:px-7 py-3.5 sm:py-4 text-sm sm:text-lg font-display font-semibold whitespace-nowrap shrink-0 ${brick.bg}`}
-                >
-                  {FOUR_POINT_STAR}
-                  <span>{brick.label}</span>
-                </div>
-              ))}
-            </div>
-
-            <div className="flex items-center justify-center gap-3 sm:gap-4 px-4 overflow-hidden">
-              {BRICK_ROW_2.map((brick) => (
-                <div
-                  key={brick.label}
-                  className={`flex items-center gap-2.5 rounded-[18px] px-5 sm:px-7 py-3.5 sm:py-4 text-sm sm:text-lg font-display font-semibold whitespace-nowrap shrink-0 ${brick.bg}`}
-                >
-                  {FOUR_POINT_STAR}
-                  <span>{brick.label}</span>
-                </div>
-              ))}
-            </div>
-
-            <div className="flex items-center justify-center gap-3 sm:gap-4 px-4 overflow-hidden">
-              {BRICK_ROW_3.map((brick) => (
-                <div
-                  key={brick.label}
-                  className={`flex items-center gap-2.5 rounded-[18px] px-5 sm:px-7 py-3.5 sm:py-4 text-sm sm:text-lg font-display font-semibold whitespace-nowrap shrink-0 ${brick.bg}`}
-                >
-                  {FOUR_POINT_STAR}
-                  <span>{brick.label}</span>
-                </div>
-              ))}
-            </div>
+            {renderBrickRow(BRICK_ROW_1, "sl-marquee-1")}
+            {renderBrickRow(BRICK_ROW_2, "sl-marquee-2")}
+            {renderBrickRow(BRICK_ROW_3, "sl-marquee-3")}
           </div>
         </section>
 
         {/* 5. How your files are protected */}
         <section id="security" className="scroll-mt-24 space-y-5">
-          <div className="px-2">
-            <h2 className="font-display font-semibold text-3xl sm:text-5xl text-[#F2F2F2]">
-              How your files are protected
-            </h2>
+          <div className="px-2 flex items-center justify-between gap-4">
+            <div className="overflow-hidden">
+              <h2 className="sl-section-heading font-display font-semibold text-3xl sm:text-5xl text-[#F2F2F2]">
+                How your files are protected
+              </h2>
+            </div>
+            {/* Decorative locker dial turning on scroll */}
+            <svg
+              viewBox="0 0 64 64"
+              className="sl-locker-dial hidden sm:block h-14 w-14 shrink-0 text-[#9A9A9A] will-change-transform"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.75"
+              aria-hidden="true"
+            >
+              <circle cx="32" cy="32" r="28" strokeOpacity="0.35" />
+              <circle cx="32" cy="32" r="18" strokeOpacity="0.55" />
+              <circle cx="32" cy="32" r="5" fill="#0A66F5" stroke="none" />
+              <line x1="32" y1="6" x2="32" y2="14" stroke="#F2F2F2" strokeWidth="2.5" strokeLinecap="round" />
+              <line x1="32" y1="50" x2="32" y2="58" strokeOpacity="0.4" strokeLinecap="round" />
+              <line x1="6" y1="32" x2="14" y2="32" strokeOpacity="0.4" strokeLinecap="round" />
+              <line x1="50" y1="32" x2="58" y2="32" strokeOpacity="0.4" strokeLinecap="round" />
+            </svg>
           </div>
           <div className="grid gap-5 md:grid-cols-2">
             <div className="rounded-[24px] bg-[#161616] border border-[#2A2A2A] p-7 sm:p-9 space-y-3">
@@ -350,9 +655,11 @@ export default function Landing({ onOpenLogin }: LandingProps) {
 
         {/* 6. Closing card */}
         <section className="rounded-[24px] bg-[#161616] border border-[#2A2A2A] px-6 sm:px-12 py-14 sm:py-20 text-center space-y-6">
-          <h2 className="font-display font-semibold text-4xl sm:text-6xl text-[#F2F2F2]">
-            Open your locker
-          </h2>
+          <div className="overflow-hidden">
+            <h2 className="sl-section-heading font-display font-semibold text-4xl sm:text-6xl text-[#F2F2F2]">
+              Open your locker
+            </h2>
+          </div>
           <p className="text-base text-[#9A9A9A] max-w-md mx-auto">
             Sign in with your invite account, or connect your own Telegram right
             from the browser.
@@ -361,30 +668,30 @@ export default function Landing({ onOpenLogin }: LandingProps) {
             <button
               type="button"
               onClick={onOpenLogin}
-              className="rounded-[14px] bg-[#F2F2F2] text-[#0B0B0B] px-7 py-3.5 text-base font-medium hover:bg-[#CFC6FF] transition-colors cursor-pointer"
+              className="sl-magnetic rounded-[14px] bg-[#F2F2F2] text-[#0B0B0B] px-7 py-3.5 text-base font-medium hover:bg-[#CFC6FF] transition-colors cursor-pointer"
             >
-              Open your locker
+              <RollText>Open your locker</RollText>
             </button>
           </div>
         </section>
       </main>
 
       {/* 7. Blue footer */}
-      <footer className="max-w-[1360px] mx-auto rounded-[28px] sm:rounded-[40px] bg-[#0A66F5] text-[#F2F2F2] px-6 sm:px-12 pt-10 sm:pt-14 pb-6 overflow-hidden">
+      <footer className="sl-footer max-w-[1360px] mx-auto rounded-[28px] sm:rounded-[40px] bg-[#0A66F5] text-[#F2F2F2] px-6 sm:px-12 pt-10 sm:pt-14 pb-6 overflow-hidden">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-6 pb-10 sm:pb-16">
           <div className="flex flex-wrap items-center gap-6 text-sm font-medium">
             <a href="#how-it-works" className="hover:underline">
-              How it works
+              <RollText>How it works</RollText>
             </a>
             <a href="#security" className="hover:underline">
-              Security
+              <RollText>Security</RollText>
             </a>
             <button
               type="button"
               onClick={onOpenLogin}
               className="hover:underline cursor-pointer"
             >
-              Sign in
+              <RollText>Sign in</RollText>
             </button>
           </div>
           <p className="text-sm text-[#F2F2F2]/85">
@@ -393,11 +700,15 @@ export default function Landing({ onOpenLogin }: LandingProps) {
         </div>
 
         <div
-          className="font-display font-semibold text-[#F2F2F2] leading-[0.85] tracking-[-0.05em] select-none text-center"
+          className="font-display font-semibold text-[#F2F2F2] leading-[0.85] tracking-[-0.05em] select-none text-center overflow-hidden"
           style={{ fontSize: "clamp(54px, 16vw, 220px)" }}
           aria-hidden="true"
         >
-          SkyLocker
+          {WORDMARK_LETTERS.map((letter, idx) => (
+            <span key={`${letter}-${idx}`} className="sl-wordmark-letter inline-block">
+              {letter}
+            </span>
+          ))}
         </div>
       </footer>
     </div>

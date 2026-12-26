@@ -88,6 +88,65 @@
     #161616;
 }
 
+@keyframes sl-drift {
+  0% {
+    transform: translate3d(-3%, -2%, 0) scale(1.06);
+  }
+  50% {
+    transform: translate3d(3%, 3%, 0) scale(1.1);
+  }
+  100% {
+    transform: translate3d(-3%, -2%, 0) scale(1.06);
+  }
+}
+
+.sl-drift-layer {
+  animation: sl-drift 20s ease-in-out infinite;
+  will-change: transform;
+}
+
+/* Rolling button/link text (pure CSS, transform only). */
+.sl-roll-text {
+  display: inline-flex;
+  align-items: center;
+  overflow: hidden;
+  line-height: 1.2;
+}
+
+.sl-roll-char {
+  display: inline-flex;
+  flex-direction: column;
+  height: 1.2em;
+  overflow: hidden;
+}
+
+.sl-roll-char > span {
+  display: block;
+  height: 1.2em;
+  line-height: 1.2em;
+  transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+.group:hover .sl-roll-char > span,
+.group:focus-visible .sl-roll-char > span,
+button:hover .sl-roll-char > span,
+button:focus-visible .sl-roll-char > span,
+a:hover .sl-roll-char > span,
+a:focus-visible .sl-roll-char > span {
+  transform: translateY(-100%);
+}
+
+/* Light theme overrides (toggled via data-theme="light" on <html>). */
+:root[data-theme="light"] {
+  --color-page: #f7f7f5;
+  --color-panel: #ffffff;
+  --color-border-subtle: #e4e4e0;
+  --color-ink: #111111;
+  --color-muted: #666660;
+  color-scheme: light;
+}
+
 .sl-card-cloud {
   background: linear-gradient(135deg, #0a66f5 0%, #cfc6ff 55%, #ff7da8 100%);
 }
@@ -97,6 +156,13 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .sl-drift-layer {
+    animation: none !important;
+  }
+  .sl-roll-char > span {
+    transition: none !important;
+    transform: none !important;
+  }
   *,
   *::before,
   *::after {
