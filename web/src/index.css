@@ -147,6 +147,55 @@ a:focus-visible .sl-roll-char > span {
   color-scheme: light;
 }
 
+@keyframes sl-shake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-6px); }
+  40% { transform: translateX(6px); }
+  60% { transform: translateX(-4px); }
+  80% { transform: translateX(4px); }
+}
+
+.sl-shake {
+  animation: sl-shake 0.36s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
+@keyframes sl-slide-in {
+  from {
+    opacity: 0;
+    transform: translateX(18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.sl-slide-in {
+  animation: sl-slide-in 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes sl-marquee-left {
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
+}
+
+@keyframes sl-marquee-right {
+  from { transform: translateX(-50%); }
+  to { transform: translateX(0); }
+}
+
+.sl-login-row-1 {
+  animation: sl-marquee-left 34s linear infinite;
+}
+
+.sl-login-row-2 {
+  animation: sl-marquee-right 38s linear infinite;
+}
+
+.sl-login-row-3 {
+  animation: sl-marquee-left 32s linear infinite;
+}
+
 .sl-card-cloud {
   background: linear-gradient(135deg, #0a66f5 0%, #cfc6ff 55%, #ff7da8 100%);
 }
@@ -156,7 +205,12 @@ a:focus-visible .sl-roll-char > span {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .sl-drift-layer {
+  .sl-drift-layer,
+  .sl-login-row-1,
+  .sl-login-row-2,
+  .sl-login-row-3,
+  .sl-shake,
+  .sl-slide-in {
     animation: none !important;
   }
   .sl-roll-char > span {
