@@ -411,7 +411,7 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
     const row = db
       .prepare(
         `SELECT s.file_id, s.expires_at, s.max_downloads, s.download_count, s.revoked, s.password_hash,
-                f.name, COALESCE(SUM(p.size), 0) AS size
+                f.name, f.encrypted, COALESCE(SUM(p.size), 0) AS size
          FROM shares s
          JOIN files f ON f.id = s.file_id
          JOIN parts p ON p.file_id = f.id
@@ -427,6 +427,7 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
           revoked: number;
           password_hash: string | null;
           name: string;
+          encrypted: number;
           size: number;
         }
       | undefined;
@@ -518,6 +519,7 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
       totalSize,
       part,
       parsedRange,
+      encrypted: Boolean(row.encrypted),
     });
   });
 

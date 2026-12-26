@@ -9,6 +9,15 @@ import { createFilesRouter } from "../files.js";
 import { createSharesRouter } from "../shares.js";
 import { createAdminRouter } from "../admin.js";
 import { deleteFileSafely, retryPendingDeletes } from "../deleteFile.js";
+import {
+  ENC_HEADER_SIZE,
+  decryptChunk,
+  deriveFileKey,
+  encryptFileChunked,
+  encryptedChunkRange,
+  encryptedSizeForPlain,
+  parseEncHeader,
+} from "../cryptoFile.js";
 import type { AppConfig } from "../config.js";
 
 async function main() {
@@ -395,9 +404,68 @@ async function main() {
 
     const bobFiles = await req("GET", "/api/files", { Cookie: cookieBob });
     assert.equal((bobFiles.json.files as Array<{ id: number }>).length, 1);
-    console.log("PASS 5/5: Metadata rename, password-protected shares, and Trash/Restore.");
+    console.log("PASS 5/6: Metadata rename, password-protected shares, and Trash/Restore.");
 
-    console.log("\nALL 5 SECURITY TEST SUITES PASSED.");
+    // TEST 6: Chunked AES-256-GCM file encryption, cross-chunk Range decrypt, tamper + wrong-key rejection
+    const cryptoMod = await import("node:crypto");
+    const plainPath = path.join(tmp, "plain.bin");
+    const encPath = path.join(tmp, "enc.bin");
+    const chunkSize = 64 * 1024; // 64 KiB chunks so 170 KiB spans 3 chunks
+    const plainBytes = cryptoMod.randomBytes(170 * 1024 + 13);
+    fs.writeFileSync(plainPath, plainBytes);
+
+    const encRes = await encryptFileChunked(plainPath, encPath, "master-key-abc", chunkSize);
+    assert.equal(encRes.plainSize, plainBytes.length);
+    assert.equal(encRes.encryptedSize, encryptedSizeForPlain(plainBytes.length, chunkSize));
+
+    const encData = fs.readFileSync(encPath);
+    assert.equal(encData.length, encRes.encryptedSize);
+    assert.ok(!encData.includes(plainBytes.subarray(0, 64)), "Ciphertext must not expose plaintext");
+
+    const header = parseEncHeader(encData.subarray(0, ENC_HEADER_SIZE));
+    const fileKey = deriveFileKey("master-key-abc", header.salt);
+
+    // Full decrypt across all chunks
+    const decryptedParts: Buffer[] = [];
+    const totalChunks = Math.ceil(plainBytes.length / chunkSize);
+    for (let i = 0; i < totalChunks; i++) {
+      const r = encryptedChunkRange(i, plainBytes.length, chunkSize);
+      decryptedParts.push(decryptChunk(fileKey, header, i, encData.subarray(r.offset, r.offset + r.length)));
+    }
+    assert.ok(Buffer.concat(decryptedParts).equals(plainBytes), "Full decrypted bytes must match original");
+
+    // Cross-chunk Range slice decrypt (starts mid-chunk 0, ends mid-chunk 2)
+    const rangeStart = 5000;
+    const rangeEnd = chunkSize * 2 + 17;
+    const firstC = Math.floor(rangeStart / chunkSize);
+    const lastC = Math.floor(rangeEnd / chunkSize);
+    const rangeOut: Buffer[] = [];
+    for (let i = firstC; i <= lastC; i++) {
+      const r = encryptedChunkRange(i, plainBytes.length, chunkSize);
+      let ch = decryptChunk(fileKey, header, i, encData.subarray(r.offset, r.offset + r.length));
+      const cStart = i * chunkSize;
+      const s = Math.max(0, rangeStart - cStart);
+      const e = Math.min(ch.length, rangeEnd - cStart + 1);
+      rangeOut.push(ch.subarray(s, e));
+    }
+    assert.ok(
+      Buffer.concat(rangeOut).equals(plainBytes.subarray(rangeStart, rangeEnd + 1)),
+      "Cross-chunk Range decrypt must match exact slice",
+    );
+
+    // Wrong key MUST fail loudly
+    const wrongKey = deriveFileKey("wrong-master-key", header.salt);
+    const c0 = encryptedChunkRange(0, plainBytes.length, chunkSize);
+    assert.throws(() => decryptChunk(wrongKey, header, 0, encData.subarray(c0.offset, c0.offset + c0.length)));
+
+    // Tampering with 1 byte MUST fail loudly (GCM tag check)
+    const tampered = Buffer.from(encData.subarray(c0.offset, c0.offset + c0.length));
+    tampered[tampered.length - 1] ^= 0xff;
+    assert.throws(() => decryptChunk(fileKey, header, 0, tampered));
+
+    console.log("PASS 6/6: Chunked AES-256-GCM encryption (full, cross-chunk Range, wrong-key & tamper rejection).");
+
+    console.log("\nALL 6 SECURITY TEST SUITES PASSED.");
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     db.close();

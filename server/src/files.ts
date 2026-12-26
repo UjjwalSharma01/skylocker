@@ -10,6 +10,7 @@ import { createRateLimiter, requireAuth } from "./auth.js";
 import { getSharedBotClient, withFloodWaitOnce } from "./telegram/client.js";
 import { parseSingleRange, streamTelegramFile } from "./streamDownload.js";
 import { deleteFileSafely } from "./deleteFile.js";
+import { encryptFileChunked, getFileEncryptionMasterKey } from "./cryptoFile.js";
 
 const MAX_FILE_SIZE = 2 * 1024 * 1024 * 1024; // 2 GB in v1
 const CHUNK_SIZE = 4 * 1024 * 1024; // 4 MiB per HTTP chunk
@@ -242,6 +243,7 @@ async function runTelegramSaveJob(
   },
 ): Promise<void> {
   activeJobs.add(row.id);
+  const encryptedTempPath = `${row.temp_path}.enc`;
   try {
     const st = await fsp.stat(row.temp_path);
     if (st.size !== row.total_size) {
@@ -256,6 +258,14 @@ async function runTelegramSaveJob(
     const sha256 = await computeFileSha256(row.temp_path);
     const mimeType = await detectMimeFromMagicBytes(row.temp_path);
 
+    // Encrypt the file in 1 MiB AES-256-GCM chunks before uploading to Telegram.
+    const masterKey = getFileEncryptionMasterKey(config.dbBackupKey);
+    const { encryptedSize } = await encryptFileChunked(
+      row.temp_path,
+      encryptedTempPath,
+      masterKey,
+    );
+
     db.prepare(
       "UPDATE uploads SET stage = 'uploading_main', tg_uploaded_bytes = 0 WHERE id = ?",
     ).run(row.id);
@@ -265,7 +275,11 @@ async function runTelegramSaveJob(
     // Downloads restore the original filename from SQLite.
     const opaqueFileName = `sl_u${row.user_id}_f${row.file_id}_p0.bin`;
     const opaqueTag = `SkyLocker · User #${row.user_id} · File #${row.file_id} · Part 0\n#u${row.user_id} #f${row.file_id}`;
-    const customFile = new tgUploads.CustomFile(opaqueFileName, st.size, row.temp_path);
+    const customFile = new tgUploads.CustomFile(
+      opaqueFileName,
+      encryptedSize,
+      encryptedTempPath,
+    );
 
     let lastReportedBytes = -1;
     const mainMessage = await withFloodWaitOnce("upload", () =>
@@ -315,11 +329,9 @@ async function runTelegramSaveJob(
       `INSERT INTO parts (file_id, "index", main_message_id, backup_message_id, size)
        VALUES (?, 0, ?, ?, ?)`,
     ).run(row.file_id, mainMessage.id, backupMessage.id, st.size);
-    db.prepare("UPDATE files SET status = 'saved', sha256 = ?, mime_type = ? WHERE id = ?").run(
-      sha256,
-      mimeType,
-      row.file_id,
-    );
+    db.prepare(
+      "UPDATE files SET status = 'saved', sha256 = ?, mime_type = ?, encrypted = 1 WHERE id = ?",
+    ).run(sha256, mimeType, row.file_id);
     db.prepare(
       "UPDATE uploads SET stage = 'saved', tg_uploaded_bytes = ?, error_message = NULL WHERE id = ?",
     ).run(st.size, row.id);
@@ -342,6 +354,7 @@ async function runTelegramSaveJob(
   } finally {
     activeJobs.delete(row.id);
     await fsp.rm(row.temp_path, { force: true }).catch(() => {});
+    await fsp.rm(encryptedTempPath, { force: true }).catch(() => {});
   }
 }
 
@@ -1120,14 +1133,14 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
 
     const fileRow = db
       .prepare(
-        `SELECT f.id, f.name, f.mime_type AS mimeType, SUM(p.size) AS size
+        `SELECT f.id, f.name, f.mime_type AS mimeType, f.encrypted, SUM(p.size) AS size
          FROM files f
          JOIN parts p ON p.file_id = f.id
          WHERE f.id = ? AND f.user_id = ? AND f.status = 'saved'
          GROUP BY f.id`,
       )
       .get(fileId, user.id) as
-      | { id: number; name: string; mimeType: string | null; size: number }
+      | { id: number; name: string; mimeType: string | null; encrypted: number; size: number }
       | undefined;
 
     if (!fileRow) {
@@ -1172,6 +1185,7 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
       totalSize,
       part,
       parsedRange,
+      encrypted: Boolean(fileRow.encrypted),
       inline: true,
       contentType: safeMime,
       cacheControl: safeMime.startsWith("image/") ? "private, max-age=3600" : "no-store",
@@ -1189,13 +1203,15 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
 
     const fileRow = db
       .prepare(
-        `SELECT f.id, f.name, SUM(p.size) AS size
+        `SELECT f.id, f.name, f.encrypted, SUM(p.size) AS size
          FROM files f
          JOIN parts p ON p.file_id = f.id
          WHERE f.id = ? AND f.user_id = ? AND f.status = 'saved'
          GROUP BY f.id`,
       )
-      .get(fileId, user.id) as { id: number; name: string; size: number } | undefined;
+      .get(fileId, user.id) as
+      | { id: number; name: string; encrypted: number; size: number }
+      | undefined;
 
     if (!fileRow) {
       res.status(404).json({ error: "File not found." });
@@ -1233,6 +1249,7 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
       totalSize,
       part,
       parsedRange,
+      encrypted: Boolean(fileRow.encrypted),
     });
   });
 

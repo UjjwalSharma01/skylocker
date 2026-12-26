@@ -1,6 +1,14 @@
 import type { Request, Response } from "express";
 import type { AppConfig } from "./config.js";
 import { getSharedBotClient, withFloodWaitOnce } from "./telegram/client.js";
+import {
+  ENC_HEADER_SIZE,
+  decryptChunk,
+  deriveFileKey,
+  encryptedChunkRange,
+  getFileEncryptionMasterKey,
+  parseEncHeader,
+} from "./cryptoFile.js";
 
 export function formatContentDisposition(fileName: string): string {
   const asciiFallback = fileName.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_");
@@ -58,6 +66,7 @@ export async function streamTelegramFile(options: {
   totalSize: number;
   part: PartRef;
   parsedRange: { start: number; end: number } | null;
+  encrypted?: boolean;
   inline?: boolean;
   contentType?: string;
   cacheControl?: string;
@@ -71,6 +80,7 @@ export async function streamTelegramFile(options: {
     totalSize,
     part,
     parsedRange,
+    encrypted = false,
     inline = false,
     contentType = "application/octet-stream",
     cacheControl = "no-store",
@@ -128,31 +138,7 @@ export async function streamTelegramFile(options: {
       res.status(200);
     }
 
-    const alignedOffset = Math.floor(start / 4096) * 4096;
-    let toSkip = start - alignedOffset;
-    let remaining = contentLength;
-
-    for await (const chunk of client.iterDownload(msg, {
-      offset: alignedOffset,
-      limit: remaining + toSkip,
-      signal: abortController.signal,
-    })) {
-      if (abortController.signal.aborted || remaining <= 0) break;
-
-      let slice = chunk;
-      if (toSkip > 0) {
-        if (slice.length <= toSkip) {
-          toSkip -= slice.length;
-          continue;
-        }
-        slice = slice.subarray(toSkip);
-        toSkip = 0;
-      }
-      if (slice.length > remaining) {
-        slice = slice.subarray(0, remaining);
-      }
-
-      remaining -= slice.length;
+    const writeWithBackpressure = async (slice: Buffer) => {
       if (!res.write(slice)) {
         await new Promise<void>((resolve) => {
           const onDrain = () => {
@@ -166,6 +152,90 @@ export async function streamTelegramFile(options: {
           res.once("drain", onDrain);
           res.once("close", onClose);
         });
+      }
+    };
+
+    const readExactRange = async (offset: number, length: number): Promise<Buffer> => {
+      const aligned = Math.floor(offset / 4096) * 4096;
+      let toSkip = offset - aligned;
+      let left = length;
+      const chunks: Buffer[] = [];
+      for await (const chunk of client.iterDownload(msg, {
+        offset: aligned,
+        limit: left + toSkip,
+        signal: abortController.signal,
+      })) {
+        if (abortController.signal.aborted || left <= 0) break;
+        let slice = chunk;
+        if (toSkip > 0) {
+          if (slice.length <= toSkip) {
+            toSkip -= slice.length;
+            continue;
+          }
+          slice = slice.subarray(toSkip);
+          toSkip = 0;
+        }
+        if (slice.length > left) {
+          slice = slice.subarray(0, left);
+        }
+        chunks.push(slice);
+        left -= slice.length;
+      }
+      return Buffer.concat(chunks);
+    };
+
+    if (encrypted) {
+      const headerBuf = await readExactRange(0, ENC_HEADER_SIZE);
+      const header = parseEncHeader(headerBuf);
+      const key = deriveFileKey(
+        getFileEncryptionMasterKey(config.dbBackupKey),
+        header.salt,
+      );
+
+      const firstChunk = Math.floor(start / header.chunkPlainSize);
+      const lastChunk = Math.floor(end / header.chunkPlainSize);
+
+      for (let idx = firstChunk; idx <= lastChunk; idx++) {
+        if (abortController.signal.aborted) break;
+        const info = encryptedChunkRange(idx, totalSize, header.chunkPlainSize);
+        const encChunk = await readExactRange(info.offset, info.length);
+        let plainChunk = decryptChunk(key, header, idx, encChunk);
+
+        const chunkPlainStart = idx * header.chunkPlainSize;
+        const sliceStart = Math.max(0, start - chunkPlainStart);
+        const sliceEnd = Math.min(plainChunk.length, end - chunkPlainStart + 1);
+        if (sliceStart > 0 || sliceEnd < plainChunk.length) {
+          plainChunk = plainChunk.subarray(sliceStart, sliceEnd);
+        }
+        await writeWithBackpressure(plainChunk);
+      }
+    } else {
+      const alignedOffset = Math.floor(start / 4096) * 4096;
+      let toSkip = start - alignedOffset;
+      let remaining = contentLength;
+
+      for await (const chunk of client.iterDownload(msg, {
+        offset: alignedOffset,
+        limit: remaining + toSkip,
+        signal: abortController.signal,
+      })) {
+        if (abortController.signal.aborted || remaining <= 0) break;
+
+        let slice = chunk;
+        if (toSkip > 0) {
+          if (slice.length <= toSkip) {
+            toSkip -= slice.length;
+            continue;
+          }
+          slice = slice.subarray(toSkip);
+          toSkip = 0;
+        }
+        if (slice.length > remaining) {
+          slice = slice.subarray(0, remaining);
+        }
+
+        remaining -= slice.length;
+        await writeWithBackpressure(slice);
       }
     }
 

@@ -151,6 +151,9 @@ export function openDatabase(dataDir: string): DatabaseSync {
   if (!fileCols.has("mime_type")) {
     db.exec("ALTER TABLE files ADD COLUMN mime_type TEXT");
   }
+  if (!fileCols.has("encrypted")) {
+    db.exec("ALTER TABLE files ADD COLUMN encrypted INTEGER NOT NULL DEFAULT 0");
+  }
 
   const shareCols = new Set(
     (
