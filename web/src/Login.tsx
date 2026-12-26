@@ -9,7 +9,8 @@ import {
 import { RollText } from "./ui/RollText";
 import { LoadingDots } from "./ui/LoadingDots";
 import { CountryPicker } from "./ui/CountryPicker";
-import { CLOUD_ENABLED } from "./config.ts";
+import { GITHUB_REPO_URL, GitHubIcon } from "./ui/GitHubLink";
+import { CLOUD_ENABLED, SUPPORT_UPI_ID, SUPPORT_UPI_URL } from "./config.ts";
 
 type StorageMode = "telegram" | "cloud";
 type PromptKind = "code" | "password" | "email" | "emailCode";
@@ -117,6 +118,17 @@ export default function Login({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [errorKey, setErrorKey] = useState(0);
+  const [upiCopied, setUpiCopied] = useState(false);
+
+  async function handleCopyUpi() {
+    try {
+      await navigator.clipboard.writeText(SUPPORT_UPI_ID);
+      setUpiCopied(true);
+      window.setTimeout(() => setUpiCopied(false), 2000);
+    } catch {
+      // ID stays visible to copy manually.
+    }
+  }
 
   // Scrub deprecated custom API-keys entry from earlier builds.
   useEffect(() => {
@@ -133,7 +145,6 @@ export default function Login({
   }
 
   function switchStorageMode(next: StorageMode) {
-    if (!CLOUD_ENABLED && next === "cloud") return;
     setStorageMode(next);
     setError(null);
     if (next === "telegram" && !promptKind && hasBundledKeys) {
@@ -390,59 +401,48 @@ export default function Login({
       {/* Right split: dark form panel */}
       <main className="flex flex-col justify-center items-center px-5 py-10 sm:px-10 lg:px-14">
         <div className="w-full max-w-[440px] space-y-6">
-          {/* Storage mode sliding pill switch — hide Cloud completely when disabled */}
-          {CLOUD_ENABLED ? (
-            <div
-              role="tablist"
-              aria-label="Storage mode"
-              className="relative grid grid-cols-2 rounded-[16px] bg-[var(--color-panel)] border border-[var(--color-border-subtle)] p-1"
+          {/* Storage mode sliding pill switch — Your own Telegram first (default) */}
+          <div
+            role="tablist"
+            aria-label="Storage mode"
+            className="relative grid grid-cols-2 rounded-[16px] bg-[var(--color-panel)] border border-[var(--color-border-subtle)] p-1"
+          >
+            <span
+              aria-hidden="true"
+              className="absolute top-1 bottom-1 left-1 w-[calc(50%-0.25rem)] rounded-[12px] bg-[#0A66F5] transition-transform duration-300 ease-out"
+              style={{
+                transform: storageMode === "cloud" ? "translateX(100%)" : "translateX(0%)",
+              }}
+            />
+            <button
+              type="button"
+              role="tab"
+              aria-selected={storageMode === "telegram"}
+              onClick={() => switchStorageMode("telegram")}
+              className={`relative z-10 rounded-[12px] py-2.5 text-sm font-medium transition-colors cursor-pointer ${
+                storageMode === "telegram"
+                  ? "text-[#F2F2F2]"
+                  : "text-[var(--color-muted)] hover:text-[var(--color-ink)]"
+              }`}
             >
-              <span
-                aria-hidden="true"
-                className="absolute top-1 bottom-1 left-1 w-[calc(50%-0.25rem)] rounded-[12px] bg-[#0A66F5] transition-transform duration-300 ease-out"
-                style={{
-                  transform: storageMode === "cloud" ? "translateX(100%)" : "translateX(0%)",
-                }}
-              />
-              <button
-                type="button"
-                role="tab"
-                aria-selected={storageMode === "telegram"}
-                onClick={() => switchStorageMode("telegram")}
-                className={`relative z-10 rounded-[12px] py-2.5 text-sm font-medium transition-colors cursor-pointer ${
-                  storageMode === "telegram"
-                    ? "text-[#F2F2F2]"
-                    : "text-[var(--color-muted)] hover:text-[var(--color-ink)]"
-                }`}
-              >
-                Your own Telegram
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={storageMode === "cloud"}
-                onClick={() => switchStorageMode("cloud")}
-                className={`relative z-10 rounded-[12px] py-2.5 text-sm font-medium transition-colors cursor-pointer ${
-                  storageMode === "cloud"
-                    ? "text-[#F2F2F2]"
-                    : "text-[var(--color-muted)] hover:text-[var(--color-ink)]"
-                }`}
-              >
-                SkyLocker Cloud
-              </button>
-            </div>
-          ) : (
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="font-display font-semibold text-xl text-[var(--color-ink)]">
-                Your own Telegram
-              </h2>
-              <span className="rounded-full border border-[#0A66F5]/35 bg-[#0A66F5]/10 px-2.5 py-1 text-[11px] font-medium text-[#CFC6FF]">
-                Available now
-              </span>
-            </div>
-          )}
+              Your own Telegram
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={storageMode === "cloud"}
+              onClick={() => switchStorageMode("cloud")}
+              className={`relative z-10 rounded-[12px] py-2.5 text-sm font-medium transition-colors cursor-pointer ${
+                storageMode === "cloud"
+                  ? "text-[#F2F2F2]"
+                  : "text-[var(--color-muted)] hover:text-[var(--color-ink)]"
+              }`}
+            >
+              SkyLocker Cloud
+            </button>
+          </div>
 
-          {storageMode === "telegram" || !CLOUD_ENABLED ? (
+          {storageMode === "telegram" ? (
             <section className="space-y-5 sl-slide-in" key="telegram-panel">
               <div className="rounded-[14px] border border-[#0A66F5]/35 bg-[#0A66F5]/10 px-4 py-3 text-xs text-[#F2F2F2]/90 leading-relaxed space-y-1">
                 <p className="font-semibold text-[#CFC6FF]">
@@ -671,6 +671,94 @@ export default function Login({
                 </form>
               )}
             </section>
+          ) : !CLOUD_ENABLED ? (
+            <section className="space-y-4 sl-slide-in" key="cloud-soon-panel">
+              <div className="relative rounded-[20px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] overflow-hidden p-5 space-y-4">
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-0 opacity-15 pointer-events-none"
+                  style={{
+                    background:
+                      "linear-gradient(135deg, #0A66F5 0%, #CFC6FF 55%, #FF7DA8 100%)",
+                  }}
+                />
+                <div className="relative z-10 flex items-center justify-between gap-2">
+                  <h2 className="font-display font-semibold text-xl text-[var(--color-ink)]">
+                    SkyLocker Cloud
+                  </h2>
+                  <span className="shrink-0 rounded-full border border-[#FFB020]/35 bg-[#FFB020]/10 px-2.5 py-1 text-[11px] font-medium text-[#FFD59A]">
+                    Under development
+                  </span>
+                </div>
+
+                <p className="relative z-10 text-sm text-[var(--color-ink)]/90 leading-relaxed">
+                  A full Google Drive–style experience — free, with no Telegram account required.
+                </p>
+
+                <ul className="relative z-10 space-y-2 text-xs text-[var(--color-muted)] leading-relaxed">
+                  <li className="flex items-start gap-2">
+                    <span aria-hidden="true" className="mt-1.5 h-1.5 w-1.5 rounded-full bg-[#CFC6FF] shrink-0" />
+                    <span>Free cloud storage with simple email login</span>
+                  </li>
+                  <li className="flex items-start gap-2">
+                    <span aria-hidden="true" className="mt-1.5 h-1.5 w-1.5 rounded-full bg-[#CFC6FF] shrink-0" />
+                    <span>Share links with passwords, expiry & download limits</span>
+                  </li>
+                  <li className="flex items-start gap-2">
+                    <span aria-hidden="true" className="mt-1.5 h-1.5 w-1.5 rounded-full bg-[#CFC6FF] shrink-0" />
+                    <span>Folders, previews, Trash & Restore, and multi-select</span>
+                  </li>
+                </ul>
+
+                <div className="relative z-10 rounded-[14px] border border-[var(--color-border-subtle)] bg-[var(--color-page)]/90 p-3.5 space-y-3">
+                  <p className="text-xs text-[var(--color-muted)] leading-relaxed">
+                    Solo indie project built on a small budget — we&rsquo;re raising server funds to launch Cloud as soon as possible.
+                  </p>
+                  <div className="space-y-2">
+                    <p className="text-[11px] font-medium text-[#CFC6FF]">
+                      Optional support via UPI
+                    </p>
+                    <div className="flex items-center justify-between gap-2 rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] px-3 py-2">
+                      <code className="font-mono text-xs text-[var(--color-ink)] select-all truncate">
+                        {SUPPORT_UPI_ID}
+                      </code>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyUpi()}
+                        className="shrink-0 rounded-[8px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-2.5 py-1 text-[11px] font-medium text-[var(--color-ink)] hover:bg-[#242424] transition-colors cursor-pointer"
+                      >
+                        {upiCopied ? "Copied" : "Copy"}
+                      </button>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <a
+                        href={SUPPORT_UPI_URL}
+                        className="flex-1 inline-flex items-center justify-center rounded-[10px] bg-[#0A66F5] px-3 py-2 text-xs font-semibold text-[#F2F2F2] hover:bg-[#2577F7] transition-colors"
+                      >
+                        Open UPI app
+                      </a>
+                      <a
+                        href={GITHUB_REPO_URL}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] px-3 py-2 text-xs font-medium text-[var(--color-ink)] hover:bg-[#242424] transition-colors"
+                      >
+                        <GitHubIcon className="h-3.5 w-3.5" />
+                        <span>Contribute</span>
+                      </a>
+                    </div>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => switchStorageMode("telegram")}
+                  className="relative z-10 w-full rounded-[12px] bg-[#F2F2F2] text-[#0B0B0B] px-4 py-2.5 text-sm font-medium hover:bg-[#CFC6FF] transition-colors cursor-pointer"
+                >
+                  <RollText>Use Your own Telegram now</RollText>
+                </button>
+              </div>
+            </section>
           ) : (
             <section className="space-y-5 sl-slide-in" key="cloud-panel">
               <div className="flex items-center justify-between gap-2">
@@ -788,13 +876,24 @@ export default function Login({
             </section>
           )}
 
-          {!CLOUD_ENABLED ? (
-            <div className="rounded-[12px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)]/70 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs text-[var(--color-muted)]">
-              <span>SkyLocker Cloud & share links</span>
-              <span className="shrink-0 rounded-full border border-[#FFB020]/30 bg-[#FFB020]/10 px-2 py-0.5 text-[10px] font-medium text-[#FFD59A]">
-                Under development
-              </span>
-            </div>
+          {!CLOUD_ENABLED && storageMode === "telegram" ? (
+            <button
+              type="button"
+              onClick={() => switchStorageMode("cloud")}
+              className="w-full rounded-[14px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)]/80 hover:border-[#3A3A3A] px-4 py-3 text-left transition-colors cursor-pointer space-y-1"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-[var(--color-ink)]">
+                  SkyLocker Cloud & share links
+                </span>
+                <span className="shrink-0 rounded-full border border-[#FFB020]/30 bg-[#FFB020]/10 px-2 py-0.5 text-[10px] font-medium text-[#FFD59A]">
+                  Under development
+                </span>
+              </div>
+              <p className="text-[11px] text-[var(--color-muted)] leading-relaxed">
+                Free Drive-style cloud storage & share links coming soon. Tap to see details or support server costs via UPI.
+              </p>
+            </button>
           ) : null}
 
           <p className="text-center text-xs text-[var(--color-muted)]">
