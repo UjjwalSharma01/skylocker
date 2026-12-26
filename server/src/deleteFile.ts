@@ -120,3 +120,35 @@ export async function deleteFileSafely(
 
   return "deleted";
 }
+
+/**
+ * Retries all files currently stuck in status = 'deleting'.
+ * Called on server startup and hourly by the background timer.
+ */
+export async function retryPendingDeletes(
+  db: DatabaseSync,
+  config: AppConfig,
+  deleter?: DeleteChannelsFn,
+): Promise<{ attempted: number; completed: number; failed: number }> {
+  const rows = db
+    .prepare("SELECT id FROM files WHERE status = 'deleting' ORDER BY id ASC")
+    .all() as Array<{ id: number }>;
+
+  let completed = 0;
+  let failed = 0;
+
+  for (const row of rows) {
+    try {
+      const outcome = await deleteFileSafely(db, config, row.id, null, deleter);
+      if (outcome === "deleted") completed++;
+    } catch (err) {
+      failed++;
+      console.error(
+        `[delete-retry] file #${row.id} still pending:`,
+        err instanceof Error ? err.message : err,
+      );
+    }
+  }
+
+  return { attempted: rows.length, completed, failed };
+}

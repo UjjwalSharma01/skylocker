@@ -8,7 +8,7 @@ import { createSession, SESSION_COOKIE_NAME } from "../auth.js";
 import { createFilesRouter } from "../files.js";
 import { createSharesRouter } from "../shares.js";
 import { createAdminRouter } from "../admin.js";
-import { deleteFileSafely } from "../deleteFile.js";
+import { deleteFileSafely, retryPendingDeletes } from "../deleteFile.js";
 import type { AppConfig } from "../config.js";
 
 async function main() {
@@ -161,7 +161,61 @@ async function main() {
       410,
       "Legitimate resume with valid signed grant cookie must pass the limit check",
     );
-    console.log("PASS 1/4: Share download limit enforced on Range requests (resume still allowed).");
+
+    // TEST 1b: bytes=1- WITHOUT a resume cookie BEFORE the limit is used MUST count
+    const shareRes2 = await req(
+      "POST",
+      `/api/files/${fileAlice}/shares`,
+      { Cookie: cookieAlice },
+      { expiresHours: 24, maxDownloads: 1 },
+    );
+    assert.equal(shareRes2.status, 201);
+    const token2 = (shareRes2.json.share as { token: string }).token;
+    const th2 = sha256Hex(token2);
+
+    await req("GET", `/api/shares/${token2}/download`, { Range: "bytes=1-" });
+    const count2 = db
+      .prepare("SELECT download_count FROM shares WHERE token_hash = ?")
+      .get(th2) as { download_count: number };
+    assert.equal(count2.download_count, 1, "bytes=1- without resume cookie must count");
+
+    const bypass2 = await req("GET", `/api/shares/${token2}/download`, { Range: "bytes=1-" });
+    assert.equal(bypass2.status, 410, "Second bytes=1- without cookie must be rejected with 410");
+
+    // TEST 1c: A full re-download WITH a valid resume cookie MUST still count
+    const shareRes3 = await req(
+      "POST",
+      `/api/files/${fileAlice}/shares`,
+      { Cookie: cookieAlice },
+      { expiresHours: 24, maxDownloads: 2 },
+    );
+    assert.equal(shareRes3.status, 201);
+    const token3 = (shareRes3.json.share as { token: string }).token;
+    const th3 = sha256Hex(token3);
+    const exp3 = Date.now() + 60_000;
+    const payload3 = `${th3.slice(0, 16)}.${exp3}`;
+    const sig3 = crypto
+      .createHmac("sha256", config.sessionSecret)
+      .update(payload3)
+      .digest("base64url");
+    const resumeCookie3 = `sl_dl_${th3.slice(0, 12)}=${payload3}.${sig3}`;
+
+    // 1st full download (no Range, no cookie) -> count = 1
+    await req("GET", `/api/shares/${token3}/download`);
+    // 2nd full re-download (no Range, WITH resume cookie) -> MUST count = 2
+    await req("GET", `/api/shares/${token3}/download`, { Cookie: resumeCookie3 });
+    const count3 = db
+      .prepare("SELECT download_count FROM shares WHERE token_hash = ?")
+      .get(th3) as { download_count: number };
+    assert.equal(count3.download_count, 2, "Full re-download with resume cookie must count");
+
+    // 3rd full re-download (WITH resume cookie) -> MUST get 410 Gone
+    const thirdFull = await req("GET", `/api/shares/${token3}/download`, {
+      Cookie: resumeCookie3,
+    });
+    assert.equal(thirdFull.status, 410, "Full re-download after limit exhausted must get 410");
+
+    console.log("PASS 1/4: Share download limit enforced on Range requests (bytes=1- counts, full re-download with cookie counts, byte>0 resume allowed).");
 
     // TEST 2: Reported file cannot get new share links until owner reviews it
     const reportRes = await req(
@@ -259,15 +313,15 @@ async function main() {
     assert.equal(partState.main_deleted, 1);
     assert.equal(partState.backup_deleted, 0);
 
-    // Retry: must skip already-deleted MAIN and only retry BACKUP
+    // Retry via automatic retryPendingDeletes: must skip already-deleted MAIN and only retry BACKUP
     calls.length = 0;
     failBackup = false;
-    const retryOutcome = await deleteFileSafely(db, config, fileAlice, aliceId, mockDeleter);
-    assert.equal(retryOutcome, "deleted");
+    const retryStats = await retryPendingDeletes(db, config, mockDeleter);
+    assert.deepEqual(retryStats, { attempted: 1, completed: 1, failed: 0 });
     assert.deepEqual(calls, [`${config.backupChannelId}:200`]);
     const gone = db.prepare("SELECT id FROM files WHERE id = ?").get(fileAlice);
     assert.equal(gone, undefined);
-    console.log("PASS 4/4: Safe retryable dual-channel delete (revokes first, marks 'deleting', retries only missing side).");
+    console.log("PASS 4/4: Safe retryable dual-channel delete + retryPendingDeletes (revokes first, marks 'deleting', retries only missing side).");
 
     console.log("\nALL 4 SECURITY TEST SUITES PASSED.");
   } finally {
@@ -275,6 +329,7 @@ async function main() {
     db.close();
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+  process.exit(0);
 }
 
 main().catch((err) => {

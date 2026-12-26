@@ -326,10 +326,13 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
     }
 
     const isResumeRequest = hasValidResumeGrant(req, config.sessionSecret, tokenHash);
-    const isInitialRange = parsedRange === null || parsedRange.start === 0;
+    const startsAfterZero = parsedRange !== null && parsedRange.start > 0;
+    // The resume cookie may skip counting ONLY for requests starting after byte 0.
+    // Every other request (no cookie, OR full/byte=0 re-download even with cookie) counts.
+    const skipCount = isResumeRequest && startsAfterZero;
     let shouldGrantResume = false;
 
-    // Atomically enforce revoked/expired/download-limit for ALL requests (including Range start > 0).
+    // Atomically enforce revoked/expired/download-limit for ALL requests.
     db.exec("BEGIN IMMEDIATE");
     const fresh = db
       .prepare("SELECT revoked, expires_at, max_downloads, download_count FROM shares WHERE token_hash = ?")
@@ -351,7 +354,7 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
     const limitExhausted =
       fresh.max_downloads !== null && fresh.download_count >= fresh.max_downloads;
 
-    if (isInitialRange && !isResumeRequest) {
+    if (!skipCount) {
       if (limitExhausted) {
         db.exec("ROLLBACK");
         res.status(410).json({ error: "This share link has reached its download limit." });
@@ -361,11 +364,6 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
         tokenHash,
       );
       shouldGrantResume = true;
-    } else if (limitExhausted && !isResumeRequest) {
-      // Request starting after byte 0 without a prior allowed download grant cannot bypass the limit.
-      db.exec("ROLLBACK");
-      res.status(410).json({ error: "This share link has reached its download limit." });
-      return;
     }
     db.exec("COMMIT");
 

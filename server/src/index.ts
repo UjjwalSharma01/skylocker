@@ -19,6 +19,7 @@ import { cleanupExpiredUploads, createFilesRouter } from "./files.js";
 import { createSharesRouter } from "./shares.js";
 import { createAdminRouter } from "./admin.js";
 import { runDatabaseBackup } from "./backup.js";
+import { retryPendingDeletes } from "./deleteFile.js";
 
 // Refuse to start if any required secret is missing.
 const config = loadConfig();
@@ -243,8 +244,10 @@ if (fs.existsSync(webDistDir)) {
 
 const tmpUploadsDir = path.join(config.tmpDir, "uploads");
 void cleanupExpiredUploads(db, tmpUploadsDir);
+void retryPendingDeletes(db, config);
 const cleanupTimer = setInterval(() => {
   void cleanupExpiredUploads(db, tmpUploadsDir);
+  void retryPendingDeletes(db, config);
 }, 60 * 60 * 1000);
 cleanupTimer.unref();
 
