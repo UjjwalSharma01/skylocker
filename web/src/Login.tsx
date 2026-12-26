@@ -78,6 +78,26 @@ export default function Login({
     Number(import.meta.env.VITE_API_ID) > 0 &&
     Boolean(import.meta.env.VITE_API_HASH?.trim());
 
+  const initialSavedCreds = (() => {
+    try {
+      const raw = localStorage.getItem("skylocker_browser_creds");
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as { apiId?: number; apiHash?: string };
+      if (
+        typeof parsed.apiId === "number" &&
+        Number.isInteger(parsed.apiId) &&
+        parsed.apiId > 0 &&
+        typeof parsed.apiHash === "string" &&
+        parsed.apiHash.trim()
+      ) {
+        return { apiId: String(parsed.apiId), apiHash: parsed.apiHash.trim() };
+      }
+    } catch {
+      // ignore
+    }
+    return null;
+  })();
+
   const [storageMode, setStorageMode] = useState<StorageMode>(initialStorageMode);
 
   // Unified Cloud form state (Sign in up front; invite code expands for new users)
@@ -87,12 +107,12 @@ export default function Login({
   const [isNewUser, setIsNewUser] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
 
-  // Telegram form state — phone number shown upfront; API ID/Hash collapsed below
+  // Telegram form state — auto-loads saved API keys; opens by default only if none exist
   const [countryCode, setCountryCode] = useState("+91");
   const [phoneNumber, setPhoneNumber] = useState("");
-  const [showApiCreds, setShowApiCreds] = useState(false);
-  const [apiId, setApiId] = useState("");
-  const [apiHash, setApiHash] = useState("");
+  const [showApiCreds, setShowApiCreds] = useState(!hasBundled && !initialSavedCreds);
+  const [apiId, setApiId] = useState(initialSavedCreds?.apiId ?? "");
+  const [apiHash, setApiHash] = useState(initialSavedCreds?.apiHash ?? "");
   const [showApiHash, setShowApiHash] = useState(false);
   const [staySignedIn, setStaySignedIn] = useState(true);
   const [resumingTg, setResumingTg] = useState(false);
@@ -236,7 +256,8 @@ export default function Login({
       return;
     }
 
-    const useCustom = showApiCreds || !hasBundled;
+    const hasCustomInput = Boolean(apiId.trim() || apiHash.trim());
+    const useCustom = hasCustomInput || !hasBundled;
     let chosenApiId = Number(import.meta.env.VITE_API_ID);
     let chosenApiHash = (import.meta.env.VITE_API_HASH ?? "").trim();
 
@@ -244,7 +265,7 @@ export default function Login({
       if (!apiId.trim() || !apiHash.trim()) {
         setShowApiCreds(true);
         showError(
-          "To connect to Telegram without bundled keys, enter your API ID and API Hash below (free from my.telegram.org).",
+          "One-time setup: enter your API ID and API Hash below (free from my.telegram.org) so Telegram can send the code.",
         );
         return;
       }
@@ -727,13 +748,23 @@ export default function Login({
                               showError("Enter a valid numeric API ID and API Hash from my.telegram.org.");
                               return;
                             }
+                            if (staySignedIn) {
+                              try {
+                                localStorage.setItem(
+                                  "skylocker_browser_creds",
+                                  JSON.stringify({ apiId: parsedId, apiHash: apiHash.trim() }),
+                                );
+                              } catch {
+                                // ignore storage errors
+                              }
+                            }
                             setError(null);
                             setShowApiCreds(false);
                             document.getElementById("tg-phone")?.focus();
                           }}
                           className="w-full rounded-[12px] bg-[#0A66F5] text-[#F2F2F2] px-4 py-2.5 text-sm font-medium hover:bg-[#0A66F5]/90 transition-colors cursor-pointer"
                         >
-                          Save &amp; continue
+                          Save keys
                         </button>
                       </div>
                     ) : null}
