@@ -887,7 +887,7 @@ export default function Login({
               >
                 GitHub
               </a>
-              {" "}— inspect the code anytime.
+              .
             </p>
           ) : null}
 
