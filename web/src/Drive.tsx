@@ -40,6 +40,9 @@ import { FileIcon } from "./ui/FileIcon.tsx";
 import { EmptyState } from "./ui/EmptyState.tsx";
 import { DriveMenu, type DriveMenuItem } from "./ui/DriveMenu.tsx";
 import { RollText } from "./ui/RollText.tsx";
+import { PromptModal, type PromptModalState } from "./ui/PromptModal.tsx";
+
+const DRAG_FILE_MIME = "application/x-skylocker-file-id";
 
 interface DriveProps {
   user: UserProfile;
@@ -131,6 +134,9 @@ export default function Drive({ user, onLogout, onOpenAdmin, loggingOut }: Drive
   const [previewFile, setPreviewFile] = useState<FileItem | null>(null);
   const [activity, setActivity] = useState<ActivityItem[]>([]);
   const [showActivity, setShowActivity] = useState(false);
+  const [modal, setModal] = useState<PromptModalState | null>(null);
+  const [draggedFileId, setDraggedFileId] = useState<number | null>(null);
+  const [dropTargetKey, setDropTargetKey] = useState<string | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<number | null>(null);
@@ -323,6 +329,7 @@ export default function Drive({ user, onLogout, onOpenAdmin, loggingOut }: Drive
   }
 
   function handleDrop(event: DragEvent<HTMLElement>) {
+    if (!event.dataTransfer.types.includes("Files")) return;
     event.preventDefault();
     dragDepthRef.current = 0;
     setIsDragging(false);
@@ -335,65 +342,153 @@ export default function Drive({ user, onLogout, onOpenAdmin, loggingOut }: Drive
     void startUploadFile(file);
   }
 
-  async function handleCreateFolder() {
-    const name = window.prompt("New folder name:");
-    if (!name || !name.trim()) return;
-    setError(null);
-    setNotice(null);
-    try {
-      const created = await createFolder(name.trim());
-      setNotice(`Folder "${created.name}" created.`);
-      setSelectedFolder(created.id);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not create folder.");
-    }
+  function startFileDrag(event: DragEvent<HTMLElement>, file: FileItem) {
+    setDraggedFileId(file.id);
+    const idsToMove = selectedIds.includes(file.id) ? selectedIds : [file.id];
+    event.dataTransfer.setData(DRAG_FILE_MIME, JSON.stringify(idsToMove));
+    event.dataTransfer.effectAllowed = "move";
   }
 
-  async function handleRenameFolder(folder: FolderItem) {
-    const name = window.prompt("Rename folder:", folder.name);
-    if (!name || !name.trim() || name.trim() === folder.name) return;
+  function endFileDrag() {
+    setDraggedFileId(null);
+    setDropTargetKey(null);
+  }
+
+  function handleFolderDragOver(event: DragEvent<HTMLElement>, key: string) {
+    if (!event.dataTransfer.types.includes(DRAG_FILE_MIME)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+    if (dropTargetKey !== key) setDropTargetKey(key);
+  }
+
+  async function handleFolderDrop(
+    event: DragEvent<HTMLElement>,
+    targetFolderId: number | null,
+    targetLabel: string,
+  ) {
+    if (!event.dataTransfer.types.includes(DRAG_FILE_MIME)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setDropTargetKey(null);
+    setDraggedFileId(null);
+
+    let ids: number[] = [];
+    try {
+      const raw = event.dataTransfer.getData(DRAG_FILE_MIME);
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        ids = parsed.filter((id): id is number => typeof id === "number");
+      }
+    } catch {
+      if (draggedFileId !== null) ids = [draggedFileId];
+    }
+    if (ids.length === 0) return;
+
     setError(null);
     setNotice(null);
+    setBusyId(-1);
     try {
-      await renameFolder(folder.id, name.trim());
-      setNotice(`Renamed folder to "${name.trim()}".`);
+      await Promise.all(ids.map((id) => moveFile(id, targetFolderId)));
+      setNotice(
+        ids.length === 1
+          ? `Moved file to "${targetLabel}".`
+          : `Moved ${ids.length} files to "${targetLabel}".`,
+      );
       await refresh(selectedFolder);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not rename folder.");
-    }
-  }
-
-  async function handleDeleteFolder(folder: FolderItem) {
-    const ok = window.confirm(
-      `Delete folder "${folder.name}"?\n\nYour files inside it will NOT be deleted — they will move to "No folder".`,
-    );
-    if (!ok) return;
-    setError(null);
-    setNotice(null);
-    try {
-      await deleteFolder(folder.id);
-      setNotice(`Deleted folder "${folder.name}". Files were moved to "No folder".`);
-      setSelectedFolder("all");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not delete folder.");
-    }
-  }
-
-  async function handleRenameFile(file: FileItem) {
-    const nextName = window.prompt("Rename file (metadata only — instant):", file.name);
-    if (!nextName || !nextName.trim() || nextName.trim() === file.name) return;
-    setError(null);
-    setNotice(null);
-    setBusyId(file.id);
-    try {
-      await renameFile(file.id, nextName.trim());
-      setNotice(`Renamed file to "${nextName.trim()}".`);
-      await refresh(selectedFolder);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not rename file.");
+      setError(err instanceof Error ? err.message : "Could not move file.");
     } finally {
       setBusyId(null);
     }
+  }
+
+  function handleCreateFolder() {
+    setModal({
+      mode: "prompt",
+      title: "New folder",
+      placeholder: "e.g. Photos, Receipts, Projects",
+      confirmLabel: "Create folder",
+      onSubmit: async (name) => {
+        setError(null);
+        setNotice(null);
+        try {
+          const created = await createFolder(name);
+          setNotice(`Folder "${created.name}" created.`);
+          setSelectedFolder(created.id);
+        } catch (err) {
+          setError(err instanceof Error ? err.message : "Could not create folder.");
+        }
+      },
+    });
+  }
+
+  function handleRenameFolder(folder: FolderItem) {
+    setModal({
+      mode: "prompt",
+      title: "Rename folder",
+      initialValue: folder.name,
+      placeholder: "Folder name",
+      confirmLabel: "Save name",
+      onSubmit: async (name) => {
+        if (name === folder.name) return;
+        setError(null);
+        setNotice(null);
+        try {
+          await renameFolder(folder.id, name);
+          setNotice(`Renamed folder to "${name}".`);
+          await refresh(selectedFolder);
+        } catch (err) {
+          setError(err instanceof Error ? err.message : "Could not rename folder.");
+        }
+      },
+    });
+  }
+
+  function handleDeleteFolder(folder: FolderItem) {
+    setModal({
+      mode: "confirm",
+      title: `Delete "${folder.name}"?`,
+      description: 'Your files inside it will NOT be deleted — they will move to "No folder".',
+      confirmLabel: "Delete folder",
+      danger: true,
+      onSubmit: async () => {
+        setError(null);
+        setNotice(null);
+        try {
+          await deleteFolder(folder.id);
+          setNotice(`Deleted folder "${folder.name}". Files were moved to "No folder".`);
+          setSelectedFolder("all");
+        } catch (err) {
+          setError(err instanceof Error ? err.message : "Could not delete folder.");
+        }
+      },
+    });
+  }
+
+  function handleRenameFile(file: FileItem) {
+    setModal({
+      mode: "prompt",
+      title: "Rename file",
+      description: "Metadata only — instant, no re-upload needed.",
+      initialValue: file.name,
+      placeholder: "File name",
+      confirmLabel: "Save name",
+      onSubmit: async (nextName) => {
+        if (nextName === file.name) return;
+        setError(null);
+        setNotice(null);
+        setBusyId(file.id);
+        try {
+          await renameFile(file.id, nextName);
+          setNotice(`Renamed file to "${nextName}".`);
+          await refresh(selectedFolder);
+        } catch (err) {
+          setError(err instanceof Error ? err.message : "Could not rename file.");
+        } finally {
+          setBusyId(null);
+        }
+      },
+    });
   }
 
   async function handleMoveFile(file: FileItem, targetValue: string) {
@@ -442,23 +537,28 @@ export default function Drive({ user, onLogout, onOpenAdmin, loggingOut }: Drive
     }
   }
 
-  async function handleDeleteFileForever(file: FileItem) {
-    const ok = window.confirm(
-      `Delete "${file.name}" permanently?\n\nThis removes the file from BOTH Telegram channels and cannot be undone.`,
-    );
-    if (!ok) return;
-    setError(null);
-    setNotice(null);
-    setBusyId(file.id);
-    try {
-      await deleteFile(file.id);
-      setNotice(`Deleted "${file.name}" permanently from both Telegram channels.`);
-      await refresh(selectedFolder);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not delete file.");
-    } finally {
-      setBusyId(null);
-    }
+  function handleDeleteFileForever(file: FileItem) {
+    setModal({
+      mode: "confirm",
+      title: `Delete "${file.name}" forever?`,
+      description: "This removes the file from BOTH Telegram channels and cannot be undone.",
+      confirmLabel: "Delete forever",
+      danger: true,
+      onSubmit: async () => {
+        setError(null);
+        setNotice(null);
+        setBusyId(file.id);
+        try {
+          await deleteFile(file.id);
+          setNotice(`Deleted "${file.name}" permanently from both Telegram channels.`);
+          await refresh(selectedFolder);
+        } catch (err) {
+          setError(err instanceof Error ? err.message : "Could not delete file.");
+        } finally {
+          setBusyId(null);
+        }
+      },
+    });
   }
 
   async function handleDownloadFile(file: FileItem) {
@@ -775,10 +875,15 @@ export default function Drive({ user, onLogout, onOpenAdmin, loggingOut }: Drive
             <button
               type="button"
               onClick={() => setSelectedFolder("root")}
-              className={`w-full flex items-center justify-between rounded-[12px] px-3 py-2 font-medium transition-colors cursor-pointer ${
-                selectedFolder === "root"
-                  ? "bg-[#0A66F5]/18 text-[#F2F2F2]"
-                  : "text-[var(--color-muted)] hover:bg-[#222222] hover:text-[var(--color-ink)]"
+              onDragOver={(e) => handleFolderDragOver(e, "sidebar-root")}
+              onDragLeave={() => setDropTargetKey((k) => (k === "sidebar-root" ? null : k))}
+              onDrop={(e) => void handleFolderDrop(e, null, "No folder")}
+              className={`w-full flex items-center justify-between rounded-[12px] px-3 py-2 font-medium transition-all cursor-pointer ${
+                dropTargetKey === "sidebar-root"
+                  ? "bg-[#0A66F5]/25 text-[#F2F2F2] ring-2 ring-[#0A66F5]"
+                  : selectedFolder === "root"
+                    ? "bg-[#0A66F5]/18 text-[#F2F2F2]"
+                    : "text-[var(--color-muted)] hover:bg-[#222222] hover:text-[var(--color-ink)]"
               }`}
             >
               <span>No folder</span>
@@ -819,21 +924,31 @@ export default function Drive({ user, onLogout, onOpenAdmin, loggingOut }: Drive
                   No folders yet
                 </p>
               ) : (
-                folders.map((folder) => (
-                  <button
-                    key={folder.id}
-                    type="button"
-                    onClick={() => setSelectedFolder(folder.id)}
-                    className={`w-full flex items-center justify-between gap-2 rounded-[12px] px-3 py-2 text-left transition-colors cursor-pointer ${
-                      selectedFolder === folder.id
-                        ? "bg-[#242424] text-[#F2F2F2] font-medium"
-                        : "text-[var(--color-muted)] hover:bg-[#202020] hover:text-[var(--color-ink)]"
-                    }`}
-                  >
-                    <span className="truncate">{folder.name}</span>
-                    <span className="text-xs opacity-60 tabular-nums">{folder.fileCount}</span>
-                  </button>
-                ))
+                folders.map((folder) => {
+                  const isDropTarget = dropTargetKey === `sidebar-${folder.id}`;
+                  return (
+                    <button
+                      key={folder.id}
+                      type="button"
+                      onClick={() => setSelectedFolder(folder.id)}
+                      onDragOver={(e) => handleFolderDragOver(e, `sidebar-${folder.id}`)}
+                      onDragLeave={() =>
+                        setDropTargetKey((k) => (k === `sidebar-${folder.id}` ? null : k))
+                      }
+                      onDrop={(e) => void handleFolderDrop(e, folder.id, folder.name)}
+                      className={`w-full flex items-center justify-between gap-2 rounded-[12px] px-3 py-2 text-left transition-all cursor-pointer ${
+                        isDropTarget
+                          ? "bg-[#0A66F5]/25 text-[#F2F2F2] ring-2 ring-[#0A66F5]"
+                          : selectedFolder === folder.id
+                            ? "bg-[#242424] text-[#F2F2F2] font-medium"
+                            : "text-[var(--color-muted)] hover:bg-[#202020] hover:text-[var(--color-ink)]"
+                      }`}
+                    >
+                      <span className="truncate">{folder.name}</span>
+                      <span className="text-xs opacity-60 tabular-nums">{folder.fileCount}</span>
+                    </button>
+                  );
+                })
               )}
             </div>
           </div>
@@ -1314,6 +1429,63 @@ export default function Drive({ user, onLogout, onOpenAdmin, loggingOut }: Drive
             </section>
           ) : null}
 
+          {/* Folder cards (inside My files — drag files straight onto any card) */}
+          {selectedFolder === "all" && !searchQuery.trim() && folders.length > 0 ? (
+            <section className="space-y-2.5">
+              <div className="flex items-center justify-between px-1">
+                <h2 className="text-xs font-medium uppercase tracking-wider text-[var(--color-muted)]">
+                  Folders
+                </h2>
+                <button
+                  type="button"
+                  onClick={handleCreateFolder}
+                  className="text-xs font-medium text-[#CFC6FF] hover:text-[#F2F2F2] cursor-pointer"
+                >
+                  + New folder
+                </button>
+              </div>
+              <div className="grid gap-3 grid-cols-2 sm:grid-cols-3 lg:grid-cols-4">
+                {folders.map((folder) => {
+                  const isDropTarget = dropTargetKey === `card-${folder.id}`;
+                  return (
+                    <button
+                      key={folder.id}
+                      type="button"
+                      onClick={() => setSelectedFolder(folder.id)}
+                      onDragOver={(e) => handleFolderDragOver(e, `card-${folder.id}`)}
+                      onDragLeave={() =>
+                        setDropTargetKey((k) => (k === `card-${folder.id}` ? null : k))
+                      }
+                      onDrop={(e) => void handleFolderDrop(e, folder.id, folder.name)}
+                      className={`group rounded-[18px] border p-4 text-left transition-all cursor-pointer ${
+                        isDropTarget
+                          ? "border-[#0A66F5] bg-[#0A66F5]/20 ring-2 ring-[#0A66F5] scale-[1.02]"
+                          : "border-[var(--color-border-subtle)] bg-[var(--color-panel)] hover:bg-[#1E1E1E] hover:-translate-y-0.5"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 mb-3">
+                        <span className="inline-flex h-9 w-9 items-center justify-center rounded-[12px] bg-[#0A66F5]/15 text-[#6BA5FF]">
+                          <svg viewBox="0 0 24 24" fill="currentColor" className="h-5 w-5" aria-hidden="true">
+                            <path d="M3 7a2 2 0 0 1 2-2h4.2a2 2 0 0 1 1.4.6l1.4 1.4H19a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" />
+                          </svg>
+                        </span>
+                        <span className="text-xs text-[var(--color-muted)] tabular-nums">
+                          {folder.fileCount}
+                        </span>
+                      </div>
+                      <p className="font-medium text-sm text-[var(--color-ink)] truncate">
+                        {folder.name}
+                      </p>
+                      <p className="text-[11px] text-[var(--color-muted)] mt-0.5">
+                        {isDropTarget ? "Drop to move here" : `${folder.fileCount} ${folder.fileCount === 1 ? "file" : "files"}`}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          ) : null}
+
           {/* Files */}
           {loading ? (
             <div className="rounded-[24px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] p-12 text-center text-sm text-[var(--color-muted)]">
@@ -1339,7 +1511,14 @@ export default function Drive({ user, onLogout, onOpenAdmin, loggingOut }: Drive
                 return (
                   <div
                     key={file.id}
-                    className={`group rounded-[20px] border bg-[var(--color-panel)] overflow-hidden flex flex-col justify-between transition-transform duration-200 hover:-translate-y-0.5 ${
+                    draggable={!isTrashView}
+                    onDragStart={(e) => startFileDrag(e, file)}
+                    onDragEnd={endFileDrag}
+                    className={`group rounded-[20px] border bg-[var(--color-panel)] overflow-hidden flex flex-col justify-between transition-all duration-200 hover:-translate-y-0.5 ${
+                      !isTrashView ? "cursor-grab active:cursor-grabbing" : ""
+                    } ${
+                      draggedFileId === file.id ? "opacity-50 scale-[0.98]" : ""
+                    } ${
                       isSelected
                         ? "border-[#0A66F5] ring-2 ring-[#0A66F5]"
                         : "border-[var(--color-border-subtle)]"
@@ -1457,7 +1636,14 @@ export default function Drive({ user, onLogout, onOpenAdmin, loggingOut }: Drive
                       return (
                         <tr
                           key={file.id}
+                          draggable={!isTrashView}
+                          onDragStart={(e) => startFileDrag(e, file)}
+                          onDragEnd={endFileDrag}
                           className={`transition-colors ${
+                            !isTrashView ? "cursor-grab active:cursor-grabbing" : ""
+                          } ${
+                            draggedFileId === file.id ? "opacity-45" : ""
+                          } ${
                             isSelected ? "bg-[#0A66F5]/12" : "hover:bg-[#1E1E1E]"
                           }`}
                         >
@@ -1696,6 +1882,8 @@ export default function Drive({ user, onLogout, onOpenAdmin, loggingOut }: Drive
           ) : null}
         </div>
       ) : null}
+
+      {modal ? <PromptModal state={modal} onClose={() => setModal(null)} /> : null}
 
       {previewFile ? (
         <PreviewModal
