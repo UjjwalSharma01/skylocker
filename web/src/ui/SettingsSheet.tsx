@@ -182,7 +182,7 @@ export function SettingsSheet({
                     </button>
                   </div>
                   <p className="rounded-[12px] border border-[#FFB020]/30 bg-[#FFB020]/10 px-3 py-2 text-xs text-[#FFD59A]">
-                    Forget this passphrase and these files cannot be opened.
+                    If you forget this password, you won&rsquo;t be able to open these files again.
                   </p>
                 </div>
               ) : null}
