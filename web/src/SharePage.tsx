@@ -5,6 +5,8 @@ import {
   unlockPublicShare,
   type PublicShareInfo,
 } from "./api.ts";
+import { FileIcon } from "./ui/FileIcon.tsx";
+import { RollText } from "./ui/RollText.tsx";
 
 interface SharePageProps {
   token: string;
@@ -89,141 +91,185 @@ export default function SharePage({ token }: SharePageProps) {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col justify-center items-center px-5 py-12">
-      <div className="w-full max-w-md space-y-5">
-        <div className="text-center space-y-1">
-          <h1 className="text-2xl font-semibold tracking-tight text-slate-950">
-            SkyLocker
-          </h1>
-          <p className="text-sm text-slate-600">Shared file</p>
-        </div>
+    <div className="min-h-screen bg-[var(--color-page)] text-[var(--color-ink)] flex flex-col justify-center items-center px-5 py-12">
+      <div className="w-full max-w-[440px] space-y-6">
+        {/* Brand */}
+        <a
+          href="/"
+          className="flex items-center justify-center gap-2 font-display font-semibold text-lg tracking-tight text-[var(--color-ink)] hover:opacity-85 transition-opacity"
+        >
+          <span
+            className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-[#0A66F5] text-[#F2F2F2]"
+            aria-hidden="true"
+          >
+            <svg viewBox="0 0 24 24" fill="currentColor" className="h-3.5 w-3.5">
+              <path d="M12 2a5 5 0 0 0-5 5v3H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-1V7a5 5 0 0 0-5-5Zm-3 8V7a3 3 0 1 1 6 0v3H9Z" />
+            </svg>
+          </span>
+          <span>SkyLocker</span>
+        </a>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-6 space-y-4">
-          {loading ? (
-            <p className="text-sm text-slate-500 text-center">Loading file info...</p>
-          ) : reportDone ? (
-            <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-              {reportDone}
-            </div>
-          ) : needsPassword ? (
-            <form onSubmit={(e) => void handleUnlock(e)} className="space-y-3">
-              <p className="text-sm text-slate-700">
-                This shared file is protected with a password.
-              </p>
-              <input
-                type="password"
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Enter share password"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-sky-500 focus:outline-none"
-              />
-              {error ? (
-                <div
-                  role="alert"
-                  className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800"
-                >
-                  {error}
-                </div>
-              ) : null}
-              <button
-                type="submit"
-                disabled={unlocking}
-                className="w-full rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-60 cursor-pointer"
-              >
-                {unlocking ? "Unlocking..." : "Unlock file"}
-              </button>
-            </form>
-          ) : error && !info ? (
-            <div
-              role="alert"
-              className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800"
-            >
-              {error}
-            </div>
-          ) : info ? (
-            <>
-              <div className="space-y-1">
-                <p className="font-semibold text-slate-950 break-all">{info.name}</p>
-                <p className="text-xs text-slate-600">
-                  {formatSize(info.size)} · Expires{" "}
-                  {new Date(info.expiresAt).toLocaleString()}
-                </p>
-                {info.maxDownloads !== null ? (
-                  <p className="text-xs text-slate-500">
-                    Downloads used: {info.downloadCount} / {info.maxDownloads}
-                  </p>
-                ) : null}
+        {/* Centred gradient card */}
+        <div className="relative rounded-[28px] border border-[var(--color-border-subtle)] bg-[#161616] overflow-hidden shadow-2xl">
+          <div
+            aria-hidden="true"
+            className="absolute inset-0 opacity-25 pointer-events-none"
+            style={{
+              background:
+                "linear-gradient(135deg, #0A66F5 0%, #CFC6FF 50%, #FF7DA8 100%)",
+            }}
+          />
+          <div className="sl-grain absolute inset-0 pointer-events-none opacity-35" aria-hidden="true" />
+
+          <div className="relative z-10 p-7 sm:p-9 space-y-6">
+            {loading ? (
+              <p className="text-sm text-[#9A9A9A] text-center py-6">Loading file...</p>
+            ) : reportDone ? (
+              <div className="rounded-[14px] border border-[#FFB020]/35 bg-[#FFB020]/10 p-4 text-sm text-[#FFD59A] text-center leading-relaxed">
+                {reportDone}
               </div>
-
-              <a
-                href={`/api/shares/${encodeURIComponent(token)}/download`}
-                className="block w-full text-center rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 transition-colors"
-              >
-                Download file
-              </a>
-
-              {error ? (
-                <div
-                  role="alert"
-                  className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800"
-                >
-                  {error}
+            ) : needsPassword ? (
+              <form onSubmit={(e) => void handleUnlock(e)} className="space-y-4">
+                <div className="text-center space-y-1.5">
+                  <div className="mx-auto inline-flex h-12 w-12 items-center justify-center rounded-[16px] bg-[#0B0B0B]/70 border border-[#2A2A2A] text-[#CFC6FF]">
+                    <svg viewBox="0 0 24 24" fill="currentColor" className="h-5 w-5" aria-hidden="true">
+                      <path d="M12 2a5 5 0 0 0-5 5v3H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-1V7a5 5 0 0 0-5-5Zm-3 8V7a3 3 0 1 1 6 0v3H9Z" />
+                    </svg>
+                  </div>
+                  <h1 className="font-display font-semibold text-2xl text-[#F2F2F2]">
+                    Password required
+                  </h1>
+                  <p className="text-xs text-[#9A9A9A]">
+                    Enter the password to download this shared file.
+                  </p>
                 </div>
-              ) : null}
 
-              {!showReport ? (
-                <button
-                  type="button"
-                  onClick={() => setShowReport(true)}
-                  className="w-full rounded-lg border border-red-200 bg-white px-3 py-2 text-xs font-medium text-red-700 hover:bg-red-50 cursor-pointer"
-                >
-                  Report abuse (disables link immediately)
-                </button>
-              ) : (
-                <form
-                  onSubmit={(e) => void handleReport(e)}
-                  className="space-y-2.5 pt-2 border-t border-slate-100"
-                >
-                  <label
-                    htmlFor="report-reason"
-                    className="block text-xs font-medium text-slate-700"
+                <input
+                  type="password"
+                  required
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Enter share password"
+                  className="w-full rounded-[14px] border border-[#2A2A2A] bg-[#0B0B0B]/85 px-4 py-3 text-base text-[#F2F2F2] placeholder:text-[#9A9A9A]/60 focus:border-[#0A66F5] focus:outline-none"
+                />
+
+                {error ? (
+                  <div
+                    role="alert"
+                    className="rounded-[12px] border border-[#FF5C5C]/40 bg-[#FF5C5C]/12 px-3.5 py-2.5 text-xs text-[#FF9B9B]"
                   >
-                    Why are you reporting this file?
-                  </label>
-                  <textarea
-                    id="report-reason"
-                    rows={3}
-                    required
-                    value={reason}
-                    onChange={(e) => setReason(e.target.value)}
-                    placeholder="Short reason (e.g. spam, illegal content, malware)"
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-red-500 focus:outline-none"
-                  />
-                  <div className="flex gap-2">
-                    <button
-                      type="submit"
-                      disabled={reporting}
-                      className="flex-1 rounded-lg bg-red-600 px-3 py-2 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-60 cursor-pointer"
-                    >
-                      {reporting ? "Reporting..." : "Report and disable link"}
-                    </button>
+                    {error}
+                  </div>
+                ) : null}
+
+                <button
+                  type="submit"
+                  disabled={unlocking}
+                  className="w-full rounded-[14px] bg-[#F2F2F2] text-[#0B0B0B] px-5 py-3.5 text-base font-medium hover:bg-[#CFC6FF] disabled:opacity-50 transition-colors cursor-pointer"
+                >
+                  <RollText>{unlocking ? "Unlocking..." : "Unlock file"}</RollText>
+                </button>
+              </form>
+            ) : error && !info ? (
+              <div
+                role="alert"
+                className="rounded-[14px] border border-[#FF5C5C]/40 bg-[#FF5C5C]/12 p-4 text-sm text-[#FF9B9B] text-center"
+              >
+                {error}
+              </div>
+            ) : info ? (
+              <>
+                <div className="text-center space-y-4">
+                  <div className="flex justify-center">
+                    <FileIcon name={info.name} size="lg" />
+                  </div>
+                  <div className="space-y-1.5">
+                    <h1 className="font-display font-semibold text-2xl text-[#F2F2F2] break-words">
+                      {info.name}
+                    </h1>
+                    <p className="text-sm text-[#9A9A9A] tabular-nums">
+                      {formatSize(info.size)}
+                    </p>
+                    <p className="text-xs text-[#9A9A9A]/80">
+                      Expires {new Date(info.expiresAt).toLocaleString()}
+                      {info.maxDownloads !== null
+                        ? ` · ${info.downloadCount} / ${info.maxDownloads} downloads`
+                        : ""}
+                    </p>
+                  </div>
+                </div>
+
+                <a
+                  href={`/api/shares/${encodeURIComponent(token)}/download`}
+                  className="flex w-full items-center justify-center rounded-[14px] bg-[#F2F2F2] text-[#0B0B0B] px-5 py-3.5 text-base font-medium hover:bg-[#CFC6FF] transition-colors"
+                >
+                  <RollText>Download</RollText>
+                </a>
+
+                {error ? (
+                  <div
+                    role="alert"
+                    className="rounded-[12px] border border-[#FF5C5C]/40 bg-[#FF5C5C]/12 px-3.5 py-2.5 text-xs text-[#FF9B9B]"
+                  >
+                    {error}
+                  </div>
+                ) : null}
+
+                {!showReport ? (
+                  <div className="text-center">
                     <button
                       type="button"
-                      onClick={() => setShowReport(false)}
-                      className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                      onClick={() => setShowReport(true)}
+                      className="text-xs text-[#9A9A9A] hover:text-[#FF8A8A] underline transition-colors cursor-pointer"
                     >
-                      Cancel
+                      Report this file
                     </button>
                   </div>
-                </form>
-              )}
-            </>
-          ) : null}
+                ) : (
+                  <form
+                    onSubmit={(e) => void handleReport(e)}
+                    className="space-y-3 pt-4 border-t border-[#2A2A2A]"
+                  >
+                    <label
+                      htmlFor="report-reason"
+                      className="block text-xs font-medium text-[#F2F2F2]"
+                    >
+                      Why are you reporting this file?
+                    </label>
+                    <textarea
+                      id="report-reason"
+                      rows={3}
+                      required
+                      value={reason}
+                      onChange={(e) => setReason(e.target.value)}
+                      placeholder="Short reason (e.g. spam, illegal content, malware)"
+                      className="w-full rounded-[12px] border border-[#2A2A2A] bg-[#0B0B0B]/85 px-3 py-2 text-sm text-[#F2F2F2] placeholder:text-[#9A9A9A]/60 focus:border-[#FF5C5C] focus:outline-none"
+                    />
+                    <div className="flex gap-2">
+                      <button
+                        type="submit"
+                        disabled={reporting}
+                        className="flex-1 rounded-[12px] bg-[#FF5C5C] px-3 py-2 text-xs font-semibold text-[#0B0B0B] hover:bg-[#FF7373] disabled:opacity-50 cursor-pointer"
+                      >
+                        {reporting ? "Sending..." : "Report this file"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowReport(false)}
+                        className="rounded-[12px] border border-[#2A2A2A] bg-[#0B0B0B]/60 px-3 py-2 text-xs font-medium text-[#9A9A9A] hover:text-[#F2F2F2] cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </>
+            ) : null}
+          </div>
         </div>
 
-        <p className="text-center text-xs text-slate-500">
-          SkyLocker uses the Telegram API and is not affiliated with Telegram.
+        <p className="text-center text-xs text-[var(--color-muted)]">
+          Uses the Telegram API. Not affiliated with Telegram.
         </p>
       </div>
     </div>
