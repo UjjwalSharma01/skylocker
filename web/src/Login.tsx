@@ -683,7 +683,16 @@ export default function Login({
                       aria-expanded={showApiCreds}
                       className="w-full flex items-center justify-between gap-2 px-4 py-3 text-xs font-medium text-[var(--color-muted)] hover:text-[var(--color-ink)] transition-colors cursor-pointer"
                     >
-                      <span>Use my own API ID &amp; Hash</span>
+                      <span className="inline-flex items-center gap-2">
+                        <span>Use my own API ID &amp; Hash</span>
+                        {Number.isInteger(Number(apiId.trim())) &&
+                        Number(apiId.trim()) > 0 &&
+                        apiHash.trim() ? (
+                          <span className="rounded-full bg-emerald-500/15 border border-emerald-500/35 px-2 py-0.5 text-[10px] text-emerald-300">
+                            Ready
+                          </span>
+                        ) : null}
+                      </span>
                       <span aria-hidden="true">{showApiCreds ? "−" : "+"}</span>
                     </button>
 
@@ -739,6 +748,22 @@ export default function Login({
                             </button>
                           </div>
                         </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const parsedId = Number(apiId.trim());
+                            if (!Number.isInteger(parsedId) || parsedId <= 0 || !apiHash.trim()) {
+                              showError("Enter a valid numeric API ID and API Hash from my.telegram.org.");
+                              return;
+                            }
+                            setError(null);
+                            setShowApiCreds(false);
+                            document.getElementById("tg-phone")?.focus();
+                          }}
+                          className="w-full rounded-[12px] bg-[#0A66F5] text-[#F2F2F2] px-4 py-2.5 text-sm font-medium hover:bg-[#0A66F5]/90 transition-colors cursor-pointer"
+                        >
+                          Save &amp; continue
+                        </button>
                       </div>
                     ) : null}
                   </div>
