@@ -54,12 +54,17 @@ function parseCaptionMeta(caption: string): { folder: string | null; customName:
   return { folder, customName };
 }
 
+const MANAGED_NOTE = "Managed by SkyLocker — please don't delete or edit this message.";
+
 function buildCaption(opts: {
   encrypted: boolean;
   folder?: string | null;
   customName?: string | null;
 }): string {
-  const lines = [opts.encrypted ? `${SKYLOCKER_TAG} ${E2EE_TAG}` : SKYLOCKER_TAG];
+  const lines = [
+    MANAGED_NOTE,
+    opts.encrypted ? `${SKYLOCKER_TAG} ${E2EE_TAG}` : SKYLOCKER_TAG,
+  ];
   if (opts.folder && opts.folder.trim()) {
     lines.push(`${FOLDER_PREFIX}${encodeMeta(opts.folder.trim())}`);
   }
