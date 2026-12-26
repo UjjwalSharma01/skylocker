@@ -56,7 +56,7 @@ SkyLocker gives you a single clean drive interface with **two completely separat
 
 > **Honest note on encryption:**
 > - In **Your own Telegram** mode with **Vault** turned on, files and names are encrypted in your browser with your passphrase before upload. **If you forget that passphrase, you won't be able to open those files again.**
-> - In **SkyLocker Cloud** mode, files are encrypted before they reach Telegram, and the server holds the encryption key — so the site owner can access Cloud files (for example, to handle abuse or legal requests). See the in-app **Privacy Policy** (`/privacy`) for details.
+> - In **SkyLocker Cloud** mode, files are encrypted before they reach Telegram, and the server holds the encryption key to handle abuse or legal requests.
 
 <br />
 
