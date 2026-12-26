@@ -53,9 +53,10 @@ function MainApp() {
   async function tryResumePersonalSession(): Promise<boolean> {
     try {
       const clientMod = await import("./telegram/client.ts");
+      clientMod.clearLegacyBrowserCreds();
       if (clientMod.hasStoredBrowserSession()) {
         const authMod = await import("./telegram/auth.ts");
-        const creds = authMod.getSavedUserApiCreds() ?? authMod.getBundledApiCreds();
+        const creds = authMod.getBundledApiCreds();
         if (creds) {
           await authMod.resumeBrowserSession(creds);
           setMode("personal-drive");

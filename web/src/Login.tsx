@@ -1,10 +1,17 @@
-import { useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type FormEvent,
+  type KeyboardEvent,
+} from "react";
 import { RollText } from "./ui/RollText";
 import { LoadingDots } from "./ui/LoadingDots";
 import { CountryPicker } from "./ui/CountryPicker";
 
 type StorageMode = "telegram" | "cloud";
-type PromptKind = "phone" | "code" | "password" | "email" | "emailCode";
+type PromptKind = "code" | "password" | "email" | "emailCode";
 
 interface LoginProps {
   onBackToLanding: () => void;
@@ -74,29 +81,10 @@ export default function Login({
   onTelegramSignedIn,
   initialStorageMode = "telegram",
 }: LoginProps) {
-  const hasBundled =
-    Number(import.meta.env.VITE_API_ID) > 0 &&
-    Boolean(import.meta.env.VITE_API_HASH?.trim());
-
-  const initialSavedCreds = (() => {
-    try {
-      const raw = localStorage.getItem("skylocker_browser_creds");
-      if (!raw) return null;
-      const parsed = JSON.parse(raw) as { apiId?: number; apiHash?: string };
-      if (
-        typeof parsed.apiId === "number" &&
-        Number.isInteger(parsed.apiId) &&
-        parsed.apiId > 0 &&
-        typeof parsed.apiHash === "string" &&
-        parsed.apiHash.trim()
-      ) {
-        return { apiId: String(parsed.apiId), apiHash: parsed.apiHash.trim() };
-      }
-    } catch {
-      // ignore
-    }
-    return null;
-  })();
+  const bundledApiId = Number(import.meta.env.VITE_API_ID);
+  const bundledApiHash = (import.meta.env.VITE_API_HASH ?? "").trim();
+  const hasBundledKeys =
+    Number.isInteger(bundledApiId) && bundledApiId > 0 && Boolean(bundledApiHash);
 
   const [storageMode, setStorageMode] = useState<StorageMode>(initialStorageMode);
 
@@ -107,13 +95,9 @@ export default function Login({
   const [isNewUser, setIsNewUser] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
 
-  // Telegram form state — auto-loads saved API keys; opens by default only if none exist
+  // Telegram form state — env keys only (VITE_API_ID / VITE_API_HASH in web/.env.local)
   const [countryCode, setCountryCode] = useState("+91");
   const [phoneNumber, setPhoneNumber] = useState("");
-  const [showApiCreds, setShowApiCreds] = useState(!hasBundled && !initialSavedCreds);
-  const [apiId, setApiId] = useState(initialSavedCreds?.apiId ?? "");
-  const [apiHash, setApiHash] = useState(initialSavedCreds?.apiHash ?? "");
-  const [showApiHash, setShowApiHash] = useState(false);
   const [staySignedIn, setStaySignedIn] = useState(true);
   const [resumingTg, setResumingTg] = useState(false);
 
@@ -131,6 +115,15 @@ export default function Login({
   const [error, setError] = useState<string | null>(null);
   const [errorKey, setErrorKey] = useState(0);
 
+  // Scrub deprecated custom API-keys entry from earlier builds.
+  useEffect(() => {
+    try {
+      localStorage.removeItem("skylocker_browser_creds");
+    } catch {
+      // Ignore storage access errors.
+    }
+  }, []);
+
   function showError(msg: string) {
     setError(msg);
     setErrorKey((k) => k + 1);
@@ -139,7 +132,7 @@ export default function Login({
   function switchStorageMode(next: StorageMode) {
     setStorageMode(next);
     setError(null);
-    if (next === "telegram" && !promptKind) {
+    if (next === "telegram" && !promptKind && hasBundledKeys) {
       setResumingTg(true);
       onResumeTelegram()
         .catch(() => false)
@@ -239,37 +232,39 @@ export default function Login({
     if (focusIdx >= 0) codeRefs.current[focusIdx]?.focus();
   }
 
-  async function runTelegramSignIn(opts: {
-    apiId: number;
-    apiHash: string;
-    useCustom: boolean;
-    prefilledPhone?: string;
-  }) {
+  async function startTelegramLogin(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
     setError(null);
-    if (opts.useCustom && staySignedIn) {
-      try {
-        localStorage.setItem(
-          "skylocker_browser_creds",
-          JSON.stringify({ apiId: opts.apiId, apiHash: opts.apiHash }),
-        );
-      } catch {
-        // ignore storage errors
-      }
+
+    if (!hasBundledKeys) {
+      showError(
+        "Setup error: Telegram API keys are missing. Add VITE_API_ID and VITE_API_HASH to web/.env.local and rebuild.",
+      );
+      return;
+    }
+
+    const rawPhone = phoneNumber.trim();
+    if (!rawPhone) {
+      showError("Enter your phone number to receive a Telegram code.");
+      return;
+    }
+    const cleanedPhone = rawPhone.startsWith("+")
+      ? rawPhone.replace(/[\s()-]/g, "")
+      : `${countryCode}${rawPhone.replace(/[\s()-]/g, "")}`.replace(/^\+\+/, "+");
+    if (!/^\+\d{6,16}$/.test(cleanedPhone)) {
+      showError("Enter a valid phone number including country code (e.g. +15551234567).");
+      return;
     }
 
     setSubmitting(true);
     try {
       const auth = await import("./telegram/auth.ts");
       await auth.signInBrowser({
-        apiId: opts.apiId,
-        apiHash: opts.apiHash,
+        apiId: bundledApiId,
+        apiHash: bundledApiHash,
         staySignedIn,
-        saveCustomCreds: opts.useCustom,
         callbacks: {
-          phoneNumber: () =>
-            opts.prefilledPhone
-              ? Promise.resolve(opts.prefilledPhone)
-              : ask("phone", "Include country code, e.g. +919876543210 or +15551234567"),
+          phoneNumber: () => Promise.resolve(cleanedPhone),
           phoneCode: (delivery) =>
             ask(
               "code",
@@ -301,82 +296,6 @@ export default function Login({
     } finally {
       setSubmitting(false);
     }
-  }
-
-  async function startTelegramLogin(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    setError(null);
-
-    const rawPhone = phoneNumber.trim();
-    if (!rawPhone) {
-      showError("Enter your phone number to receive a Telegram code.");
-      return;
-    }
-    const cleanedPhone = rawPhone.startsWith("+")
-      ? rawPhone.replace(/[\s()-]/g, "")
-      : `${countryCode}${rawPhone.replace(/[\s()-]/g, "")}`.replace(/^\+\+/, "+");
-    if (!/^\+\d{6,16}$/.test(cleanedPhone)) {
-      showError("Enter a valid phone number including country code (e.g. +15551234567).");
-      return;
-    }
-
-    const hasCustomInput = Boolean(apiId.trim() || apiHash.trim());
-    const useCustom = hasCustomInput || !hasBundled;
-    let chosenApiId = Number(import.meta.env.VITE_API_ID);
-    let chosenApiHash = (import.meta.env.VITE_API_HASH ?? "").trim();
-
-    if (useCustom) {
-      if (!apiId.trim() || !apiHash.trim()) {
-        setShowApiCreds(true);
-        showError(
-          "One-time setup: enter your API ID and API Hash below (free from my.telegram.org) so Telegram can send the code.",
-        );
-        return;
-      }
-      chosenApiId = Number(apiId.trim());
-      chosenApiHash = apiHash.trim();
-      if (!Number.isInteger(chosenApiId) || chosenApiId <= 0) {
-        setShowApiCreds(true);
-        showError("Enter a valid numeric API ID from my.telegram.org.");
-        return;
-      }
-    }
-
-    await runTelegramSignIn({
-      apiId: chosenApiId,
-      apiHash: chosenApiHash,
-      useCustom,
-      prefilledPhone: cleanedPhone,
-    });
-  }
-
-  async function connectWithCustomKeys() {
-    setError(null);
-    const parsedId = Number(apiId.trim());
-    const cleanedHash = apiHash.trim();
-    if (!Number.isInteger(parsedId) || parsedId <= 0 || !cleanedHash) {
-      showError("Enter a valid numeric API ID and API Hash from my.telegram.org.");
-      return;
-    }
-
-    const rawPhone = phoneNumber.trim();
-    let prefilledPhone: string | undefined;
-    if (rawPhone) {
-      const candidate = rawPhone.startsWith("+")
-        ? rawPhone.replace(/[\s()-]/g, "")
-        : `${countryCode}${rawPhone.replace(/[\s()-]/g, "")}`.replace(/^\+\+/, "+");
-      if (/^\+\d{6,16}$/.test(candidate)) {
-        prefilledPhone = candidate;
-      }
-    }
-
-    setShowApiCreds(false);
-    await runTelegramSignIn({
-      apiId: parsedId,
-      apiHash: cleanedHash,
-      useCustom: true,
-      prefilledPhone,
-    });
   }
 
   const hasThirdStep = promptKind === "password" || promptKind === "email";
@@ -518,6 +437,18 @@ export default function Login({
                 </p>
               </div>
 
+              {!hasBundledKeys ? (
+                <div
+                  role="alert"
+                  className="rounded-[14px] border border-[#FF5C5C]/40 bg-[#FF5C5C]/10 px-4 py-3 text-xs text-[#FF9B9B] leading-relaxed"
+                >
+                  <strong>Setup error:</strong> Telegram API keys are missing. Add{" "}
+                  <code className="font-mono text-[#F2F2F2]">VITE_API_ID</code> and{" "}
+                  <code className="font-mono text-[#F2F2F2]">VITE_API_HASH</code> to{" "}
+                  <code className="font-mono text-[#F2F2F2]">web/.env.local</code> and rebuild.
+                </div>
+              ) : null}
+
               {resumingTg ? (
                 <div className="flex items-center justify-center gap-3 py-8 text-sm text-[var(--color-muted)]">
                   <span>Checking saved session</span>
@@ -559,15 +490,13 @@ export default function Login({
 
                   <div className="space-y-1.5">
                     <label htmlFor="tg-prompt" className="block text-sm font-medium text-[var(--color-ink)]">
-                      {promptKind === "phone"
-                        ? "Phone number"
-                        : promptKind === "code"
-                          ? "Telegram login code"
-                          : promptKind === "password"
-                            ? "2FA password"
-                            : promptKind === "email"
-                              ? "Login email"
-                              : "Email code"}
+                      {promptKind === "code"
+                        ? "Telegram login code"
+                        : promptKind === "password"
+                          ? "2FA password"
+                          : promptKind === "email"
+                            ? "Login email"
+                            : "Email code"}
                     </label>
                     {promptHint ? (
                       <p className="text-xs text-[var(--color-muted)]">{promptHint}</p>
@@ -621,13 +550,11 @@ export default function Login({
                     <input
                       id="tg-prompt"
                       type={promptKind === "email" ? "email" : "text"}
-                      inputMode={promptKind === "phone" ? "tel" : undefined}
                       autoFocus
                       required
-                      autoComplete={promptKind === "phone" ? "tel" : "off"}
+                      autoComplete="off"
                       value={promptValue}
                       onChange={(e) => setPromptValue(e.target.value)}
-                      placeholder={promptKind === "phone" ? "+15551234567" : ""}
                       className="w-full rounded-[14px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] px-4 py-3 text-base text-[var(--color-ink)] placeholder:text-[var(--color-muted)]/70 focus:border-[#0A66F5] focus:outline-none"
                     />
                   )}
@@ -712,8 +639,8 @@ export default function Login({
 
                   <button
                     type="submit"
-                    disabled={submitting}
-                    className="w-full rounded-[14px] bg-[#F2F2F2] text-[#0B0B0B] px-5 py-3.5 text-base font-medium hover:bg-[#CFC6FF] transition-colors cursor-pointer inline-flex items-center justify-center gap-2.5"
+                    disabled={submitting || !hasBundledKeys}
+                    className="w-full rounded-[14px] bg-[#F2F2F2] text-[#0B0B0B] px-5 py-3.5 text-base font-medium hover:bg-[#CFC6FF] disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer inline-flex items-center justify-center gap-2.5"
                   >
                     {submitting ? (
                       <>
@@ -724,98 +651,6 @@ export default function Login({
                       <RollText>Send code</RollText>
                     )}
                   </button>
-
-                  {/* Lower collapsible API ID & Hash section */}
-                  <div className="rounded-[16px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] overflow-hidden">
-                    <button
-                      type="button"
-                      onClick={() => setShowApiCreds((v) => !v)}
-                      aria-expanded={showApiCreds}
-                      className="w-full flex items-center justify-between gap-2 px-4 py-3 text-xs font-medium text-[var(--color-muted)] hover:text-[var(--color-ink)] transition-colors cursor-pointer"
-                    >
-                      <span className="inline-flex items-center gap-2">
-                        <span>Use my own API ID &amp; Hash</span>
-                        {Number.isInteger(Number(apiId.trim())) &&
-                        Number(apiId.trim()) > 0 &&
-                        apiHash.trim() ? (
-                          <span className="rounded-full bg-emerald-500/15 border border-emerald-500/35 px-2 py-0.5 text-[10px] text-emerald-300">
-                            Ready
-                          </span>
-                        ) : null}
-                      </span>
-                      <span aria-hidden="true">{showApiCreds ? "−" : "+"}</span>
-                    </button>
-
-                    {showApiCreds ? (
-                      <div className="px-4 pb-4 space-y-3 border-t border-[var(--color-border-subtle)] pt-3">
-                        <p className="text-xs text-[var(--color-muted)] leading-relaxed">
-                          Get free keys at{" "}
-                          <a
-                            href="https://my.telegram.org"
-                            target="_blank"
-                            rel="noreferrer"
-                            className="text-[#CFC6FF] underline hover:text-[#F2F2F2]"
-                          >
-                            my.telegram.org
-                          </a>{" "}
-                          → API development tools. They stay in this browser only.
-                        </p>
-                        <div className="space-y-1.5">
-                          <label htmlFor="tg-api-id" className="block text-sm font-medium text-[var(--color-ink)]">
-                            API ID
-                          </label>
-                          <input
-                            id="tg-api-id"
-                            type="text"
-                            inputMode="numeric"
-                            value={apiId}
-                            onChange={(e) => setApiId(e.target.value)}
-                            placeholder="12345678"
-                            className="w-full rounded-[14px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-4 py-2.5 text-base text-[var(--color-ink)] placeholder:text-[var(--color-muted)]/70 focus:border-[#0A66F5] focus:outline-none"
-                          />
-                        </div>
-                        <div className="space-y-1.5">
-                          <label htmlFor="tg-api-hash" className="block text-sm font-medium text-[var(--color-ink)]">
-                            API Hash
-                          </label>
-                          <div className="relative">
-                            <input
-                              id="tg-api-hash"
-                              type={showApiHash ? "text" : "password"}
-                              autoComplete="off"
-                              value={apiHash}
-                              onChange={(e) => setApiHash(e.target.value)}
-                              placeholder="Your API hash"
-                              className="w-full rounded-[14px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] pl-4 pr-12 py-2.5 text-base text-[var(--color-ink)] placeholder:text-[var(--color-muted)]/70 focus:border-[#0A66F5] focus:outline-none"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => setShowApiHash((v) => !v)}
-                              aria-label={showApiHash ? "Hide API hash" : "Show API hash"}
-                              className="absolute right-3 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-[var(--color-muted)] hover:text-[var(--color-ink)] cursor-pointer"
-                            >
-                              <EyeIcon open={showApiHash} />
-                            </button>
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          disabled={submitting}
-                          onClick={() => void connectWithCustomKeys()}
-                          className="w-full rounded-[12px] bg-[#0A66F5] text-[#F2F2F2] px-4 py-2.5 text-sm font-medium hover:bg-[#0A66F5]/90 transition-colors cursor-pointer inline-flex items-center justify-center gap-2"
-                        >
-                          {submitting ? (
-                            <>
-                              <span>Connecting</span>
-                              <LoadingDots label="Connecting to Telegram" />
-                            </>
-                          ) : (
-                            <RollText>Connect with these keys</RollText>
-                          )}
-                        </button>
-                      </div>
-                    ) : null}
-                  </div>
                 </form>
               )}
             </section>

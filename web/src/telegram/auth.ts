@@ -1,7 +1,7 @@
 import type { TelegramClient } from "teleproto";
 import {
-  BROWSER_CREDS_KEY,
   clearBrowserSessionStorage,
+  clearLegacyBrowserCreds,
   createBrowserClient,
   getActiveClient,
   setActiveClient,
@@ -12,6 +12,10 @@ export interface BrowserApiCreds {
   apiHash: string;
 }
 
+/**
+ * Reads Telegram API credentials from web/.env.local (VITE_API_ID / VITE_API_HASH).
+ * Never stores or reads custom user-entered keys.
+ */
 export function getBundledApiCreds(): BrowserApiCreds | null {
   const rawId = import.meta.env.VITE_API_ID;
   const rawHash = import.meta.env.VITE_API_HASH;
@@ -20,26 +24,6 @@ export function getBundledApiCreds(): BrowserApiCreds | null {
     return null;
   }
   return { apiId, apiHash: rawHash.trim() };
-}
-
-export function getSavedUserApiCreds(): BrowserApiCreds | null {
-  try {
-    const raw = localStorage.getItem(BROWSER_CREDS_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<BrowserApiCreds>;
-    if (
-      typeof parsed.apiId === "number" &&
-      Number.isInteger(parsed.apiId) &&
-      parsed.apiId > 0 &&
-      typeof parsed.apiHash === "string" &&
-      parsed.apiHash.trim()
-    ) {
-      return { apiId: parsed.apiId, apiHash: parsed.apiHash.trim() };
-    }
-  } catch {
-    // ignore
-  }
-  return null;
 }
 
 export interface BrowserLoginCallbacks {
@@ -59,8 +43,9 @@ export async function signInBrowser(options: {
   apiHash: string;
   staySignedIn: boolean;
   callbacks: BrowserLoginCallbacks;
-  saveCustomCreds?: boolean;
 }): Promise<TelegramClient> {
+  clearLegacyBrowserCreds();
+
   const existing = getActiveClient();
   if (existing) {
     try {
@@ -90,19 +75,11 @@ export async function signInBrowser(options: {
           "Telegram requested a reCAPTCHA check. SkyLocker does not load third-party scripts, so please try again later or from a different network.",
         );
       },
-      onError: async () => true,
+      // Re-throw the real error instead of returning true (which teleproto turns into AUTH_USER_CANCEL).
+      onError: async (err) => {
+        throw err;
+      },
     });
-
-    if (options.staySignedIn && options.saveCustomCreds) {
-      try {
-        localStorage.setItem(
-          BROWSER_CREDS_KEY,
-          JSON.stringify({ apiId: options.apiId, apiHash: options.apiHash }),
-        );
-      } catch {
-        // ignore
-      }
-    }
 
     setActiveClient(client);
     return client;
@@ -120,6 +97,8 @@ export async function signInBrowser(options: {
  * Resumes a previously saved browser session (StoreSession in localStorage).
  */
 export async function resumeBrowserSession(creds: BrowserApiCreds): Promise<TelegramClient> {
+  clearLegacyBrowserCreds();
+
   const client = createBrowserClient({
     apiId: creds.apiId,
     apiHash: creds.apiHash,

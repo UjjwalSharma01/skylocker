@@ -4,7 +4,16 @@ import { LogLevel } from "teleproto/extensions/Logger";
 import { FloodWaitError } from "teleproto/errors";
 
 export const BROWSER_SESSION_NAME = "skylocker_browser";
-export const BROWSER_CREDS_KEY = "skylocker_browser_creds";
+const LEGACY_BROWSER_CREDS_KEY = "skylocker_browser_creds";
+
+/** Removes the deprecated custom API-keys entry from earlier builds. */
+export function clearLegacyBrowserCreds(): void {
+  try {
+    localStorage.removeItem(LEGACY_BROWSER_CREDS_KEY);
+  } catch {
+    // Ignore storage access errors.
+  }
+}
 
 let activeClient: TelegramClient | null = null;
 
@@ -42,7 +51,7 @@ export function clearBrowserSessionStorage(): void {
     for (const key of keys) {
       localStorage.removeItem(key);
     }
-    localStorage.removeItem(BROWSER_CREDS_KEY);
+    localStorage.removeItem(LEGACY_BROWSER_CREDS_KEY);
   } catch {
     // Ignore storage access errors.
   }
