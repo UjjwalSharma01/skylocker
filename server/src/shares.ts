@@ -15,7 +15,7 @@ import { parseSingleRange, streamTelegramFile } from "./streamDownload.js";
 const RESUME_GRANT_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours for resuming an allowed download
 const SHARE_AUTH_TTL_MS = 15 * 60 * 1000; // 15 minutes for unlocked password-protected shares
 // Unique reporter threshold before a file's share links are auto-disabled (never exposed to users).
-const REPORT_DISABLE_THRESHOLD = 3;
+const REPORT_DISABLE_THRESHOLD = 5;
 
 function shareAuthCookieName(tokenHash: string): string {
   return `sl_sa_${tokenHash.slice(0, 12)}`;

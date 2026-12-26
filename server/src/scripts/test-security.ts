@@ -238,12 +238,12 @@ async function main() {
     assert.equal(report1.status, 200);
     assert.ok(
       !String(report1.json.message).toLowerCase().includes("disabled") &&
-        !String(report1.json.message).includes("3"),
+        !String(report1.json.message).includes("5"),
       "Report response must not leak whether the link was disabled or the threshold",
     );
 
     // Duplicate reports from the same IP must not trigger auto-disable
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 5; i++) {
       const dupReport = await req(
         "POST",
         `/api/shares/${token1}/report`,
@@ -265,36 +265,38 @@ async function main() {
       "Single reporter (even repeated) must NOT block new share links",
     );
 
-    // Second unique IP still below threshold
-    const report2 = await req(
-      "POST",
-      `/api/shares/${token1}/report`,
-      { "X-Forwarded-For": "203.0.113.2" },
-      { reason: "suspicious test file 2" },
-    );
-    assert.equal(report2.status, 200);
-    const shareAfterTwoIps = await req(
-      "POST",
-      `/api/files/${fileAlice}/shares`,
-      { Cookie: cookieAlice },
-      { expiresHours: 24 },
-    );
-    assert.equal(
-      shareAfterTwoIps.status,
-      201,
-      "Two unique reporters must still be below the auto-disable threshold",
-    );
+    // Unique IPs 2, 3, and 4 must still remain below threshold
+    for (let ip = 2; ip <= 4; ip++) {
+      const midReport = await req(
+        "POST",
+        `/api/shares/${token1}/report`,
+        { "X-Forwarded-For": `203.0.113.${ip}` },
+        { reason: `suspicious test file ${ip}` },
+      );
+      assert.equal(midReport.status, 200);
+      const shareBeforeThreshold = await req(
+        "POST",
+        `/api/files/${fileAlice}/shares`,
+        { Cookie: cookieAlice },
+        { expiresHours: 24 },
+      );
+      assert.equal(
+        shareBeforeThreshold.status,
+        201,
+        `${ip} unique reporters must still be below the auto-disable threshold`,
+      );
+    }
 
-    // Third unique IP hits threshold -> shares revoked & new shares blocked
-    const report3 = await req(
+    // Fifth unique IP hits threshold -> shares revoked & new shares blocked
+    const report5 = await req(
       "POST",
       `/api/shares/${token1}/report`,
-      { "X-Forwarded-For": "203.0.113.3" },
-      { reason: "suspicious test file 3" },
+      { "X-Forwarded-For": "203.0.113.5" },
+      { reason: "suspicious test file 5" },
     );
-    assert.equal(report3.status, 200);
+    assert.equal(report5.status, 200);
     assert.equal(
-      report3.json.message,
+      report5.json.message,
       report1.json.message,
       "Threshold-tripping report must return the exact same neutral message",
     );
@@ -336,7 +338,7 @@ async function main() {
     const postReviewReport = await req(
       "POST",
       `/api/shares/${reviewedToken}/report`,
-      { "X-Forwarded-For": "203.0.113.4" },
+      { "X-Forwarded-For": "203.0.113.6" },
       { reason: "post-review test report" },
     );
     assert.equal(postReviewReport.status, 200);
@@ -347,7 +349,7 @@ async function main() {
       { expiresHours: 24 },
     );
     assert.equal(shareAfterPostReviewReport.status, 201);
-    console.log("PASS 2/4: Report threshold (3 unique reporters), neutral reply, and post-review reset.");
+    console.log("PASS 2/4: Report threshold (5 unique reporters), neutral reply, and post-review reset.");
 
     // TEST 3: Two-account isolation
     const listA = await req("GET", "/api/files", { Cookie: cookieAlice });
