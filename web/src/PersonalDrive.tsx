@@ -14,6 +14,7 @@ import { EmptyState } from "./ui/EmptyState.tsx";
 import { DriveMenu, type DriveMenuItem } from "./ui/DriveMenu.tsx";
 import { RollText } from "./ui/RollText.tsx";
 import { SettingsSheet } from "./ui/SettingsSheet.tsx";
+import { GitHubLink } from "./ui/GitHubLink.tsx";
 
 interface PersonalDriveProps {
   onLoggedOut: () => void;
@@ -1495,9 +1496,14 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
             </section>
           )}
 
-          <p className="text-center text-xs text-[var(--color-muted)]">
-            Uses the Telegram API. Not affiliated with Telegram.
-          </p>
+          <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs text-[var(--color-muted)]">
+            <span>Uses the Telegram API. Not affiliated with Telegram.</span>
+            <GitHubLink
+              label="Open source on GitHub"
+              className="hover:text-[var(--color-ink)] transition-colors"
+              iconClassName="h-3.5 w-3.5"
+            />
+          </div>
         </main>
       </div>
 

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { GITHUB_REPO_URL, GitHubIcon } from "./GitHubLink";
 
 export type ThemeChoice = "dark" | "light" | "system";
 
@@ -197,8 +198,17 @@ export function SettingsSheet({
           </div>
         </div>
 
-        {/* Sign out */}
-        <div className="pt-6 border-t border-[var(--color-border-subtle)]">
+        {/* Sign out + Open source */}
+        <div className="pt-6 border-t border-[var(--color-border-subtle)] space-y-3">
+          <a
+            href={GITHUB_REPO_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="w-full inline-flex items-center justify-center gap-2 rounded-[14px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-4 py-2.5 text-xs font-medium text-[var(--color-ink)] hover:bg-[#222222] transition-colors"
+          >
+            <GitHubIcon className="h-4 w-4" />
+            <span>Open source · Star on GitHub</span>
+          </a>
           <button
             type="button"
             disabled={signingOut}

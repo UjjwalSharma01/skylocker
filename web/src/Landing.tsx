@@ -6,6 +6,7 @@ import { useGSAP } from "@gsap/react";
 import Lenis from "lenis";
 import "lenis/dist/lenis.css";
 import { RollText } from "./ui/RollText";
+import { GITHUB_REPO_URL, GitHubIcon } from "./ui/GitHubLink";
 
 gsap.registerPlugin(ScrollTrigger, SplitText, useGSAP);
 
@@ -385,6 +386,16 @@ export default function Landing({ onOpenLogin, onOpenLegal }: LandingProps) {
           >
             <RollText>Security</RollText>
           </a>
+          <a
+            href={GITHUB_REPO_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="SkyLocker on GitHub"
+            title="Open source on GitHub"
+            className="hidden sm:inline-flex items-center justify-center rounded-full p-2 text-[#9A9A9A] hover:text-[#F2F2F2] hover:bg-[#242424] transition-colors"
+          >
+            <GitHubIcon className="h-4 w-4" />
+          </a>
           <button
             type="button"
             onClick={onOpenLogin}
@@ -665,7 +676,7 @@ export default function Landing({ onOpenLogin, onOpenLegal }: LandingProps) {
             Sign in with your invite account, or connect your own Telegram right
             from the browser.
           </p>
-          <div>
+          <div className="flex flex-wrap items-center justify-center gap-3">
             <button
               type="button"
               onClick={onOpenLogin}
@@ -673,7 +684,19 @@ export default function Landing({ onOpenLogin, onOpenLegal }: LandingProps) {
             >
               <RollText>Open your locker</RollText>
             </button>
+            <a
+              href={GITHUB_REPO_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-2 rounded-[14px] border border-[#2A2A2A] bg-[#0B0B0B] text-[#F2F2F2] px-5 py-3.5 text-sm font-medium hover:bg-[#1F1F1F] transition-colors"
+            >
+              <GitHubIcon className="h-4 w-4" />
+              <span>Star on GitHub</span>
+            </a>
           </div>
+          <p className="text-xs text-[#9A9A9A]">
+            Open source — inspect the code, run it yourself, or star the repo.
+          </p>
         </section>
       </main>
 
@@ -706,6 +729,15 @@ export default function Landing({ onOpenLogin, onOpenLegal }: LandingProps) {
               className="hover:underline"
             >
               <RollText>Terms</RollText>
+            </a>
+            <a
+              href={GITHUB_REPO_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 hover:underline"
+            >
+              <GitHubIcon className="h-4 w-4" />
+              <RollText>GitHub</RollText>
             </a>
             <button
               type="button"
