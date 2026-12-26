@@ -79,6 +79,8 @@ export function openDatabase(dataDir: string): DatabaseSync {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       share_token_hash TEXT NOT NULL REFERENCES shares(token_hash) ON DELETE CASCADE,
       reason TEXT NOT NULL,
+      reporter_ip_hash TEXT,
+      resolved INTEGER NOT NULL DEFAULT 0,
       created_at INTEGER NOT NULL
     );
 
@@ -162,6 +164,18 @@ export function openDatabase(dataDir: string): DatabaseSync {
   );
   if (!shareCols.has("password_hash")) {
     db.exec("ALTER TABLE shares ADD COLUMN password_hash TEXT");
+  }
+
+  const reportCols = new Set(
+    (
+      db.prepare("PRAGMA table_info(reports)").all() as Array<{ name: string }>
+    ).map((col) => col.name),
+  );
+  if (!reportCols.has("reporter_ip_hash")) {
+    db.exec("ALTER TABLE reports ADD COLUMN reporter_ip_hash TEXT");
+  }
+  if (!reportCols.has("resolved")) {
+    db.exec("ALTER TABLE reports ADD COLUMN resolved INTEGER NOT NULL DEFAULT 0");
   }
 
   return db;

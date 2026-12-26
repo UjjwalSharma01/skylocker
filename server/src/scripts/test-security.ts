@@ -37,6 +37,7 @@ async function main() {
   };
 
   const app = express();
+  app.set("trust proxy", 1);
   app.use(express.json());
   app.use("/api", createFilesRouter(db, config));
   app.use("/api", createSharesRouter(db, config));
@@ -226,14 +227,77 @@ async function main() {
 
     console.log("PASS 1/4: Share download limit enforced on Range requests (bytes=1- counts, full re-download with cookie counts, byte>0 resume allowed).");
 
-    // TEST 2: Reported file cannot get new share links until owner reviews it
-    const reportRes = await req(
+    // TEST 2: Report threshold — single report & duplicate IP must NOT auto-disable;
+    // threshold of unique reporters disables shares and never reveals the count/threshold.
+    const report1 = await req(
       "POST",
       `/api/shares/${token1}/report`,
-      {},
-      { reason: "suspicious test file" },
+      { "X-Forwarded-For": "203.0.113.1" },
+      { reason: "suspicious test file 1" },
     );
-    assert.equal(reportRes.status, 200);
+    assert.equal(report1.status, 200);
+    assert.ok(
+      !String(report1.json.message).toLowerCase().includes("disabled") &&
+        !String(report1.json.message).includes("3"),
+      "Report response must not leak whether the link was disabled or the threshold",
+    );
+
+    // Duplicate reports from the same IP must not trigger auto-disable
+    for (let i = 0; i < 3; i++) {
+      const dupReport = await req(
+        "POST",
+        `/api/shares/${token1}/report`,
+        { "X-Forwarded-For": "203.0.113.1" },
+        { reason: `duplicate report ${i}` },
+      );
+      assert.equal(dupReport.status, 200);
+    }
+
+    const shareAfterOneIp = await req(
+      "POST",
+      `/api/files/${fileAlice}/shares`,
+      { Cookie: cookieAlice },
+      { expiresHours: 24 },
+    );
+    assert.equal(
+      shareAfterOneIp.status,
+      201,
+      "Single reporter (even repeated) must NOT block new share links",
+    );
+
+    // Second unique IP still below threshold
+    const report2 = await req(
+      "POST",
+      `/api/shares/${token1}/report`,
+      { "X-Forwarded-For": "203.0.113.2" },
+      { reason: "suspicious test file 2" },
+    );
+    assert.equal(report2.status, 200);
+    const shareAfterTwoIps = await req(
+      "POST",
+      `/api/files/${fileAlice}/shares`,
+      { Cookie: cookieAlice },
+      { expiresHours: 24 },
+    );
+    assert.equal(
+      shareAfterTwoIps.status,
+      201,
+      "Two unique reporters must still be below the auto-disable threshold",
+    );
+
+    // Third unique IP hits threshold -> shares revoked & new shares blocked
+    const report3 = await req(
+      "POST",
+      `/api/shares/${token1}/report`,
+      { "X-Forwarded-For": "203.0.113.3" },
+      { reason: "suspicious test file 3" },
+    );
+    assert.equal(report3.status, 200);
+    assert.equal(
+      report3.json.message,
+      report1.json.message,
+      "Threshold-tripping report must return the exact same neutral message",
+    );
 
     const blockedShareRes = await req(
       "POST",
@@ -244,7 +308,7 @@ async function main() {
     assert.equal(
       blockedShareRes.status,
       403,
-      "Reported file must block new share link creation until owner reviews",
+      "File meeting report threshold must block new share link creation until owner reviews",
     );
 
     // Non-owner Bob cannot clear the review hold
@@ -253,7 +317,7 @@ async function main() {
     });
     assert.equal(bobReview.status, 403);
 
-    // Owner Alice clears review hold -> new share link works again
+    // Owner Alice clears review hold -> new share link works again AND prior reports are resolved
     const ownerReview = await req("PATCH", `/api/admin/files/${fileAlice}/review`, {
       Cookie: cookieAlice,
     });
@@ -266,7 +330,24 @@ async function main() {
       { expiresHours: 24 },
     );
     assert.equal(shareAfterReview.status, 201);
-    console.log("PASS 2/4: Reported files block new shares until owner clears review.");
+    const reviewedToken = String((shareAfterReview.json.share as { token: string }).token);
+
+    // A single new report after review must NOT immediately re-block the file
+    const postReviewReport = await req(
+      "POST",
+      `/api/shares/${reviewedToken}/report`,
+      { "X-Forwarded-For": "203.0.113.4" },
+      { reason: "post-review test report" },
+    );
+    assert.equal(postReviewReport.status, 200);
+    const shareAfterPostReviewReport = await req(
+      "POST",
+      `/api/files/${fileAlice}/shares`,
+      { Cookie: cookieAlice },
+      { expiresHours: 24 },
+    );
+    assert.equal(shareAfterPostReviewReport.status, 201);
+    console.log("PASS 2/4: Report threshold (3 unique reporters), neutral reply, and post-review reset.");
 
     // TEST 3: Two-account isolation
     const listA = await req("GET", "/api/files", { Cookie: cookieAlice });

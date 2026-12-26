@@ -154,13 +154,21 @@ export function createAdminRouter(db: DatabaseSync, config: AppConfig): Router {
       return;
     }
 
+    db.exec("BEGIN IMMEDIATE");
     const result = db
       .prepare("UPDATE files SET share_blocked = 0 WHERE id = ?")
       .run(fileId);
     if (Number(result.changes) === 0) {
+      db.exec("ROLLBACK");
       res.status(404).json({ error: "File not found." });
       return;
     }
+    // Mark prior reports resolved so a single new report after review won't immediately re-block.
+    db.prepare(
+      `UPDATE reports SET resolved = 1
+       WHERE share_token_hash IN (SELECT token_hash FROM shares WHERE file_id = ?)`,
+    ).run(fileId);
+    db.exec("COMMIT");
     res.json({ ok: true, id: fileId, shareBlocked: false });
   });
 

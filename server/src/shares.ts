@@ -14,6 +14,8 @@ import { parseSingleRange, streamTelegramFile } from "./streamDownload.js";
 
 const RESUME_GRANT_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours for resuming an allowed download
 const SHARE_AUTH_TTL_MS = 15 * 60 * 1000; // 15 minutes for unlocked password-protected shares
+// Unique reporter threshold before a file's share links are auto-disabled (never exposed to users).
+const REPORT_DISABLE_THRESHOLD = 3;
 
 function shareAuthCookieName(tokenHash: string): string {
   return `sl_sa_${tokenHash.slice(0, 12)}`;
@@ -546,15 +548,33 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
       return;
     }
 
+    const reporterIpHash = crypto
+      .createHmac("sha256", config.sessionSecret)
+      .update(req.ip || req.socket.remoteAddress || "unknown")
+      .digest("hex");
+
     db.exec("BEGIN IMMEDIATE");
-    db.prepare("UPDATE shares SET revoked = 1 WHERE token_hash = ?").run(tokenHash);
-    db.prepare("UPDATE files SET share_blocked = 1 WHERE id = ?").run(exists.file_id);
     db.prepare(
-      "INSERT INTO reports (share_token_hash, reason, created_at) VALUES (?, ?, ?)",
-    ).run(tokenHash, reason, Date.now());
+      "INSERT INTO reports (share_token_hash, reason, reporter_ip_hash, resolved, created_at) VALUES (?, ?, ?, 0, ?)",
+    ).run(tokenHash, reason, reporterIpHash, Date.now());
+
+    const uniqueRow = db
+      .prepare(
+        `SELECT COUNT(DISTINCT r.reporter_ip_hash) AS count
+         FROM reports r
+         JOIN shares s ON s.token_hash = r.share_token_hash
+         WHERE s.file_id = ? AND r.resolved = 0 AND r.reporter_ip_hash IS NOT NULL`,
+      )
+      .get(exists.file_id) as { count: number };
+
+    if (uniqueRow.count >= REPORT_DISABLE_THRESHOLD) {
+      db.prepare("UPDATE shares SET revoked = 1 WHERE file_id = ?").run(exists.file_id);
+      db.prepare("UPDATE files SET share_blocked = 1 WHERE id = ?").run(exists.file_id);
+    }
     db.exec("COMMIT");
 
-    res.json({ ok: true, message: "Thank you. This share link has been disabled immediately." });
+    // Always return the same neutral response so reporters can't tell the threshold.
+    res.json({ ok: true, message: "Thank you. Your report has been received for review." });
   });
 
   return router;
