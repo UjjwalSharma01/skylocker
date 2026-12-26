@@ -730,11 +730,6 @@ export default function Login({
                   </div>
                 ) : null}
 
-                <div className="rounded-[14px] border border-[#FFB020]/30 bg-[#FFB020]/10 px-4 py-3 text-xs text-[#FFD59A] leading-relaxed">
-                  <strong>Privacy notice:</strong> Cloud files are encrypted before Telegram,
-                  and the server holds the key so the site owner can access them.
-                </div>
-
                 {error ? (
                   <div
                     key={errorKey}
