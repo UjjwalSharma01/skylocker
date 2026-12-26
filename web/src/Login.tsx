@@ -1,6 +1,7 @@
 import { useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent } from "react";
 import { RollText } from "./ui/RollText";
 import { LoadingDots } from "./ui/LoadingDots";
+import { CountryPicker } from "./ui/CountryPicker";
 
 type StorageMode = "telegram" | "cloud";
 type PromptKind = "phone" | "code" | "password" | "email" | "emailCode";
@@ -64,25 +65,6 @@ function EyeIcon({ open }: { open: boolean }) {
 }
 
 const CODE_BOX_COUNT = 5;
-
-const COUNTRY_CODES = [
-  { label: "IN +91", dial: "+91" },
-  { label: "US/CA +1", dial: "+1" },
-  { label: "UK +44", dial: "+44" },
-  { label: "AE +971", dial: "+971" },
-  { label: "DE +49", dial: "+49" },
-  { label: "FR +33", dial: "+33" },
-  { label: "AU +61", dial: "+61" },
-  { label: "SG +65", dial: "+65" },
-  { label: "JP +81", dial: "+81" },
-  { label: "BR +55", dial: "+55" },
-  { label: "ID +62", dial: "+62" },
-  { label: "PK +92", dial: "+92" },
-  { label: "BD +880", dial: "+880" },
-  { label: "NG +234", dial: "+234" },
-  { label: "ZA +27", dial: "+27" },
-  { label: "Other +", dial: "+" },
-];
 
 export default function Login({
   onBackToLanding,
@@ -607,18 +589,7 @@ export default function Login({
                       Phone number
                     </label>
                     <div className="flex items-stretch gap-2">
-                      <select
-                        aria-label="Country code"
-                        value={countryCode}
-                        onChange={(e) => setCountryCode(e.target.value)}
-                        className="rounded-[14px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] px-3 py-3 text-sm text-[var(--color-ink)] focus:border-[#0A66F5] focus:outline-none shrink-0"
-                      >
-                        {COUNTRY_CODES.map((c) => (
-                          <option key={c.label} value={c.dial} className="bg-[#161616] text-[#F2F2F2]">
-                            {c.label}
-                          </option>
-                        ))}
-                      </select>
+                      <CountryPicker value={countryCode} onChange={setCountryCode} />
                       <input
                         id="tg-phone"
                         name="phone"
