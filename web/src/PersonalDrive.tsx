@@ -769,7 +769,15 @@ export default function PersonalDrive({
     const startedAt = Date.now();
     let targetFolderId =
       selectedFolder !== "all" && selectedFolder !== "root" ? selectedFolder : null;
-    if (!targetFolderId) {
+    const selectedFolderObj = targetFolderId
+      ? folders.find((f) => f.id === targetFolderId) ?? null
+      : null;
+    const inDefaultFolder =
+      selectedFolderObj !== null &&
+      DEFAULT_FOLDER_NAMES.some(
+        (n) => n.toLowerCase() === selectedFolderObj.name.toLowerCase(),
+      );
+    if (!targetFolderId || inDefaultFolder) {
       const autoName = matchAutoFolderName(file.name);
       if (autoName) {
         const match = folders.find((f) => f.name.toLowerCase() === autoName.toLowerCase());
@@ -1496,21 +1504,25 @@ export default function PersonalDrive({
     }
     items.push({ label: "Rename", onClick: () => handleRenameFile(item), disabled: busy });
     const currentFolderId = fileFolderMap[item.id] ?? null;
+    const moveTargets: DriveMenuItem[] = [];
     if (currentFolderId) {
-      items.push({
-        label: "Move to: No folder",
+      moveTargets.push({
+        label: "No folder",
         onClick: () => void moveItemsToFolder([item.id], null),
         disabled: busy,
       });
     }
     for (const folder of folders) {
       if (folder.id !== currentFolderId) {
-        items.push({
-          label: `Move to: ${folder.name}`,
+        moveTargets.push({
+          label: folder.name,
           onClick: () => void moveItemsToFolder([item.id], folder.id),
           disabled: busy,
         });
       }
+    }
+    if (moveTargets.length > 0) {
+      items.push({ label: "Move to", disabled: busy, children: moveTargets });
     }
     items.push({ label: "Delete", onClick: () => handleDelete(item), danger: true });
     return items;

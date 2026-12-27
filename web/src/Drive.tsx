@@ -53,7 +53,7 @@ import { WorkspaceMenu } from "./ui/WorkspaceMenu.tsx";
 import { ShortcutsModal } from "./ui/ShortcutsModal.tsx";
 import { QrCode } from "./ui/QrCode.tsx";
 import { ProgressiveImageThumb, VideoPosterThumb } from "./ui/MediaThumb.tsx";
-import { matchAutoFolderName } from "./ui/autoFolders.ts";
+import { DEFAULT_FOLDER_NAMES, matchAutoFolderName } from "./ui/autoFolders.ts";
 import { ContextMenu, type ContextMenuState } from "./ui/ContextMenu.tsx";
 
 const DRAG_FILE_MIME = "application/x-skylocker-file-id";
@@ -386,7 +386,14 @@ export default function Drive({
     const controller = new AbortController();
     uploadAbortRef.current = controller;
     let targetFolderId = typeof selectedFolder === "number" ? selectedFolder : null;
-    if (targetFolderId === null) {
+    const selectedFolderObj =
+      targetFolderId !== null ? folders.find((f) => f.id === targetFolderId) ?? null : null;
+    const inDefaultFolder =
+      selectedFolderObj !== null &&
+      DEFAULT_FOLDER_NAMES.some(
+        (n) => n.toLowerCase() === selectedFolderObj.name.toLowerCase(),
+      );
+    if (targetFolderId === null || inDefaultFolder) {
       const autoName = matchAutoFolderName(file.name);
       if (autoName) {
         const match = folders.find((f) => f.name.toLowerCase() === autoName.toLowerCase());
@@ -1260,17 +1267,21 @@ export default function Drive({
     });
     items.push({ label: "Rename", onClick: () => void handleRenameFile(file), disabled: busyId === file.id });
     if (folders.length > 0 || file.folderId !== null) {
+      const moveTargets: DriveMenuItem[] = [];
       if (file.folderId !== null) {
-        items.push({ label: "Move to: No folder", onClick: () => void handleMoveFile(file, "") });
+        moveTargets.push({ label: "No folder", onClick: () => void handleMoveFile(file, "") });
       }
       folders.forEach((folder) => {
         if (folder.id !== file.folderId) {
-          items.push({
-            label: `Move to: ${folder.name}`,
+          moveTargets.push({
+            label: folder.name,
             onClick: () => void handleMoveFile(file, String(folder.id)),
           });
         }
       });
+      if (moveTargets.length > 0) {
+        items.push({ label: "Move to", children: moveTargets });
+      }
     }
     items.push({
       label: "Move to Trash",

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { DriveMenuItem } from "./DriveMenu.tsx";
+import { MenuItemsList, type DriveMenuItem } from "./DriveMenu.tsx";
 
 export interface ContextMenuState {
   x: number;
@@ -15,6 +15,7 @@ interface ContextMenuProps {
 
 export function ContextMenu({ menu, onClose }: ContextMenuProps) {
   const menuRef = useRef<HTMLDivElement>(null);
+  const submenuElRef = useRef<HTMLDivElement | null>(null);
   const [pos, setPos] = useState<{ left: number; top: number }>({ left: 0, top: 0 });
 
   useLayoutEffect(() => {
@@ -31,13 +32,21 @@ export function ContextMenu({ menu, onClose }: ContextMenuProps) {
   useEffect(() => {
     if (!menu) return;
     const onMouseDown = (e: MouseEvent) => {
-      if (menuRef.current?.contains(e.target as Node)) return;
+      const target = e.target as Node;
+      if (menuRef.current?.contains(target) || submenuElRef.current?.contains(target)) {
+        return;
+      }
       onClose();
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };
-    const onCloseAny = () => onClose();
+    const onCloseAny = (e: Event) => {
+      if (submenuElRef.current && e.target instanceof Node && submenuElRef.current.contains(e.target)) {
+        return;
+      }
+      onClose();
+    };
 
     document.addEventListener("mousedown", onMouseDown);
     document.addEventListener("keydown", onKeyDown);
@@ -68,26 +77,13 @@ export function ContextMenu({ menu, onClose }: ContextMenuProps) {
       }}
       className="z-50 w-max min-w-[180px] max-w-[260px] rounded-[14px] border border-[var(--color-border-subtle)] bg-[#161616] p-1.5 shadow-2xl"
     >
-      {menu.items.map((item) => (
-        <button
-          key={item.label}
-          type="button"
-          role="menuitem"
-          disabled={item.disabled}
-          onClick={(e) => {
-            e.stopPropagation();
-            onClose();
-            item.onClick();
-          }}
-          className={`block w-full truncate rounded-[10px] px-3 py-2 text-left text-xs font-medium whitespace-nowrap transition-colors cursor-pointer disabled:opacity-40 ${
-            item.danger
-              ? "text-[#FF5C5C] hover:bg-[#FF5C5C]/15"
-              : "text-[#F2F2F2]/90 hover:bg-[#242424]"
-          }`}
-        >
-          {item.label}
-        </button>
-      ))}
+      <MenuItemsList
+        items={menu.items}
+        onCloseAll={onClose}
+        registerSubmenuEl={(el) => {
+          submenuElRef.current = el;
+        }}
+      />
     </div>,
     document.body,
   );

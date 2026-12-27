@@ -102,10 +102,14 @@ function captureVideoPosterFromUrl(src: string, cacheKey: string): Promise<strin
     video.preload = "auto";
 
     let done = false;
+    let firstFrame: string | null = null;
+    let seekTimer: number | null = null;
+
     const finish = (result: string | null) => {
       if (done) return;
       done = true;
       window.clearTimeout(timer);
+      if (seekTimer !== null) window.clearTimeout(seekTimer);
       video.onloadeddata = null;
       video.onseeked = null;
       video.onerror = null;
@@ -115,27 +119,33 @@ function captureVideoPosterFromUrl(src: string, cacheKey: string): Promise<strin
       resolve(result);
     };
 
-    const timer = window.setTimeout(() => finish(null), 15_000);
+    const timer = window.setTimeout(() => finish(firstFrame), 30_000);
 
-    const grab = () => {
+    const grab = (): string | null => {
       const thumb = captureCanvasThumb(video, video.videoWidth, video.videoHeight, 320);
-      if (thumb) {
-        setCachedThumb(cacheKey, thumb);
-        finish(thumb);
-      } else {
-        finish(null);
-      }
+      if (thumb) setCachedThumb(cacheKey, thumb);
+      return thumb;
     };
 
     video.onloadeddata = () => {
+      // Save frame 0 immediately so posters never get stuck waiting on a slow Range seek.
+      firstFrame = grab();
       if (video.duration && video.duration > 1) {
-        video.onseeked = grab;
-        video.currentTime = Math.min(0.5, video.duration * 0.1);
+        video.onseeked = () => {
+          const better = grab();
+          finish(better ?? firstFrame);
+        };
+        seekTimer = window.setTimeout(() => finish(firstFrame), 3_000);
+        try {
+          video.currentTime = Math.min(0.5, video.duration * 0.1);
+        } catch {
+          finish(firstFrame);
+        }
       } else {
-        grab();
+        finish(firstFrame);
       }
     };
-    video.onerror = () => finish(null);
+    video.onerror = () => finish(firstFrame);
     video.src = src;
   });
 }
@@ -153,15 +163,19 @@ function enqueuePosterCapture(src: string, cacheKey: string): Promise<string | n
     });
   }
   pendingPosterCaptures.add(cacheKey);
-  let out: Promise<string | null> = Promise.resolve(null);
-  queueTail = queueTail.then(() => {
-    out = captureVideoPosterFromUrl(src, cacheKey).finally(() => {
-      pendingPosterCaptures.delete(cacheKey);
-    });
-    return out.then(() => undefined);
-  });
   return new Promise((resolve) => {
-    queueTail.then(() => resolve(getCachedThumb(cacheKey)));
+    queueTail = queueTail.then(async () => {
+      try {
+        let thumb = await captureVideoPosterFromUrl(src, cacheKey);
+        if (!thumb) {
+          await new Promise((r) => window.setTimeout(r, 1500));
+          thumb = await captureVideoPosterFromUrl(src, cacheKey);
+        }
+        resolve(thumb ?? getCachedThumb(cacheKey));
+      } finally {
+        pendingPosterCaptures.delete(cacheKey);
+      }
+    });
   });
 }
 
