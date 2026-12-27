@@ -245,6 +245,7 @@ export default function PersonalDrive({
   const dragDepthRef = useRef(0);
   const startUploadRef = useRef<(file: File) => Promise<void>>(async () => {});
   const mainRef = useRef<HTMLElement>(null);
+  const marqueeBoxRef = useRef<HTMLDivElement>(null);
   const visibleIdsRef = useRef<number[]>([]);
 
   const canStreamToDisk =
@@ -668,8 +669,9 @@ export default function PersonalDrive({
     visibleIdsRef.current = visibleFiles.map((f) => f.id);
   });
 
-  const marqueeRect = useMarqueeSelect({
-    containerRef: mainRef,
+  useMarqueeSelect({
+    surfaceRef: mainRef,
+    boxRef: marqueeBoxRef,
     onSelect: (ids, additive) => {
       if (additive) {
         setSelectedIds((prev) => Array.from(new Set([...prev, ...ids])));
@@ -1438,9 +1440,9 @@ export default function PersonalDrive({
           </div>
         </header>
 
-        <main ref={mainRef} className="flex-1 max-w-[1160px] w-full mx-auto px-4 sm:px-8 py-6 sm:py-8 space-y-6 pb-28 select-none">
+        <main ref={mainRef} className="flex-1 max-w-[1160px] w-full mx-auto px-4 sm:px-8 py-6 sm:py-8 space-y-6 pb-28">
           {/* Heading + Upload */}
-          <section className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+          <section data-no-marquee className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
             <div className="space-y-1 min-w-0">
               <h1 className="font-display font-semibold text-3xl sm:text-4xl text-[var(--color-ink)] truncate">
                 {viewTitle}
@@ -1558,7 +1560,7 @@ export default function PersonalDrive({
           </section>
 
           {/* Slim static cobalt-dominant sandy gradient storage card */}
-          <section className="relative rounded-[20px] border border-[#3B82F6]/30 sl-storage-gradient overflow-hidden p-5">
+          <section data-no-marquee className="relative rounded-[20px] border border-[#3B82F6]/30 sl-storage-gradient overflow-hidden p-5">
             <div
               aria-hidden="true"
               className="sl-grain absolute inset-0 pointer-events-none opacity-80"
@@ -1657,7 +1659,7 @@ export default function PersonalDrive({
           ) : null}
 
           {/* Search, sort, view mode */}
-          <section className="flex flex-wrap items-center gap-2.5">
+          <section data-no-marquee className="flex flex-wrap items-center gap-2.5">
             <div className="relative flex-1 min-w-[180px]">
               <input
                 ref={searchInputRef}
@@ -2297,7 +2299,7 @@ export default function PersonalDrive({
 
       {modal ? <PromptModal state={modal} onClose={() => setModal(null)} /> : null}
       {showShortcuts ? <ShortcutsModal onClose={() => setShowShortcuts(false)} /> : null}
-      <MarqueeBox rect={marqueeRect} />
+      <MarqueeBox boxRef={marqueeBoxRef} />
     </div>
   );
 }
