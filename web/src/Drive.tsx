@@ -536,6 +536,19 @@ export default function Drive({
     }
   }
 
+  function extractDraggedIds(event: DragEvent<HTMLElement>, fallbackId: number | null): number[] {
+    try {
+      const parsed = JSON.parse(event.dataTransfer.getData(DRAG_FILE_MIME));
+      if (Array.isArray(parsed)) {
+        const ids = parsed.filter((id): id is number => typeof id === "number");
+        if (ids.length > 0) return ids;
+      }
+    } catch {
+      // fall back to draggedFileId
+    }
+    return fallbackId !== null ? [fallbackId] : [];
+  }
+
   async function handleTrashDrop(event: DragEvent<HTMLElement>) {
     if (!event.dataTransfer.types.includes(DRAG_FILE_MIME)) return;
     event.preventDefault();
@@ -544,15 +557,7 @@ export default function Drive({
     setDropTargetKey(null);
     setDraggedFileId(null);
 
-    let ids: number[] = [];
-    try {
-      const parsed = JSON.parse(event.dataTransfer.getData(DRAG_FILE_MIME));
-      if (Array.isArray(parsed)) {
-        ids = parsed.filter((id): id is number => typeof id === "number");
-      }
-    } catch {
-      if (fallbackId !== null) ids = [fallbackId];
-    }
+    const ids = extractDraggedIds(event, fallbackId);
     if (ids.length === 0) return;
 
     setError(null);
@@ -575,6 +580,81 @@ export default function Drive({
     }
   }
 
+  async function handleRestoreDrop(event: DragEvent<HTMLElement>) {
+    if (!event.dataTransfer.types.includes(DRAG_FILE_MIME)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const fallbackId = draggedFileId;
+    setDropTargetKey(null);
+    setDraggedFileId(null);
+
+    const ids = extractDraggedIds(event, fallbackId);
+    if (ids.length === 0) return;
+
+    setError(null);
+    setNotice(null);
+    setBusyId(-1);
+    try {
+      for (const id of ids) {
+        await restoreFile(id);
+      }
+      setNotice(
+        ids.length === 1
+          ? "Restored 1 file from Trash."
+          : `Restored ${ids.length} files from Trash.`,
+      );
+      await refresh(selectedFolder);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not restore dropped files.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  function handlePermDeleteDrop(event: DragEvent<HTMLElement>) {
+    if (!event.dataTransfer.types.includes(DRAG_FILE_MIME)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const fallbackId = draggedFileId;
+    setDropTargetKey(null);
+    setDraggedFileId(null);
+
+    const ids = extractDraggedIds(event, fallbackId);
+    if (ids.length === 0) return;
+
+    setModal({
+      mode: "confirm",
+      title:
+        ids.length === 1
+          ? "Permanently delete 1 file?"
+          : `Permanently delete ${ids.length} files?`,
+      description:
+        "This deletes the file data forever from both Telegram channels. It cannot be undone.",
+      confirmLabel: "Delete forever",
+      danger: true,
+      onSubmit: async () => {
+        setError(null);
+        setNotice(null);
+        setBusyId(-1);
+        try {
+          for (const id of ids) {
+            await deleteFile(id);
+          }
+          setNotice(
+            ids.length === 1
+              ? "Deleted 1 file permanently."
+              : `Deleted ${ids.length} files permanently.`,
+          );
+          await refresh(selectedFolder);
+        } catch (err) {
+          setError(err instanceof Error ? err.message : "Could not delete files permanently.");
+        } finally {
+          setBusyId(null);
+        }
+      },
+    });
+  }
+
   function endFileDrag() {
     setDraggedFileId(null);
     setDropTargetKey(null);
@@ -595,31 +675,37 @@ export default function Drive({
     if (!event.dataTransfer.types.includes(DRAG_FILE_MIME)) return;
     event.preventDefault();
     event.stopPropagation();
+    const fallbackId = draggedFileId;
     setDropTargetKey(null);
     setDraggedFileId(null);
 
-    let ids: number[] = [];
-    try {
-      const raw = event.dataTransfer.getData(DRAG_FILE_MIME);
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) {
-        ids = parsed.filter((id): id is number => typeof id === "number");
-      }
-    } catch {
-      if (draggedFileId !== null) ids = [draggedFileId];
-    }
+    const ids = extractDraggedIds(event, fallbackId);
     if (ids.length === 0) return;
 
     setError(null);
     setNotice(null);
     setBusyId(-1);
     try {
-      await Promise.all(ids.map((id) => moveFile(id, targetFolderId)));
-      setNotice(
-        ids.length === 1
-          ? `Moved file to "${targetLabel}".`
-          : `Moved ${ids.length} files to "${targetLabel}".`,
-      );
+      if (isTrashView) {
+        for (const id of ids) {
+          await restoreFile(id);
+          if (targetFolderId !== null) {
+            await moveFile(id, targetFolderId);
+          }
+        }
+        setNotice(
+          ids.length === 1
+            ? `Restored file to "${targetLabel}".`
+            : `Restored ${ids.length} files to "${targetLabel}".`,
+        );
+      } else {
+        await Promise.all(ids.map((id) => moveFile(id, targetFolderId)));
+        setNotice(
+          ids.length === 1
+            ? `Moved file to "${targetLabel}".`
+            : `Moved ${ids.length} files to "${targetLabel}".`,
+        );
+      }
       await refresh(selectedFolder);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not move file.");
@@ -2136,7 +2222,7 @@ export default function Drive({
                 return (
                   <div
                     key={file.id}
-                    draggable={!isTrashView}
+                    draggable
                     onDragStart={(e) => startFileDrag(e, file)}
                     onDragEnd={endFileDrag}
                     onContextMenu={(e) => {
@@ -2148,9 +2234,7 @@ export default function Drive({
                         items: buildFileMenuItems(file),
                       });
                     }}
-                    className={`group rounded-[20px] border bg-[var(--color-panel)] overflow-hidden flex flex-col justify-between transition-all duration-200 hover:-translate-y-0.5 ${
-                      !isTrashView ? "cursor-grab active:cursor-grabbing" : ""
-                    } ${
+                    className={`group rounded-[20px] border bg-[var(--color-panel)] overflow-hidden flex flex-col justify-between transition-all duration-200 hover:-translate-y-0.5 cursor-grab active:cursor-grabbing ${
                       draggedFileId === file.id ? "opacity-50 scale-[0.98]" : ""
                     } ${
                       isSelected
@@ -2276,7 +2360,7 @@ export default function Drive({
                       return (
                         <tr
                           key={file.id}
-                          draggable={!isTrashView}
+                          draggable
                           onDragStart={(e) => startFileDrag(e, file)}
                           onDragEnd={endFileDrag}
                           onContextMenu={(e) => {
@@ -2297,9 +2381,7 @@ export default function Drive({
                           className={`transition-colors ${
                             previewKind
                               ? "cursor-pointer"
-                              : !isTrashView
-                                ? "cursor-grab active:cursor-grabbing"
-                                : ""
+                              : "cursor-grab active:cursor-grabbing"
                           } ${
                             draggedFileId === file.id ? "opacity-45" : ""
                           } ${
@@ -2478,8 +2560,48 @@ export default function Drive({
         </main>
       </div>
 
-      {/* Floating bottom Trash drop zone while dragging files */}
-      {!isTrashView && draggedFileId !== null ? (
+      {/* Floating bottom drop zone(s) while dragging files */}
+      {isTrashView && draggedFileId !== null ? (
+        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 flex flex-wrap items-center justify-center gap-3 sl-slide-in">
+          <div
+            onDragOver={(e) => handleFolderDragOver(e, "__restore__")}
+            onDragLeave={() => setDropTargetKey((prev) => (prev === "__restore__" ? null : prev))}
+            onDrop={(e) => void handleRestoreDrop(e)}
+            className={`rounded-full border-2 border-dashed px-6 py-3 text-sm font-medium flex items-center gap-2.5 shadow-2xl backdrop-blur-md transition-all ${
+              dropTargetKey === "__restore__"
+                ? "border-emerald-400 bg-emerald-500/25 text-emerald-100 scale-105 shadow-[0_0_28px_rgba(16,185,129,0.4)]"
+                : "border-emerald-500/55 bg-[#161616]/95 text-emerald-300"
+            }`}
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-4 w-4" aria-hidden="true">
+              <path d="M3 12a9 9 0 1 0 3-6.7L3 8m0-5v5h5" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+            <span>
+              Drop to restore{" "}
+              {selectedIds.includes(draggedFileId) && selectedIds.length > 1
+                ? `${selectedIds.length} files`
+                : "file"}
+            </span>
+          </div>
+          <div
+            onDragOver={(e) => handleFolderDragOver(e, "__permdelete__")}
+            onDragLeave={() => setDropTargetKey((prev) => (prev === "__permdelete__" ? null : prev))}
+            onDrop={(e) => handlePermDeleteDrop(e)}
+            className={`rounded-full border-2 border-dashed px-6 py-3 text-sm font-medium flex items-center gap-2.5 shadow-2xl backdrop-blur-md transition-all ${
+              dropTargetKey === "__permdelete__"
+                ? "border-[#FF5C5C] bg-[#FF5C5C]/25 text-[#FFD2D2] scale-105 shadow-[0_0_28px_rgba(255,92,92,0.4)]"
+                : "border-[#FF5C5C]/55 bg-[#161616]/95 text-[#FF9B9B]"
+            }`}
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-4 w-4" aria-hidden="true">
+              <path d="M3 6h18M8 6V4h8v2m-9 0 1 14h8l1-14M10 11v6M14 11v6" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+            <span>
+              Drop to delete forever
+            </span>
+          </div>
+        </div>
+      ) : !isTrashView && draggedFileId !== null ? (
         <div
           onDragOver={(e) => handleFolderDragOver(e, "__trash__")}
           onDragLeave={() => setDropTargetKey((prev) => (prev === "__trash__" ? null : prev))}
