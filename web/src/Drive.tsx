@@ -51,6 +51,7 @@ import { WorkspaceMenu } from "./ui/WorkspaceMenu.tsx";
 import { ShortcutsModal } from "./ui/ShortcutsModal.tsx";
 import { QrCode } from "./ui/QrCode.tsx";
 import { ProgressiveImageThumb, VideoPosterThumb } from "./ui/MediaThumb.tsx";
+import { MarqueeBox, useMarqueeSelect } from "./ui/MarqueeSelect.tsx";
 
 const DRAG_FILE_MIME = "application/x-skylocker-file-id";
 
@@ -178,6 +179,9 @@ export default function Drive({
   const [createdShare, setCreatedShare] = useState<CreatedShare | null>(null);
   const [fileShares, setFileShares] = useState<ShareSummary[]>([]);
   const [shareBusy, setShareBusy] = useState(false);
+  const [bulkShares, setBulkShares] = useState<Array<{ name: string; url: string }> | null>(null);
+  const mainRef = useRef<HTMLElement>(null);
+  const visibleIdsRef = useRef<number[]>([]);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -202,6 +206,14 @@ export default function Drive({
         return;
       }
       if (inField) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
+        e.preventDefault();
+        setSelectedIds(visibleIdsRef.current);
+        return;
+      }
+      if (e.key === "Escape") {
+        setSelectedIds((prev) => (prev.length > 0 ? [] : prev));
+      }
       if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
         searchInputRef.current?.focus();
@@ -288,6 +300,18 @@ export default function Drive({
 
   useEffect(() => {
     startUploadRef.current = startUploadFile;
+    visibleIdsRef.current = visibleFiles.map((f) => f.id);
+  });
+
+  const marqueeRect = useMarqueeSelect({
+    containerRef: mainRef,
+    onSelect: (ids, additive) => {
+      if (additive) {
+        setSelectedIds((prev) => Array.from(new Set([...prev, ...ids])));
+      } else {
+        setSelectedIds(ids);
+      }
+    },
   });
 
   const visibleFiles = useMemo(() => {
@@ -308,8 +332,8 @@ export default function Drive({
     return sorted;
   }, [files, searchQuery, sortMode]);
 
-  async function startUploadFile(file: File, skipDuplicateCheck = false) {
-    if (upload) {
+  async function startUploadFile(file: File, skipDuplicateCheck = false, skipBusyCheck = false) {
+    if (!skipBusyCheck && upload) {
       setError("Wait for the current upload to finish before starting another.");
       return;
     }
@@ -402,11 +426,26 @@ export default function Drive({
     }
   }
 
+  async function uploadMultipleFiles(fileList: File[]) {
+    const valid = fileList.filter((f) => f && f.size > 0);
+    if (valid.length === 0) return;
+    if (valid.length === 1) {
+      await startUploadFile(valid[0]!);
+      return;
+    }
+    setNotice(`Queued ${valid.length} files for upload.`);
+    for (let i = 0; i < valid.length; i++) {
+      setNotice(`Uploading file ${i + 1} of ${valid.length}: "${valid[i]!.name}"...`);
+      await startUploadFile(valid[i]!, true, true);
+    }
+    setNotice(`Finished uploading ${valid.length} files.`);
+  }
+
   function handleFileSelect(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
+    const picked = Array.from(event.target.files ?? []);
     event.target.value = "";
-    if (!file) return;
-    void startUploadFile(file);
+    if (picked.length === 0) return;
+    void uploadMultipleFiles(picked);
   }
 
   function handleDragEnter(event: DragEvent<HTMLElement>) {
@@ -433,13 +472,13 @@ export default function Drive({
     event.preventDefault();
     dragDepthRef.current = 0;
     setIsDragging(false);
-    const file = event.dataTransfer.files?.[0];
-    if (!file) return;
+    const dropped = Array.from(event.dataTransfer.files ?? []);
+    if (dropped.length === 0) return;
     if (selectedFolder === "trash") {
       setError("Switch out of Trash before uploading a file.");
       return;
     }
-    void startUploadFile(file);
+    void uploadMultipleFiles(dropped);
   }
 
   function startFileDrag(event: DragEvent<HTMLElement>, file: FileItem) {
@@ -661,8 +700,8 @@ export default function Drive({
     });
   }
 
-  async function handleDownloadFile(file: FileItem) {
-    if (download) return;
+  async function handleDownloadFile(file: FileItem, skipBusyCheck = false) {
+    if (!skipBusyCheck && download) return;
     setError(null);
     setNotice(null);
     const controller = new AbortController();
@@ -801,6 +840,40 @@ export default function Drive({
     setSelectedIds((prev) =>
       prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
     );
+  }
+
+  async function handleBulkDownload() {
+    if (download || selectedIds.length === 0) return;
+    const targets = files.filter((f) => selectedIds.includes(f.id));
+    for (const file of targets) {
+      await handleDownloadFile(file, true);
+    }
+  }
+
+  async function handleBulkShare() {
+    if (shareBusy || selectedIds.length === 0) return;
+    setShareBusy(true);
+    setError(null);
+    const targets = files.filter((f) => selectedIds.includes(f.id));
+    const created: Array<{ name: string; url: string }> = [];
+    try {
+      for (const file of targets) {
+        const res = await createShareLink(file.id, {
+          expiresHours: 24,
+          maxDownloads: null,
+        });
+        created.push({
+          name: file.name,
+          url: `${window.location.origin}${res.urlPath}`,
+        });
+      }
+      setBulkShares(created);
+      setNotice(`Created ${created.length} share ${created.length === 1 ? "link" : "links"}.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not create share links for selection.");
+    } finally {
+      setShareBusy(false);
+    }
   }
 
   async function handleBulkMove(targetValue: string) {
@@ -1188,7 +1261,7 @@ export default function Drive({
           </div>
         </header>
 
-        <main className="flex-1 max-w-[1160px] w-full mx-auto px-4 sm:px-8 py-6 sm:py-8 space-y-6 pb-28">
+        <main ref={mainRef} className="flex-1 max-w-[1160px] w-full mx-auto px-4 sm:px-8 py-6 sm:py-8 space-y-6 pb-28 select-none">
           {/* Top greeting + actions bar */}
           <section className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
             <div className="space-y-1 min-w-0">
@@ -1226,6 +1299,7 @@ export default function Drive({
               <input
                 ref={fileInputRef}
                 type="file"
+                multiple
                 className="sr-only"
                 onChange={handleFileSelect}
                 disabled={upload !== null || isTrashView}
@@ -1722,6 +1796,7 @@ export default function Drive({
                 return (
                   <div
                     key={file.id}
+                    data-selectable-id={file.id}
                     draggable={!isTrashView}
                     onDragStart={(e) => startFileDrag(e, file)}
                     onDragEnd={endFileDrag}
@@ -1853,6 +1928,7 @@ export default function Drive({
                       return (
                         <tr
                           key={file.id}
+                          data-selectable-id={file.id}
                           draggable={!isTrashView}
                           onDragStart={(e) => startFileDrag(e, file)}
                           onDragEnd={endFileDrag}
@@ -2015,26 +2091,44 @@ export default function Drive({
             {selectedIds.length} selected
           </span>
           {!isTrashView ? (
-            <select
-              aria-label="Move selected files to folder"
-              defaultValue=""
-              disabled={busyId !== null}
-              onChange={(e) => {
-                if (!e.target.value) return;
-                const v = e.target.value;
-                e.target.value = "";
-                void handleBulkMove(v);
-              }}
-              className="rounded-full border border-[var(--color-border-subtle)] bg-[#0B0B0B] px-3 py-1 text-xs text-[#F2F2F2]"
-            >
-              <option value="">Move to...</option>
-              <option value="__root__">No folder</option>
-              {folders.map((folder) => (
-                <option key={folder.id} value={String(folder.id)}>
-                  {folder.name}
-                </option>
-              ))}
-            </select>
+            <>
+              <button
+                type="button"
+                disabled={download !== null}
+                onClick={() => void handleBulkDownload()}
+                className="rounded-full border border-[var(--color-border-subtle)] bg-[#0B0B0B] px-3 py-1 font-medium text-[#F2F2F2] hover:bg-[#242424] cursor-pointer disabled:opacity-50"
+              >
+                Download
+              </button>
+              <button
+                type="button"
+                disabled={shareBusy}
+                onClick={() => void handleBulkShare()}
+                className="rounded-full border border-[#0A66F5]/45 bg-[#0A66F5]/15 px-3 py-1 font-medium text-[#9CC2FF] hover:bg-[#0A66F5]/25 cursor-pointer disabled:opacity-50"
+              >
+                Share
+              </button>
+              <select
+                aria-label="Move selected files to folder"
+                defaultValue=""
+                disabled={busyId !== null}
+                onChange={(e) => {
+                  if (!e.target.value) return;
+                  const v = e.target.value;
+                  e.target.value = "";
+                  void handleBulkMove(v);
+                }}
+                className="rounded-full border border-[var(--color-border-subtle)] bg-[#0B0B0B] px-3 py-1 text-xs text-[#F2F2F2]"
+              >
+                <option value="">Move to...</option>
+                <option value="__root__">No folder</option>
+                {folders.map((folder) => (
+                  <option key={folder.id} value={String(folder.id)}>
+                    {folder.name}
+                  </option>
+                ))}
+              </select>
+            </>
           ) : null}
           <button
             type="button"
@@ -2143,6 +2237,55 @@ export default function Drive({
 
       {modal ? <PromptModal state={modal} onClose={() => setModal(null)} /> : null}
       {showShortcuts ? <ShortcutsModal onClose={() => setShowShortcuts(false)} /> : null}
+      <MarqueeBox rect={marqueeRect} />
+
+      {bulkShares ? (
+        <div
+          className="fixed inset-0 z-50 bg-[#0B0B0B]/80 backdrop-blur-xs flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Created share links"
+          onClick={() => setBulkShares(null)}
+        >
+          <div
+            className="w-full max-w-lg rounded-[24px] border border-[var(--color-border-subtle)] bg-[#161616] p-6 space-y-4 shadow-2xl sl-slide-in"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-display font-semibold text-lg text-[#F2F2F2]">
+                {bulkShares.length} share {bulkShares.length === 1 ? "link" : "links"} ready
+              </h2>
+              <button
+                type="button"
+                onClick={() => setBulkShares(null)}
+                className="rounded-[10px] border border-[var(--color-border-subtle)] bg-[#0B0B0B] px-2.5 py-1 text-xs text-[#9A9A9A] hover:text-[#F2F2F2] cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+            <p className="text-xs text-[#9A9A9A]">Valid for 24 hours. Copy them now — links are never stored in plain text.</p>
+            <ul className="divide-y divide-[#2A2A2A] max-h-64 overflow-y-auto rounded-[14px] border border-[#2A2A2A] bg-[#0B0B0B]">
+              {bulkShares.map((s, idx) => (
+                <li key={idx} className="p-3 space-y-1">
+                  <p className="text-xs font-medium text-[#F2F2F2] truncate">{s.name}</p>
+                  <p className="font-mono text-[11px] text-[#9CC2FF] break-all select-all">{s.url}</p>
+                </li>
+              ))}
+            </ul>
+            <button
+              type="button"
+              onClick={() => {
+                const text = bulkShares.map((s) => `${s.name}: ${s.url}`).join("\n");
+                void navigator.clipboard.writeText(text);
+                setNotice("Copied all share links to clipboard.");
+              }}
+              className="w-full rounded-[12px] bg-[#0A66F5] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#0854cc] cursor-pointer"
+            >
+              Copy all links
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       {previewFile ? (() => {
         const previewable = visibleFiles.filter((f) => Boolean(getPreviewKind(f)));

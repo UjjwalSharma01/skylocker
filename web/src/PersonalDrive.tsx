@@ -26,6 +26,7 @@ import { RichTextViewer, ZipEntriesViewer, parseZipEntries, type ZipEntryInfo } 
 import { ShortcutsModal } from "./ui/ShortcutsModal.tsx";
 import { SmartVideoPlayer } from "./ui/SmartVideoPlayer.tsx";
 import { captureCanvasThumb, getCachedThumb, setCachedThumb } from "./ui/thumbCache.ts";
+import { MarqueeBox, useMarqueeSelect } from "./ui/MarqueeSelect.tsx";
 import {
   getSavedAutoLockMinutes,
   saveAutoLockMinutes,
@@ -243,6 +244,8 @@ export default function PersonalDrive({
   const transferAbortRef = useRef<AbortController | null>(null);
   const dragDepthRef = useRef(0);
   const startUploadRef = useRef<(file: File) => Promise<void>>(async () => {});
+  const mainRef = useRef<HTMLElement>(null);
+  const visibleIdsRef = useRef<number[]>([]);
 
   const canStreamToDisk =
     typeof (window as { showSaveFilePicker?: unknown }).showSaveFilePicker === "function";
@@ -285,6 +288,14 @@ export default function PersonalDrive({
         return;
       }
       if (inField) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
+        e.preventDefault();
+        setSelectedIds(visibleIdsRef.current);
+        return;
+      }
+      if (e.key === "Escape") {
+        setSelectedIds((prev) => (prev.length > 0 ? [] : prev));
+      }
       if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
         searchInputRef.current?.focus();
@@ -654,6 +665,18 @@ export default function PersonalDrive({
 
   useEffect(() => {
     startUploadRef.current = startUpload;
+    visibleIdsRef.current = visibleFiles.map((f) => f.id);
+  });
+
+  const marqueeRect = useMarqueeSelect({
+    containerRef: mainRef,
+    onSelect: (ids, additive) => {
+      if (additive) {
+        setSelectedIds((prev) => Array.from(new Set([...prev, ...ids])));
+      } else {
+        setSelectedIds(ids);
+      }
+    },
   });
 
   const totalBytes = useMemo(() => files.reduce((sum, f) => sum + f.size, 0), [files]);
@@ -664,8 +687,8 @@ export default function PersonalDrive({
     );
   }
 
-  async function startUpload(file: File, skipDuplicateCheck = false) {
-    if (uploadState || downloadState) return;
+  async function startUpload(file: File, skipDuplicateCheck = false, skipBusyCheck = false) {
+    if (!skipBusyCheck && (uploadState || downloadState)) return;
     setError(null);
     setNotice(null);
 
@@ -755,14 +778,36 @@ export default function PersonalDrive({
     }
   }
 
-  function handleFilePick(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
-    event.target.value = "";
-    if (file) void startUpload(file);
+  async function uploadMultipleFiles(fileList: File[]) {
+    const valid = fileList.filter((f) => f && f.size > 0);
+    if (valid.length === 0) return;
+    if (valid.length === 1) {
+      await startUpload(valid[0]!);
+      return;
+    }
+    for (let i = 0; i < valid.length; i++) {
+      setNotice(`Uploading file ${i + 1} of ${valid.length}: "${valid[i]!.name}"...`);
+      await startUpload(valid[i]!, true, true);
+    }
+    setNotice(`Finished uploading ${valid.length} files.`);
   }
 
-  async function handleDownload(item: SavedFileItem) {
-    if (uploadState || downloadState) return;
+  function handleFilePick(event: ChangeEvent<HTMLInputElement>) {
+    const picked = Array.from(event.target.files ?? []);
+    event.target.value = "";
+    if (picked.length > 0) void uploadMultipleFiles(picked);
+  }
+
+  async function handleBulkDownload() {
+    if (uploadState || downloadState || selectedIds.length === 0) return;
+    const targets = files.filter((f) => selectedIds.includes(f.id));
+    for (const item of targets) {
+      await handleDownload(item, true);
+    }
+  }
+
+  async function handleDownload(item: SavedFileItem, skipBusyCheck = false) {
+    if (!skipBusyCheck && (uploadState || downloadState)) return;
     setError(null);
     setNotice(null);
 
@@ -1093,8 +1138,8 @@ export default function PersonalDrive({
     event.preventDefault();
     dragDepthRef.current = 0;
     setIsDragging(false);
-    const file = event.dataTransfer.files?.[0];
-    if (file) void startUpload(file);
+    const dropped = Array.from(event.dataTransfer.files ?? []);
+    if (dropped.length > 0) void uploadMultipleFiles(dropped);
   }
 
   function startFileDrag(event: DragEvent<HTMLElement>, item: SavedFileItem) {
@@ -1393,7 +1438,7 @@ export default function PersonalDrive({
           </div>
         </header>
 
-        <main className="flex-1 max-w-[1160px] w-full mx-auto px-4 sm:px-8 py-6 sm:py-8 space-y-6 pb-28">
+        <main ref={mainRef} className="flex-1 max-w-[1160px] w-full mx-auto px-4 sm:px-8 py-6 sm:py-8 space-y-6 pb-28 select-none">
           {/* Heading + Upload */}
           <section className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
             <div className="space-y-1 min-w-0">
@@ -1448,6 +1493,7 @@ export default function PersonalDrive({
               <input
                 ref={fileInputRef}
                 type="file"
+                multiple
                 className="sr-only"
                 onChange={handleFilePick}
                 disabled={uploadState !== null || downloadState !== null}
@@ -1762,6 +1808,7 @@ export default function PersonalDrive({
                 return (
                   <div
                     key={item.id}
+                    data-selectable-id={item.id}
                     draggable
                     onDragStart={(e) => startFileDrag(e, item)}
                     onDragEnd={endFileDrag}
@@ -1897,6 +1944,7 @@ export default function PersonalDrive({
                       return (
                         <tr
                           key={item.id}
+                          data-selectable-id={item.id}
                           draggable
                           onDragStart={(e) => startFileDrag(e, item)}
                           onDragEnd={endFileDrag}
@@ -2015,6 +2063,14 @@ export default function PersonalDrive({
           <span className="font-medium text-[#F2F2F2] whitespace-nowrap">
             {selectedIds.length} selected
           </span>
+          <button
+            type="button"
+            disabled={uploadState !== null || downloadState !== null}
+            onClick={() => void handleBulkDownload()}
+            className="rounded-full border border-[var(--color-border-subtle)] bg-[#0B0B0B] px-3 py-1 font-medium text-[#F2F2F2] hover:bg-[#242424] cursor-pointer disabled:opacity-50"
+          >
+            Download
+          </button>
           <select
             aria-label="Move selected files to folder"
             defaultValue=""
@@ -2241,6 +2297,7 @@ export default function PersonalDrive({
 
       {modal ? <PromptModal state={modal} onClose={() => setModal(null)} /> : null}
       {showShortcuts ? <ShortcutsModal onClose={() => setShowShortcuts(false)} /> : null}
+      <MarqueeBox rect={marqueeRect} />
     </div>
   );
 }
