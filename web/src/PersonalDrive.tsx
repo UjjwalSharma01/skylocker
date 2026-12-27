@@ -547,7 +547,7 @@ export default function PersonalDrive({
     );
   }
 
-  async function startUpload(file: File) {
+  async function startUpload(file: File, skipDuplicateCheck = false) {
     if (uploadState || downloadState) return;
     setError(null);
     setNotice(null);
@@ -565,6 +565,25 @@ export default function PersonalDrive({
     }
     if (file.size > TWO_GB) {
       setNotice("This file is over 2 GB — Telegram allows up to 2 GB (4 GB with Telegram Premium).");
+    }
+
+    if (!skipDuplicateCheck) {
+      const dup = files.find(
+        (existing) =>
+          existing.name.toLowerCase() === file.name.toLowerCase() && existing.size === file.size,
+      );
+      if (dup) {
+        setModal({
+          mode: "confirm",
+          title: "Possible duplicate file",
+          description: `"${dup.name}" (${formatSize(dup.size)}) is already in your Saved Messages. Upload another copy anyway?`,
+          confirmLabel: "Upload anyway",
+          onSubmit: async () => {
+            await startUpload(file, true);
+          },
+        });
+        return;
+      }
     }
 
     const controller = new AbortController();

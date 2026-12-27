@@ -232,6 +232,18 @@ function fileResumeKey(file: File): string {
   return `${RESUME_KEY_PREFIX}${file.name}:${file.size}:${file.lastModified}`;
 }
 
+export async function checkDuplicateSha256(
+  sha256: string,
+): Promise<{ id: number; name: string; size: number; createdAt: number } | null> {
+  const data = await requestJson<{
+    duplicate: { id: number; name: string; size: number; createdAt: number } | null;
+  }>("/api/uploads/check-duplicate", {
+    method: "POST",
+    body: JSON.stringify({ sha256 }),
+  });
+  return data.duplicate;
+}
+
 export async function uploadFileResumable(
   file: File,
   options: {

@@ -9,6 +9,7 @@ import {
 } from "react";
 import {
   cancelUpload,
+  checkDuplicateSha256,
   createFolder,
   createShareLink,
   deleteFile,
@@ -302,7 +303,7 @@ export default function Drive({
     return sorted;
   }, [files, searchQuery, sortMode]);
 
-  async function startUploadFile(file: File) {
+  async function startUploadFile(file: File, skipDuplicateCheck = false) {
     if (upload) {
       setError("Wait for the current upload to finish before starting another.");
       return;
@@ -317,6 +318,29 @@ export default function Drive({
     if (file.size > maxFileSize) {
       setError(`File is larger than the ${formatSize(maxFileSize)} limit.`);
       return;
+    }
+
+    // Pre-flight SHA-256 duplicate warning for files up to 100 MB (runs locally in browser).
+    if (!skipDuplicateCheck && file.size <= 100 * 1024 * 1024 && typeof crypto?.subtle?.digest === "function") {
+      try {
+        const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+        const hex = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+        const dup = await checkDuplicateSha256(hex);
+        if (dup) {
+          setModal({
+            mode: "confirm",
+            title: "Duplicate file detected",
+            description: `An identical copy is already saved as "${dup.name}" (${formatSize(dup.size)}). Upload another copy anyway?`,
+            confirmLabel: "Upload anyway",
+            onSubmit: async () => {
+              await startUploadFile(file, true);
+            },
+          });
+          return;
+        }
+      } catch {
+        // Ignore checksum errors and proceed with upload normally.
+      }
     }
 
     const controller = new AbortController();

@@ -778,6 +778,28 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
     }
   });
 
+  // Pre-flight duplicate check by SHA-256 for the signed-in user's saved files.
+  router.post("/uploads/check-duplicate", auth, (req, res) => {
+    const user = req.user!;
+    const raw = typeof req.body?.sha256 === "string" ? req.body.sha256.trim().toLowerCase() : "";
+    if (!/^[a-f0-9]{64}$/.test(raw)) {
+      res.status(400).json({ error: "Invalid SHA-256 hash." });
+      return;
+    }
+    const existing = db
+      .prepare(
+        `SELECT id, name, size, created_at AS createdAt
+         FROM files
+         WHERE user_id = ? AND status = 'saved' AND sha256 = ?
+         ORDER BY created_at DESC
+         LIMIT 1`,
+      )
+      .get(user.id, raw) as
+      | { id: number; name: string; size: number; createdAt: number }
+      | undefined;
+    res.json({ duplicate: existing ?? null });
+  });
+
   // Start a resumable chunked upload with atomic quota check.
   router.post("/uploads/init", auth, uploadInitLimiter, async (req, res) => {
     const user = req.user!;
