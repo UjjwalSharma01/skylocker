@@ -106,7 +106,7 @@ export function WorkspaceMenu({
             : "flex-1 inline-flex items-center justify-center gap-1 rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-3 py-1.5 text-xs font-medium text-[var(--color-muted)] hover:text-[var(--color-ink)] hover:bg-[#222222] disabled:opacity-50 transition-colors whitespace-nowrap cursor-pointer"
         }
       >
-        <span>{loggingOut ? "Leaving..." : "Options"}</span>
+        <span>{loggingOut ? "Leaving..." : "Switch"}</span>
         <svg
           viewBox="0 0 20 20"
           fill="currentColor"
