@@ -447,8 +447,10 @@ export default function PersonalDrive({
 
   const previewableItems = useMemo(
     () =>
-      visibleFiles.filter((f) =>
-        f.encrypted ? Boolean(vaultPassphrase) : Boolean(getPersonalPreviewKind(f.name)),
+      visibleFiles.filter(
+        (f) =>
+          !f.parts &&
+          (f.encrypted ? Boolean(vaultPassphrase) : Boolean(getPersonalPreviewKind(f.name))),
       ),
     [visibleFiles, vaultPassphrase],
   );
@@ -557,14 +559,14 @@ export default function PersonalDrive({
       return;
     }
 
-    const TWO_GB = 2 * 1024 * 1024 * 1024;
-    const FOUR_GB = 4 * 1024 * 1024 * 1024;
-    if (file.size > FOUR_GB) {
-      setError("Upload up to 2 GB at once (4 GB with Telegram Premium).");
+    const SINGLE_PART_MAX = 1900 * 1024 * 1024;
+    const MAX_MULTIPART_BYTES = 8 * 1024 * 1024 * 1024;
+    if (file.size > MAX_MULTIPART_BYTES) {
+      setError("Upload up to 8 GB at once (files over 1.9 GB are split automatically).");
       return;
     }
-    if (file.size > TWO_GB) {
-      setNotice("This file is over 2 GB — Telegram allows up to 2 GB (4 GB with Telegram Premium).");
+    if (file.size > SINGLE_PART_MAX) {
+      setNotice("Over 1.9 GB — splitting into Telegram parts automatically. Use Chrome/Edge/Brave to stream directly to disk on download.");
     }
 
     if (!skipDuplicateCheck) {
@@ -1701,6 +1703,7 @@ export default function PersonalDrive({
                           )}
                           <p className="text-xs text-[var(--color-muted)] tabular-nums mt-0.5">
                             {formatSize(item.size)} · {new Date(item.date).toLocaleDateString()}
+                            {item.parts ? ` · ${item.parts.length} parts` : ""}
                             {item.encrypted ? " · Vault" : ""}
                           </p>
                         </div>

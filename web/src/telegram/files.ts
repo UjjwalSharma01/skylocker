@@ -13,6 +13,13 @@ export const SKYLOCKER_TAG = "#skylocker";
 export const FOLDER_MANIFEST_TAG = "#slfolders";
 const FOLDER_PREFIX = "#slfolder:";
 const NAME_PREFIX = "#slname:";
+const GROUP_PREFIX = "#slgroup:";
+const PART_PREFIX = "#slpart:";
+
+/** Safe max single Telegram document size (1,900 MiB — comfortably below the 2,000 MiB limit). */
+export const TG_SINGLE_PART_MAX = 1900 * 1024 * 1024;
+/** Max total size supported via automatic browser-side multi-part splitting (8 GB). */
+export const TG_MAX_MULTIPART_SIZE = 8 * 1024 * 1024 * 1024;
 
 const LOCAL_META_KEY = "skylocker_tg_meta";
 const LEGACY_FOLDERS_KEY = "skylocker_tg_folders";
@@ -67,6 +74,14 @@ export interface DriveSnapshot {
   migratedFromLegacy: boolean;
 }
 
+export interface SavedFilePart {
+  id: number;
+  index: number;
+  total: number;
+  size: number;
+  message: Api.Message;
+}
+
 export interface SavedFileItem {
   id: number;
   name: string;
@@ -77,6 +92,10 @@ export interface SavedFileItem {
   legacyFolder: string | null;
   encrypted: boolean;
   message: Api.Message;
+  /** Present when a file was split into multiple Telegram messages (> 1,900 MiB). */
+  parts?: SavedFilePart[];
+  groupId?: string | null;
+  expectedParts?: number;
 }
 
 function createEmptyManifest(): FolderManifest {
@@ -257,9 +276,18 @@ function decodeMeta(encoded: string): string | null {
   }
 }
 
-function parseCaptionMeta(caption: string): { folder: string | null; customName: string | null } {
+function parseCaptionMeta(caption: string): {
+  folder: string | null;
+  customName: string | null;
+  groupId: string | null;
+  partIndex: number | null;
+  partTotal: number | null;
+} {
   let folder: string | null = null;
   let customName: string | null = null;
+  let groupId: string | null = null;
+  let partIndex: number | null = null;
+  let partTotal: number | null = null;
   for (const line of caption.split(/\r?\n/)) {
     const t = line.trim();
     if (t.startsWith(FOLDER_PREFIX)) {
@@ -268,9 +296,87 @@ function parseCaptionMeta(caption: string): { folder: string | null; customName:
     } else if (t.startsWith(NAME_PREFIX)) {
       const decoded = decodeMeta(t.slice(NAME_PREFIX.length));
       if (decoded && decoded.trim()) customName = decoded.trim();
+    } else if (t.startsWith(GROUP_PREFIX)) {
+      const val = t.slice(GROUP_PREFIX.length).trim();
+      if (/^[a-zA-Z0-9_-]{4,32}$/.test(val)) groupId = val;
+    } else if (t.startsWith(PART_PREFIX)) {
+      const match = /^(\d+)\/(\d+)$/.exec(t.slice(PART_PREFIX.length).trim());
+      if (match) {
+        const idx = Number(match[1]);
+        const tot = Number(match[2]);
+        if (tot >= 2 && idx >= 1 && idx <= tot) {
+          partIndex = idx - 1; // 0-based internally
+          partTotal = tot;
+        }
+      }
     }
   }
-  return { folder, customName };
+  return { folder, customName, groupId, partIndex, partTotal };
+}
+
+function generateGroupId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(5));
+  const hex = Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+  return `g_${hex}`;
+}
+
+/**
+ * Collapses Telegram messages sharing a #slgroup:<id> caption tag into a single
+ * logical SavedFileItem with ordered parts, leaving single-file messages untouched.
+ */
+export function groupMultipartItems(rawItems: SavedFileItem[]): SavedFileItem[] {
+  const result: SavedFileItem[] = [];
+  const groups = new Map<string, SavedFileItem[]>();
+
+  for (const item of rawItems) {
+    const meta = parseCaptionMeta(item.caption);
+    if (!meta.groupId || meta.partIndex === null || meta.partTotal === null) {
+      result.push(item);
+      continue;
+    }
+    const list = groups.get(meta.groupId) ?? [];
+    list.push(item);
+    groups.set(meta.groupId, list);
+  }
+
+  for (const [groupId, members] of groups) {
+    const enriched = members
+      .map((m) => {
+        const meta = parseCaptionMeta(m.caption);
+        return {
+          item: m,
+          index: meta.partIndex ?? 0,
+          total: meta.partTotal ?? members.length,
+          customName: meta.customName,
+        };
+      })
+      .sort((a, b) => a.index - b.index || a.item.id - b.item.id);
+
+    const first = enriched[0]!;
+    const strippedName = first.item.name.replace(/\.part\d{3,}$/i, "");
+    const totalSize = enriched.reduce((s, e) => s + e.item.size, 0);
+    const latestDate = enriched.reduce((d, e) => Math.max(d, e.item.date), 0);
+
+    result.push({
+      ...first.item,
+      name: first.customName ?? (strippedName || first.item.name),
+      size: totalSize,
+      date: latestDate,
+      groupId,
+      expectedParts: first.total,
+      parts: enriched.map((e) => ({
+        id: e.item.id,
+        index: e.index,
+        total: e.total,
+        size: e.item.size,
+        message: e.item.message,
+      })),
+    });
+  }
+
+  return result.sort((a, b) => b.date - a.date);
 }
 
 const MANAGED_NOTE = "Managed by SkyLocker — please don't delete or edit this message.";
@@ -278,11 +384,18 @@ const MANAGED_NOTE = "Managed by SkyLocker — please don't delete or edit this 
 function buildCaption(opts: {
   encrypted: boolean;
   customName?: string | null;
+  groupId?: string | null;
+  partIndex?: number | null; // 0-based
+  partTotal?: number | null;
 }): string {
   const lines = [
     MANAGED_NOTE,
     opts.encrypted ? `${SKYLOCKER_TAG} ${E2EE_TAG}` : SKYLOCKER_TAG,
   ];
+  if (opts.groupId && opts.partTotal && opts.partTotal >= 2 && typeof opts.partIndex === "number") {
+    lines.push(`${GROUP_PREFIX}${opts.groupId}`);
+    lines.push(`${PART_PREFIX}${opts.partIndex + 1}/${opts.partTotal}`);
+  }
   if (opts.customName && opts.customName.trim()) {
     lines.push(`${NAME_PREFIX}${encodeMeta(opts.customName.trim())}`);
   }
@@ -623,12 +736,15 @@ export async function loadDriveSnapshot(options?: {
       }
     }
 
+    // Collapse any multi-part #slgroup:<id> messages into a single logical SavedFileItem.
+    const groupedItems = groupMultipartItems(items);
+
     // If manifest message(s) exist in Telegram but NONE could be parsed, DO NOT overwrite
     // the broken message automatically and DO NOT delete any files.
     if (sawManifestMessage && !bestManifest) {
       const cached = loadCachedManifest();
       return {
-        files: items,
+        files: groupedItems,
         manifest: cached ?? createEmptyManifest(),
         manifestRef: bestRef,
         manifestCorrupt: true,
@@ -715,7 +831,7 @@ export async function loadDriveSnapshot(options?: {
     }
 
     return {
-      files: items,
+      files: groupedItems,
       manifest,
       manifestRef,
       manifestCorrupt: false,
@@ -918,6 +1034,11 @@ export async function uploadSavedFile(
   let encrypted = false;
 
   if (options.passphrase) {
+    if (file.size > TG_SINGLE_PART_MAX) {
+      throw new Error(
+        "Vault encryption currently supports files up to 1.9 GB in the browser. Turn Vault off to split larger files up to 8 GB.",
+      );
+    }
     const enc = await encryptFileInBrowser(file, options.passphrase);
     uploadTarget = new File([enc.blob], enc.opaqueName, {
       type: "application/octet-stream",
@@ -925,83 +1046,123 @@ export async function uploadSavedFile(
     encrypted = true;
   }
 
-  const caption = buildCaption({ encrypted });
+  if (uploadTarget.size > TG_MAX_MULTIPART_SIZE) {
+    throw new Error("Maximum file size is 8 GB.");
+  }
 
   const totalSize = uploadTarget.size;
-  const isBig = totalSize > BIG_FILE_THRESHOLD;
-  const fileId = helpers.generateRandomLong(true);
-  const totalParts = Math.ceil(totalSize / UPLOAD_PART_SIZE);
-  const mimeType = resolveMimeType(uploadTarget);
+  const partCount = Math.max(1, Math.ceil(totalSize / TG_SINGLE_PART_MAX));
+  const isMultipart = partCount > 1;
+  const groupId = isMultipart ? generateGroupId() : null;
+  const uploadedMsgIds: number[] = [];
+  let completedBytes = 0;
 
   options.onProgress(0, totalSize);
 
-  for (let partIndex = 0; partIndex < totalParts; partIndex++) {
-    if (options.signal.aborted) {
-      throw new DOMException("Upload canceled", "AbortError");
-    }
-
-    const offset = partIndex * UPLOAD_PART_SIZE;
-    const end = Math.min(offset + UPLOAD_PART_SIZE, totalSize);
-    const arrayBuf = await uploadTarget.slice(offset, end).arrayBuffer();
-    const bytes = toTlBytes(arrayBuf);
-
-    await withFloodWaitCountdown(options.onFloodWait, options.signal, async () => {
-      const ok = await client.invoke(
-        isBig
-          ? new Api.upload.SaveBigFilePart({
-              fileId,
-              filePart: partIndex,
-              fileTotalParts: totalParts,
-              bytes: bytes as never,
-            })
-          : new Api.upload.SaveFilePart({
-              fileId,
-              filePart: partIndex,
-              bytes: bytes as never,
-            }),
-      );
-      if (!ok) {
-        throw new Error(`Telegram refused upload part ${partIndex + 1}/${totalParts}.`);
+  try {
+    for (let sliceIdx = 0; sliceIdx < partCount; sliceIdx++) {
+      if (options.signal.aborted) {
+        throw new DOMException("Upload canceled", "AbortError");
       }
-    });
 
-    options.onProgress(end, totalSize);
-  }
+      const sliceStart = sliceIdx * TG_SINGLE_PART_MAX;
+      const sliceEnd = Math.min(sliceStart + TG_SINGLE_PART_MAX, totalSize);
+      const sliceLen = sliceEnd - sliceStart;
+      const sliceBlob = isMultipart ? uploadTarget.slice(sliceStart, sliceEnd) : uploadTarget;
+      const sliceName = isMultipart
+        ? `${uploadTarget.name}.part${String(sliceIdx + 1).padStart(3, "0")}`
+        : uploadTarget.name;
+      const mimeType = isMultipart ? "application/octet-stream" : resolveMimeType(uploadTarget);
 
-  const inputFile = isBig
-    ? new Api.InputFileBig({
-        id: fileId,
-        parts: totalParts,
-        name: uploadTarget.name,
-      })
-    : new Api.InputFile({
-        id: fileId,
-        parts: totalParts,
-        name: uploadTarget.name,
-        md5Checksum: "",
+      const isBig = sliceLen > BIG_FILE_THRESHOLD;
+      const fileId = helpers.generateRandomLong(true);
+      const chunkCount = Math.ceil(sliceLen / UPLOAD_PART_SIZE);
+
+      for (let chunkIdx = 0; chunkIdx < chunkCount; chunkIdx++) {
+        if (options.signal.aborted) {
+          throw new DOMException("Upload canceled", "AbortError");
+        }
+
+        const cOff = chunkIdx * UPLOAD_PART_SIZE;
+        const cEnd = Math.min(cOff + UPLOAD_PART_SIZE, sliceLen);
+        const arrayBuf = await sliceBlob.slice(cOff, cEnd).arrayBuffer();
+        const bytes = toTlBytes(arrayBuf);
+
+        await withFloodWaitCountdown(options.onFloodWait, options.signal, async () => {
+          const ok = await client.invoke(
+            isBig
+              ? new Api.upload.SaveBigFilePart({
+                  fileId,
+                  filePart: chunkIdx,
+                  fileTotalParts: chunkCount,
+                  bytes: bytes as never,
+                })
+              : new Api.upload.SaveFilePart({
+                  fileId,
+                  filePart: chunkIdx,
+                  bytes: bytes as never,
+                }),
+          );
+          if (!ok) {
+            throw new Error(`Telegram refused upload part ${chunkIdx + 1}/${chunkCount}.`);
+          }
+        });
+
+        options.onProgress(completedBytes + cEnd, totalSize);
+      }
+
+      const inputFile = isBig
+        ? new Api.InputFileBig({
+            id: fileId,
+            parts: chunkCount,
+            name: sliceName,
+          })
+        : new Api.InputFile({
+            id: fileId,
+            parts: chunkCount,
+            name: sliceName,
+            md5Checksum: "",
+          });
+
+      const caption = buildCaption({
+        encrypted,
+        groupId,
+        partIndex: isMultipart ? sliceIdx : null,
+        partTotal: isMultipart ? partCount : null,
+        customName: isMultipart ? file.name : null,
       });
 
-  const updates = await withFloodWaitCountdown(options.onFloodWait, options.signal, async () => {
-    return client.invoke(
-      new Api.messages.SendMedia({
-        peer: new Api.InputPeerSelf(),
-        media: new Api.InputMediaUploadedDocument({
-          file: inputFile,
-          mimeType,
-          forceFile: true,
-          attributes: [
-            new Api.DocumentAttributeFilename({ fileName: uploadTarget.name }),
-          ],
-        }),
-        message: caption,
-        randomId: helpers.generateRandomLong(true),
-      }),
-    );
-  });
+      const updates = await withFloodWaitCountdown(options.onFloodWait, options.signal, async () => {
+        return client.invoke(
+          new Api.messages.SendMedia({
+            peer: new Api.InputPeerSelf(),
+            media: new Api.InputMediaUploadedDocument({
+              file: inputFile,
+              mimeType,
+              forceFile: true,
+              attributes: [new Api.DocumentAttributeFilename({ fileName: sliceName })],
+            }),
+            message: caption,
+            randomId: helpers.generateRandomLong(true),
+          }),
+        );
+      });
+
+      const msgId = extractMessageIdFromUpdates(updates);
+      if (msgId !== null) uploadedMsgIds.push(msgId);
+      completedBytes += sliceLen;
+    }
+  } catch (err) {
+    // Clean up any partial multi-part messages so Saved Messages isn't polluted on failure/cancel.
+    if (isMultipart && uploadedMsgIds.length > 0) {
+      await client.deleteMessages("me", uploadedMsgIds, { revoke: true }).catch(() => {});
+    }
+    throw err;
+  }
 
   return {
     encrypted,
-    messageId: extractMessageIdFromUpdates(updates),
+    messageId: uploadedMsgIds[0] ?? null,
   };
 }
 
@@ -1055,35 +1216,48 @@ export async function downloadSavedFile(
   }
 
   try {
-    const freshMsg = await withFloodWaitCountdown(
-      options.onFloodWait,
-      options.signal,
-      async () => {
-        const fetched = await client.getMessages("me", { ids: [item.id] });
-        return fetched[0];
-      },
-    );
+    const orderedParts =
+      item.parts && item.parts.length > 0
+        ? [...item.parts].sort((a, b) => a.index - b.index)
+        : [{ id: item.id, index: 0, total: 1, size: item.size, message: item.message }];
 
-    if (!freshMsg || !freshMsg.media) {
-      throw new Error("Could not find this file in Saved Messages.");
+    if (item.expectedParts && orderedParts.length < item.expectedParts) {
+      throw new Error(
+        `This split file is incomplete (${orderedParts.length}/${item.expectedParts} parts found in Saved Messages).`,
+      );
     }
 
     const memoryChunks: Uint8Array[] = [];
     let downloadedBytes = 0;
     options.onProgress(0, item.size, canPickDisk);
 
-    for await (const chunk of client.iterDownload(freshMsg, { signal: options.signal })) {
-      if (options.signal.aborted) {
-        throw new DOMException("Download canceled", "AbortError");
+    for (const part of orderedParts) {
+      const freshMsg = await withFloodWaitCountdown(
+        options.onFloodWait,
+        options.signal,
+        async () => {
+          const fetched = await client.getMessages("me", { ids: [part.id] });
+          return fetched[0];
+        },
+      );
+
+      if (!freshMsg || !freshMsg.media) {
+        throw new Error(`Could not find file part ${part.index + 1}/${orderedParts.length} in Saved Messages.`);
       }
-      const bytes = new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength);
-      if (writable) {
-        await writable.write(bytes);
-      } else {
-        memoryChunks.push(bytes.slice());
+
+      for await (const chunk of client.iterDownload(freshMsg, { signal: options.signal })) {
+        if (options.signal.aborted) {
+          throw new DOMException("Download canceled", "AbortError");
+        }
+        const bytes = new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength);
+        if (writable) {
+          await writable.write(bytes);
+        } else {
+          memoryChunks.push(bytes.slice());
+        }
+        downloadedBytes += bytes.byteLength;
+        options.onProgress(downloadedBytes, item.size, canPickDisk);
       }
-      downloadedBytes += bytes.byteLength;
-      options.onProgress(downloadedBytes, item.size, canPickDisk);
     }
 
     if (writable) {
@@ -1251,7 +1425,10 @@ export async function deleteSavedFile(
     throw new Error("Refusing to delete the folder manifest message.");
   }
 
+  const idsToDelete =
+    item.parts && item.parts.length > 0 ? item.parts.map((p) => p.id) : [item.id];
+
   await withFloodWaitCountdown(onFloodWait, signal, async () => {
-    await client.deleteMessages("me", [item.id], { revoke: true });
+    await client.deleteMessages("me", idsToDelete, { revoke: true });
   });
 }
