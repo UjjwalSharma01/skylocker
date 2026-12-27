@@ -213,6 +213,13 @@ export default function Drive({
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const encFileInputRef = useRef<HTMLInputElement>(null);
+  const [encUploadEnabled, setEncUploadEnabled] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("skylocker_cloud_e2ee_upload_enabled") === "1";
+    } catch {
+      return false;
+    }
+  });
   const [encUploadFile, setEncUploadFile] = useState<File | null>(null);
   const [encPassphrase, setEncPassphrase] = useState("");
   const [encShowPass, setEncShowPass] = useState(false);
@@ -1891,6 +1898,20 @@ export default function Drive({
                 }}
                 disabled={upload !== null || isTrashView}
               />
+              {encUploadEnabled ? (
+                <button
+                  type="button"
+                  onClick={() => encFileInputRef.current?.click()}
+                  disabled={upload !== null || isTrashView}
+                  aria-label="Encrypt and upload file"
+                  title="Encrypt & upload with passphrase"
+                  className="shrink-0 inline-flex h-10 w-10 items-center justify-center rounded-[12px] border border-[#0A66F5]/40 bg-[#0A66F5]/12 text-[#6BA5FF] hover:bg-[#0A66F5]/22 disabled:opacity-50 transition-colors cursor-pointer"
+                >
+                  <svg viewBox="0 0 24 24" fill="currentColor" className="h-4 w-4" aria-hidden="true">
+                    <path d="M12 2a5 5 0 0 0-5 5v3H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-1V7a5 5 0 0 0-5-5Zm-3 8V7a3 3 0 1 1 6 0v3H9Z" />
+                  </svg>
+                </button>
+              ) : null}
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
@@ -1898,18 +1919,6 @@ export default function Drive({
                 className="w-full sm:w-auto rounded-[14px] bg-[#0A66F5] px-5 py-2.5 text-sm font-medium text-[#F2F2F2] hover:bg-[#0A66F5]/90 disabled:opacity-50 transition-colors cursor-pointer"
               >
                 <RollText>Upload file</RollText>
-              </button>
-              <button
-                type="button"
-                onClick={() => encFileInputRef.current?.click()}
-                disabled={upload !== null || isTrashView}
-                title="Encrypt in your browser with a passphrase before uploading to Encrypted files"
-                className="shrink-0 inline-flex items-center gap-1.5 rounded-[14px] border border-[#FFB020]/40 bg-[#FFB020]/10 px-3.5 py-2.5 text-sm font-medium text-[#FFD59A] hover:bg-[#FFB020]/20 disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap"
-              >
-                <svg viewBox="0 0 24 24" fill="currentColor" className="h-3.5 w-3.5" aria-hidden="true">
-                  <path d="M12 2a5 5 0 0 0-5 5v3H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-1V7a5 5 0 0 0-5-5Zm-3 8V7a3 3 0 1 1 6 0v3H9Z" />
-                </svg>
-                <span className="hidden sm:inline">Lock &amp; upload</span>
               </button>
             </div>
           </section>
@@ -2496,7 +2505,7 @@ export default function Drive({
                             <p className="font-medium text-sm text-[var(--color-ink)] truncate flex items-center gap-1.5" title={file.name}>
                               <span className="truncate">{file.name}</span>
                               {file.clientEncrypted ? (
-                                <span className="shrink-0 rounded-full border border-[#FFB020]/35 bg-[#FFB020]/15 px-1.5 py-0.5 text-[10px] font-medium text-[#FFD59A]">
+                                <span className="shrink-0 rounded-full border border-[#0A66F5]/40 bg-[#0A66F5]/15 px-1.5 py-0.5 text-[10px] font-medium text-[#9CC2FF]">
                                   Locked
                                 </span>
                               ) : null}
@@ -2635,7 +2644,7 @@ export default function Drive({
                                 </span>
                               )}
                               {file.clientEncrypted ? (
-                                <span className="shrink-0 rounded-full border border-[#FFB020]/35 bg-[#FFB020]/15 px-1.5 py-0.5 text-[10px] font-medium text-[#FFD59A]">
+                                <span className="shrink-0 rounded-full border border-[#0A66F5]/40 bg-[#0A66F5]/15 px-1.5 py-0.5 text-[10px] font-medium text-[#9CC2FF]">
                                   Locked
                                 </span>
                               ) : null}
@@ -3035,6 +3044,18 @@ export default function Drive({
           storageDetail={`${fileCount} saved file(s)${trashCount > 0 ? ` · ${trashCount} in Trash` : ""}`}
           onSignOut={() => void onLogout()}
           signingOut={loggingOut}
+          cloudEncryptUpload={{
+            enabled: encUploadEnabled,
+            onToggle: (next) => {
+              setEncUploadEnabled(next);
+              try {
+                if (next) localStorage.setItem("skylocker_cloud_e2ee_upload_enabled", "1");
+                else localStorage.removeItem("skylocker_cloud_e2ee_upload_enabled");
+              } catch {
+                // ignore
+              }
+            },
+          }}
         />
       ) : null}
 
@@ -3054,11 +3075,11 @@ export default function Drive({
           >
             <div className="space-y-1">
               <h2 className="font-display font-semibold text-xl text-[#F2F2F2]">
-                Lock &amp; upload
+                Encrypt &amp; upload
               </h2>
               <p className="text-xs text-[#9A9A9A] leading-relaxed">
-                Encrypted in your browser (AES-256-GCM) before reaching SkyLocker or Telegram. Saved inside{" "}
-                <span className="text-[#F2F2F2] font-medium">Encrypted files</span>. Preview is disabled.
+                Encrypted in your browser before uploading. Saved inside{" "}
+                <span className="text-[#F2F2F2] font-medium">Encrypted files</span>.
               </p>
             </div>
 
@@ -3084,7 +3105,7 @@ export default function Drive({
                   autoFocus
                   minLength={4}
                   required
-                  className="flex-1 min-w-0 rounded-[12px] border border-[var(--color-border-subtle)] bg-[#0B0B0B] px-3.5 py-2.5 text-sm text-[#F2F2F2] placeholder:text-[#666] focus:border-[#FFB020] focus:outline-none"
+                  className="flex-1 min-w-0 rounded-[12px] border border-[var(--color-border-subtle)] bg-[#0B0B0B] px-3.5 py-2.5 text-sm text-[#F2F2F2] placeholder:text-[#666] focus:border-[#0A66F5] focus:outline-none"
                 />
                 <button
                   type="button"
@@ -3094,8 +3115,8 @@ export default function Drive({
                   {encShowPass ? "Hide" : "Show"}
                 </button>
               </div>
-              <p className="text-[11px] text-[#FFD59A]/90">
-                Share this passphrase separately with anyone you send the share link to. Without it, nobody can open the file.
+              <p className="text-[11px] text-[#9CC2FF]/85">
+                Share this passphrase separately with anyone you send the link to.
               </p>
             </div>
 
@@ -3117,7 +3138,7 @@ export default function Drive({
               <button
                 type="submit"
                 disabled={encBusy || encPassphrase.length < 4}
-                className="rounded-[12px] bg-[#FFB020] px-4 py-2 text-xs font-semibold text-[#0B0B0B] hover:bg-[#FFC457] cursor-pointer disabled:opacity-50"
+                className="rounded-[12px] bg-[#0A66F5] px-4 py-2 text-xs font-semibold text-[#F2F2F2] hover:bg-[#0A66F5]/90 cursor-pointer disabled:opacity-50"
               >
                 {encBusy ? "Encrypting…" : "Encrypt & upload"}
               </button>

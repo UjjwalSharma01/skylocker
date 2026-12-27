@@ -60,6 +60,11 @@ interface SettingsSheetProps {
     autoLockMinutes: AutoLockMinutes;
     onAutoLockChange: (next: AutoLockMinutes) => void;
   };
+  /** Only provided in SkyLocker Cloud mode */
+  cloudEncryptUpload?: {
+    enabled: boolean;
+    onToggle: (next: boolean) => void;
+  };
 }
 
 export function SettingsSheet({
@@ -69,8 +74,10 @@ export function SettingsSheet({
   onSignOut,
   signingOut,
   vault,
+  cloudEncryptUpload,
 }: SettingsSheetProps) {
   const [theme, setTheme] = useState<ThemeChoice>(() => getSavedTheme());
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const [showKey, setShowKey] = useState(false);
   const [recoveryBusy, setRecoveryBusy] = useState(false);
   const [recoveryError, setRecoveryError] = useState<string | null>(null);
@@ -534,6 +541,66 @@ export function SettingsSheet({
             <p className="text-xs text-[var(--color-ink)] tabular-nums">{storageLabel}</p>
             <p className="text-xs text-[var(--color-muted)]">{storageDetail}</p>
           </div>
+
+          {/* Advanced settings (collapsed by default) */}
+          {cloudEncryptUpload ? (
+            <div className="rounded-[16px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] overflow-hidden">
+              <button
+                type="button"
+                aria-expanded={showAdvanced}
+                onClick={() => setShowAdvanced((v) => !v)}
+                className="w-full px-4 py-3 flex items-center justify-between gap-2 text-left text-xs font-medium text-[var(--color-ink)] hover:bg-[#1E1E1E] transition-colors cursor-pointer"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className="h-4 w-4 text-[#6BA5FF]" aria-hidden="true">
+                    <circle cx="12" cy="12" r="3" />
+                    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                  <span>Advanced settings</span>
+                </span>
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  className={`h-3.5 w-3.5 text-[var(--color-muted)] transition-transform ${showAdvanced ? "rotate-180" : ""}`}
+                  aria-hidden="true"
+                >
+                  <path d="m6 9 6 6 6-6" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              </button>
+
+              {showAdvanced ? (
+                <div className="border-t border-[var(--color-border-subtle)] px-4 py-3.5 space-y-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="space-y-0.5 min-w-0">
+                      <p className="text-xs font-medium text-[var(--color-ink)]">
+                        Encrypt &amp; upload files
+                      </p>
+                      <p className="text-[11px] text-[var(--color-muted)] leading-relaxed">
+                        Shows a small lock button before Upload file to encrypt files with a passphrase in your browser first.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={cloudEncryptUpload.enabled}
+                      onClick={() => cloudEncryptUpload.onToggle(!cloudEncryptUpload.enabled)}
+                      className={`shrink-0 relative inline-flex h-6 w-11 items-center rounded-full transition-colors cursor-pointer ${
+                        cloudEncryptUpload.enabled ? "bg-[#0A66F5]" : "bg-[#2C2C2C]"
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-4 w-4 rounded-full bg-white shadow transition-transform ${
+                          cloudEncryptUpload.enabled ? "translate-x-6" : "translate-x-1"
+                        }`}
+                      />
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
         </div>
 
         {/* Sign out + Open source */}
