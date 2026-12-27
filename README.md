@@ -33,7 +33,7 @@ Open-source web drive with **two modes**: straight from your browser to your own
 <br />
 
 <a href="https://skylocker.pages.dev">
-  <img src="docs/hero.png" alt="SkyLocker landing page preview" width="100%" />
+  <img src="docs/hero.jpg" alt="SkyLocker landing page preview" width="100%" />
 </a>
 
 </div>
