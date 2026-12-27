@@ -2103,7 +2103,8 @@ export default function PersonalDrive({
             </button>
           </section>
 
-          {/* Slim static cobalt-dominant sandy gradient storage card */}
+          {/* Slim static cobalt-dominant sandy gradient storage card (hidden in All files) */}
+          {selectedFolder !== "root" ? (
           <section className="relative rounded-[20px] border border-[#3B82F6]/30 sl-storage-gradient overflow-hidden p-5">
             <div
               aria-hidden="true"
@@ -2143,6 +2144,7 @@ export default function PersonalDrive({
               </div>
             </div>
           </section>
+          ) : null}
 
           {(() => {
             const activeTransfer = uploadState ?? downloadState;
