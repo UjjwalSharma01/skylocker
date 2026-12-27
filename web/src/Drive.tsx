@@ -2843,7 +2843,7 @@ export default function Drive({
                         },
                       });
                     }}
-                    className="text-[#FF8A8A] hover:text-[#FFB4B4] transition-colors cursor-pointer"
+                    className="text-[var(--color-muted)] hover:text-[var(--color-ink)] transition-colors cursor-pointer"
                   >
                     Clear
                   </button>
