@@ -6,7 +6,7 @@
 
 # Your files. In your locker.
 
-**Free cloud storage with shareable links in a Google Drive–style UI, backed by Telegram — no Telegram account needed for Cloud mode.**
+**Free storage in your own Telegram, in a Google Drive–style web app.**
 
 Open-source web drive with **two modes**: straight from your browser to your own private **SkyLocker Drive** Telegram channel (**live now**), or a self-hosted **SkyLocker Cloud** drive backed by dual private channels (**under development for public hosting; VPS-ready**).
 
@@ -21,12 +21,8 @@ Open-source web drive with **two modes**: straight from your browser to your own
 </p>
 
 <p>
-  <a href="https://github.com/tanmayxverma/skylocker/stargazers">
-    <img src="https://img.shields.io/github/stars/tanmayxverma/skylocker?style=flat-square&color=0A66F5&labelColor=161616" alt="GitHub stars" />
-  </a>
   <img src="https://img.shields.io/badge/Node.js-22.5%2B-0A66F5?style=flat-square&labelColor=161616" alt="Node.js 22.5+" />
   <img src="https://img.shields.io/badge/React-19-CFC6FF?style=flat-square&labelColor=161616" alt="React 19" />
-  <img src="https://img.shields.io/badge/Encryption-AES--256--GCM-0A66F5?style=flat-square&labelColor=161616" alt="AES-256-GCM" />
   <img src="https://img.shields.io/badge/Storage-Telegram%20API-FF8A2A?style=flat-square&labelColor=161616" alt="Telegram API" />
 </p>
 
