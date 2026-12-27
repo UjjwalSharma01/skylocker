@@ -1199,45 +1199,6 @@ export default function PersonalDrive({
               )}
             </div>
           </div>
-
-          {/* Vault status card — glowing green when ON, normal neutral when OFF */}
-          <button
-            type="button"
-            onClick={() => setShowSettings(true)}
-            className={`w-full rounded-[16px] border p-3.5 text-left space-y-1 transition-all cursor-pointer ${
-              encryptionEnabled && vaultPassphrase
-                ? "border-emerald-500/50 bg-emerald-500/10 shadow-[0_0_22px_rgba(16,185,129,0.22)]"
-                : "border-[var(--color-border-subtle)] bg-[var(--color-page)] hover:border-[#3A3A3A]"
-            }`}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-2 text-xs font-medium text-[var(--color-ink)]">
-                {encryptionEnabled && vaultPassphrase ? (
-                  <span
-                    aria-hidden="true"
-                    className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]"
-                  />
-                ) : null}
-                <span>Vault</span>
-              </span>
-              <span
-                className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                  encryptionEnabled && vaultPassphrase
-                    ? "bg-emerald-500/20 text-emerald-300"
-                    : "bg-[#2A2A2A] text-[var(--color-muted)]"
-                }`}
-              >
-                {encryptionEnabled && vaultPassphrase ? "ON" : "OFF"}
-              </span>
-            </div>
-            <p className="text-[11px] text-[var(--color-muted)]">
-              {encryptionEnabled && vaultPassphrase
-                ? "Encrypting uploads in browser."
-                : encryptionEnabled
-                  ? "Enter password in Settings."
-                  : "Optional passphrase encryption."}
-            </p>
-          </button>
         </div>
 
         {/* Bottom storage + actions */}
