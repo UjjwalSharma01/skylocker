@@ -740,26 +740,8 @@ export default function Drive({
     if (dropTargetKey !== key) setDropTargetKey(key);
   }
 
-  /**
-   * Central move guard for SkyLocker Cloud:
-   * - Moving/dragging files OUT of an encrypted folder is blocked.
-   * - Moving/dragging normal files INTO an encrypted folder moves them directly (no duplicate copy).
-   */
   async function performMoveFiles(ids: number[], targetFolderId: number | null, targetLabel: string) {
     if (ids.length === 0) return;
-    const items = ids
-      .map((id) => files.find((f) => f.id === id))
-      .filter((f): f is FileItem => Boolean(f));
-
-    // Never allow moving files out of an encrypted folder.
-    for (const item of items) {
-      const srcFolder =
-        item.folderId !== null ? folders.find((f) => f.id === item.folderId) ?? null : null;
-      if (srcFolder?.encrypted && targetFolderId !== srcFolder.id) {
-        setError("Files inside an encrypted folder stay locked inside it and cannot be moved out.");
-        return;
-      }
-    }
 
     setError(null);
     setNotice(null);
@@ -1703,10 +1685,7 @@ export default function Drive({
       disabled: busyId === file.id || crossTransfer !== null,
     });
     items.push({ label: "Rename", onClick: () => void handleRenameFile(file), disabled: busyId === file.id });
-    const inEncryptedFolder =
-      file.folderId !== null &&
-      Boolean(folders.find((f) => f.id === file.folderId)?.encrypted);
-    if (!inEncryptedFolder && (folders.length > 0 || file.folderId !== null)) {
+    if (visibleFolders.length > 0 || file.folderId !== null) {
       const moveTargets: DriveMenuItem[] = [];
       if (file.folderId !== null) {
         moveTargets.push({ label: "All files", onClick: () => void handleMoveFile(file, "") });

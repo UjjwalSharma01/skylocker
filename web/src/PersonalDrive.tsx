@@ -1002,20 +1002,6 @@ export default function PersonalDrive({
       return;
     }
 
-    const items = ids
-      .map((id) => files.find((f) => f.id === id))
-      .filter((f): f is SavedFileItem => Boolean(f));
-
-    // Never allow moving files out of an encrypted folder.
-    for (const item of items) {
-      const srcId = fileFolderMap[item.id] ?? null;
-      const srcFolder = srcId ? folders.find((f) => f.id === srcId) ?? null : null;
-      if (srcFolder?.encVerify && targetFolderId !== srcFolder.id) {
-        setError("Files inside an encrypted folder stay locked inside it and cannot be moved out.");
-        return;
-      }
-    }
-
     setError(null);
     setNotice(null);
     setBusy(true);
@@ -1625,26 +1611,21 @@ export default function PersonalDrive({
     }
     items.push({ label: "Rename", onClick: () => handleRenameFile(item), disabled: busy });
     const currentFolderId = fileFolderMap[item.id] ?? null;
-    const inEncryptedFolder = Boolean(
-      currentFolderId && folders.find((f) => f.id === currentFolderId)?.encVerify,
-    );
     const moveTargets: DriveMenuItem[] = [];
-    if (!inEncryptedFolder) {
-      if (currentFolderId) {
+    if (currentFolderId) {
+      moveTargets.push({
+        label: "All files",
+        onClick: () => void moveItemsToFolder([item.id], null),
+        disabled: busy,
+      });
+    }
+    for (const folder of visibleFolders) {
+      if (folder.id !== currentFolderId) {
         moveTargets.push({
-          label: "All files",
-          onClick: () => void moveItemsToFolder([item.id], null),
+          label: folder.name,
+          onClick: () => void moveItemsToFolder([item.id], folder.id),
           disabled: busy,
         });
-      }
-      for (const folder of visibleFolders) {
-        if (folder.id !== currentFolderId) {
-          moveTargets.push({
-            label: folder.name,
-            onClick: () => void moveItemsToFolder([item.id], folder.id),
-            disabled: busy,
-          });
-        }
       }
     }
     if (moveTargets.length > 0) {
