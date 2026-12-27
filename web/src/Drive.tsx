@@ -718,6 +718,138 @@ export default function Drive({
     if (dropTargetKey !== key) setDropTargetKey(key);
   }
 
+  /**
+   * Central move guard for SkyLocker Cloud:
+   * - Moving/dragging files OUT of an encrypted folder is blocked (never decrypts or moves out).
+   * - Moving/dragging normal files INTO an encrypted folder encrypts them as NEW files inside it.
+   */
+  async function performMoveFiles(ids: number[], targetFolderId: number | null, targetLabel: string) {
+    if (ids.length === 0) return;
+    const targetFolder =
+      targetFolderId !== null ? folders.find((f) => f.id === targetFolderId) ?? null : null;
+    const items = ids
+      .map((id) => files.find((f) => f.id === id))
+      .filter((f): f is FileItem => Boolean(f));
+
+    // Rule 1: Never allow moving encrypted files out of an encrypted folder.
+    for (const item of items) {
+      const srcFolder =
+        item.folderId !== null ? folders.find((f) => f.id === item.folderId) ?? null : null;
+      if (srcFolder?.encrypted && targetFolderId !== srcFolder.id) {
+        setError("Encrypted files stay locked inside their encrypted folder and cannot be moved out.");
+        return;
+      }
+      if (item.clientEncrypted && srcFolder?.encrypted) {
+        setError("Encrypted files stay locked inside their encrypted folder and cannot be moved out.");
+        return;
+      }
+    }
+
+    // Rule 2: Moving normal files INTO an encrypted folder creates encrypted copies inside it.
+    if (targetFolder?.encrypted) {
+      const folderKey = unlockedFolderKeys[targetFolder.id];
+      if (!folderKey) {
+        setError(`Unlock "${targetFolder.name}" before moving files into it.`);
+        return;
+      }
+      if (crossTransfer) return;
+
+      const MAX_ENC_BYTES = 1900 * 1024 * 1024;
+      const toEncrypt = items.filter((f) => f.folderId !== targetFolder.id);
+      if (toEncrypt.length === 0) return;
+      for (const f of toEncrypt) {
+        if (f.clientEncrypted) {
+          setError(`"${f.name}" is already encrypted and cannot be re-encrypted into another folder.`);
+          return;
+        }
+        if (f.size > MAX_ENC_BYTES) {
+          setError(`"${f.name}" is larger than 1.9 GB (browser encryption limit).`);
+          return;
+        }
+      }
+
+      const controller = new AbortController();
+      crossAbortRef.current = controller;
+      setError(null);
+      setNotice(null);
+      setBusyId(-1);
+      try {
+        const { encryptFileInBrowser } = await import("./telegram/e2ee.ts");
+        for (const f of toEncrypt) {
+          setCrossTransfer({
+            name: f.name,
+            label: `Encrypting for "${targetFolder.name}"…`,
+            done: 0,
+            total: Math.max(1, f.size),
+          });
+          const plainFile = await fetchCloudFileAsFile(f, {
+            signal: controller.signal,
+            onProgress: (done, total) => {
+              setCrossTransfer({
+                name: f.name,
+                label: `Reading for encryption…`,
+                done,
+                total: Math.max(1, total),
+              });
+            },
+          });
+          const enc = await encryptFileInBrowser(plainFile, folderKey);
+          const cipherFile = new File([enc.blob], enc.opaqueName, {
+            type: "application/octet-stream",
+          });
+          await uploadFileResumable(cipherFile, {
+            folderId: targetFolder.id,
+            clientEncrypted: true,
+            signal: controller.signal,
+            onProgress: (info) => {
+              setCrossTransfer({
+                name: f.name,
+                label: `Saving encrypted copy…`,
+                done: info.stage === "uploading_main" ? info.tgUploadedBytes : info.uploadedBytes,
+                total: Math.max(1, info.totalBytes),
+              });
+            },
+          });
+        }
+        setNotice(
+          toEncrypt.length === 1
+            ? `Encrypted a new copy of "${toEncrypt[0]!.name}" into "${targetFolder.name}".`
+            : `Encrypted ${toEncrypt.length} new copies into "${targetFolder.name}".`,
+        );
+        await refresh(selectedFolder);
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") {
+          setNotice("Encryption canceled.");
+        } else {
+          setError(err instanceof Error ? err.message : "Could not encrypt file into folder.");
+        }
+      } finally {
+        crossAbortRef.current = null;
+        setCrossTransfer(null);
+        setBusyId(null);
+      }
+      return;
+    }
+
+    // Standard move between unencrypted folders.
+    setError(null);
+    setNotice(null);
+    setBusyId(-1);
+    try {
+      await Promise.all(ids.map((id) => moveFile(id, targetFolderId)));
+      setNotice(
+        ids.length === 1
+          ? `Moved file to "${targetLabel}".`
+          : `Moved ${ids.length} files to "${targetLabel}".`,
+      );
+      await refresh(selectedFolder);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not move file.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   async function handleFolderDrop(
     event: DragEvent<HTMLElement>,
     targetFolderId: number | null,
@@ -733,14 +865,19 @@ export default function Drive({
     const ids = extractDraggedIds(event, fallbackId);
     if (ids.length === 0) return;
 
-    setError(null);
-    setNotice(null);
-    setBusyId(-1);
-    try {
-      if (isTrashView) {
+    if (isTrashView) {
+      setError(null);
+      setNotice(null);
+      setBusyId(-1);
+      try {
         for (const id of ids) {
+          const item = files.find((f) => f.id === id);
+          const srcFolder =
+            item && item.folderId !== null
+              ? folders.find((f) => f.id === item.folderId) ?? null
+              : null;
           await restoreFile(id);
-          if (targetFolderId !== null) {
+          if (targetFolderId !== null && !srcFolder?.encrypted) {
             await moveFile(id, targetFolderId);
           }
         }
@@ -749,20 +886,16 @@ export default function Drive({
             ? `Restored file to "${targetLabel}".`
             : `Restored ${ids.length} files to "${targetLabel}".`,
         );
-      } else {
-        await Promise.all(ids.map((id) => moveFile(id, targetFolderId)));
-        setNotice(
-          ids.length === 1
-            ? `Moved file to "${targetLabel}".`
-            : `Moved ${ids.length} files to "${targetLabel}".`,
-        );
+        await refresh(selectedFolder);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Could not restore file.");
+      } finally {
+        setBusyId(null);
       }
-      await refresh(selectedFolder);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not move file.");
-    } finally {
-      setBusyId(null);
+      return;
     }
+
+    await performMoveFiles(ids, targetFolderId, targetLabel);
   }
 
   function handleCreateFolder() {
@@ -870,18 +1003,9 @@ export default function Drive({
 
   async function handleMoveFile(file: FileItem, targetValue: string) {
     const folderId = targetValue === "" ? null : Number(targetValue);
-    setError(null);
-    setNotice(null);
-    setBusyId(file.id);
-    try {
-      await moveFile(file.id, folderId);
-      setNotice(`Moved "${file.name}".`);
-      await refresh(selectedFolder);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not move file.");
-    } finally {
-      setBusyId(null);
-    }
+    const label =
+      folderId !== null ? folders.find((f) => f.id === folderId)?.name ?? "folder" : "All files";
+    await performMoveFiles([file.id], folderId, label);
   }
 
   async function handleTrashFile(file: FileItem) {
@@ -1330,18 +1454,9 @@ export default function Drive({
   async function handleBulkMove(targetValue: string) {
     if (selectedIds.length === 0) return;
     const folderId = targetValue === "__root__" ? null : Number(targetValue);
-    setError(null);
-    setNotice(null);
-    setBusyId(-1);
-    try {
-      await Promise.all(selectedIds.map((id) => moveFile(id, folderId)));
-      setNotice(`Moved ${selectedIds.length} file(s).`);
-      await refresh(selectedFolder);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not move selected files.");
-    } finally {
-      setBusyId(null);
-    }
+    const label =
+      folderId !== null ? folders.find((f) => f.id === folderId)?.name ?? "folder" : "All files";
+    await performMoveFiles(selectedIds, folderId, label);
   }
 
   async function handleBulkAction() {
@@ -1634,7 +1749,10 @@ export default function Drive({
       disabled: busyId === file.id || crossTransfer !== null,
     });
     items.push({ label: "Rename", onClick: () => void handleRenameFile(file), disabled: busyId === file.id });
-    if (folders.length > 0 || file.folderId !== null) {
+    const inEncryptedFolder =
+      file.folderId !== null &&
+      Boolean(folders.find((f) => f.id === file.folderId)?.encrypted);
+    if (!inEncryptedFolder && (folders.length > 0 || file.folderId !== null)) {
       const moveTargets: DriveMenuItem[] = [];
       if (file.folderId !== null) {
         moveTargets.push({ label: "All files", onClick: () => void handleMoveFile(file, "") });

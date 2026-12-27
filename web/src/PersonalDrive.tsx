@@ -958,6 +958,142 @@ export default function PersonalDrive({
       setError("Folder data in SkyLocker Drive could not be read. Refresh or fix it before moving files.");
       return;
     }
+
+    const items = ids
+      .map((id) => files.find((f) => f.id === id))
+      .filter((f): f is SavedFileItem => Boolean(f));
+    const targetFolder = targetFolderId
+      ? folders.find((f) => f.id === targetFolderId) ?? null
+      : null;
+
+    // Rule 1: Never allow moving encrypted files out of an encrypted folder.
+    for (const item of items) {
+      const srcId = fileFolderMap[item.id] ?? null;
+      const srcFolder = srcId ? folders.find((f) => f.id === srcId) ?? null : null;
+      if (srcFolder?.encVerify && targetFolderId !== srcFolder.id) {
+        setError("Encrypted files stay locked inside their encrypted folder and cannot be moved out.");
+        return;
+      }
+      if (item.encrypted && srcFolder?.encVerify) {
+        setError("Encrypted files stay locked inside their encrypted folder and cannot be moved out.");
+        return;
+      }
+    }
+
+    // Rule 2: Moving normal files INTO an encrypted folder encrypts them as NEW files inside it.
+    if (targetFolder?.encVerify) {
+      const folderKey = unlockedFolderKeys[targetFolder.id];
+      if (!folderKey) {
+        setError(`Unlock "${targetFolder.name}" before moving files into it.`);
+        return;
+      }
+      if (crossTransfer) return;
+
+      const toEncrypt = items.filter((f) => (fileFolderMap[f.id] ?? null) !== targetFolder.id);
+      if (toEncrypt.length === 0) return;
+      const MAX_ENC_BYTES = 1900 * 1024 * 1024;
+      for (const item of toEncrypt) {
+        if (item.encrypted) {
+          setError(`"${item.name}" is already encrypted and cannot be re-encrypted into another folder.`);
+          return;
+        }
+        if (item.parts && item.parts.length > 1) {
+          setError(`"${item.name}" is split into multiple parts (> 1.9 GB) and cannot be encrypted in the browser.`);
+          return;
+        }
+        if (item.size > MAX_ENC_BYTES) {
+          setError(`"${item.name}" is larger than 1.9 GB (browser encryption limit).`);
+          return;
+        }
+      }
+
+      const controller = new AbortController();
+      crossAbortRef.current = controller;
+      setError(null);
+      setNotice(null);
+      setBusy(true);
+      try {
+        const mod = await import("./telegram/files.ts");
+        let curManifest = manifest;
+        let curRef = manifestRef;
+        for (const item of toEncrypt) {
+          setCrossTransfer({
+            name: item.name,
+            label: `Reading for encryption…`,
+            done: 0,
+            total: Math.max(1, item.size),
+          });
+          const fetched = await mod.fetchSavedFileBlob(item, {
+            allowAnyMime: true,
+            signal: controller.signal,
+            onFloodWait: (sec) => setFloodWaitSec(sec),
+            onProgress: (done, total) => {
+              setCrossTransfer({
+                name: item.name,
+                label: `Reading for encryption…`,
+                done,
+                total: Math.max(1, total),
+              });
+            },
+          });
+          const fileObj = new File([fetched.blob], fetched.name, {
+            type: fetched.mime || "application/octet-stream",
+          });
+          setCrossTransfer({
+            name: item.name,
+            label: `Encrypting into "${targetFolder.name}"…`,
+            done: 0,
+            total: Math.max(1, fileObj.size),
+          });
+          const uploaded = await mod.uploadSavedFile(fileObj, {
+            signal: controller.signal,
+            passphrase: folderKey,
+            onFloodWait: (sec) => setFloodWaitSec(sec),
+            onProgress: (done, total) => {
+              setCrossTransfer({
+                name: item.name,
+                label: `Encrypting into "${targetFolder.name}"…`,
+                done,
+                total: Math.max(1, total),
+              });
+            },
+          });
+          if (uploaded.messageId !== null) {
+            const saved = await mod.assignFilesToFolderInManifest(
+              curManifest,
+              curRef,
+              [uploaded.messageId],
+              targetFolder.id,
+              { onFloodWait: (sec) => setFloodWaitSec(sec) },
+            );
+            curManifest = saved.manifest;
+            curRef = saved.ref;
+          }
+        }
+        setManifest(curManifest);
+        setManifestRef(curRef);
+        setSelectedIds([]);
+        setNotice(
+          toEncrypt.length === 1
+            ? `Encrypted a new copy of "${toEncrypt[0]!.name}" into "${targetFolder.name}".`
+            : `Encrypted ${toEncrypt.length} new copies into "${targetFolder.name}".`,
+        );
+        await loadFiles();
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") {
+          setNotice("Encryption canceled.");
+        } else {
+          setError(err instanceof Error ? err.message : "Could not encrypt file into folder.");
+        }
+      } finally {
+        crossAbortRef.current = null;
+        setCrossTransfer(null);
+        setFloodWaitSec(0);
+        setBusy(false);
+      }
+      return;
+    }
+
     setError(null);
     setNotice(null);
     setBusy(true);
@@ -1556,21 +1692,26 @@ export default function PersonalDrive({
     }
     items.push({ label: "Rename", onClick: () => handleRenameFile(item), disabled: busy });
     const currentFolderId = fileFolderMap[item.id] ?? null;
+    const inEncryptedFolder = Boolean(
+      currentFolderId && folders.find((f) => f.id === currentFolderId)?.encVerify,
+    );
     const moveTargets: DriveMenuItem[] = [];
-    if (currentFolderId) {
-      moveTargets.push({
-        label: "All files",
-        onClick: () => void moveItemsToFolder([item.id], null),
-        disabled: busy,
-      });
-    }
-    for (const folder of folders) {
-      if (folder.id !== currentFolderId) {
+    if (!inEncryptedFolder) {
+      if (currentFolderId) {
         moveTargets.push({
-          label: folder.name,
-          onClick: () => void moveItemsToFolder([item.id], folder.id),
+          label: "All files",
+          onClick: () => void moveItemsToFolder([item.id], null),
           disabled: busy,
         });
+      }
+      for (const folder of folders) {
+        if (folder.id !== currentFolderId) {
+          moveTargets.push({
+            label: folder.name,
+            onClick: () => void moveItemsToFolder([item.id], folder.id),
+            disabled: busy,
+          });
+        }
       }
     }
     if (moveTargets.length > 0) {
