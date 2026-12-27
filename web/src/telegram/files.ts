@@ -47,6 +47,8 @@ export interface FolderEntry {
   createdAt: number;
   /** True when pinned to the main interface folder strip. */
   pinned?: boolean;
+  /** Base64 SLB1 verifier when folder uses its own independent passphrase. */
+  encVerify?: string;
 }
 
 export interface FolderManifest {
@@ -72,6 +74,7 @@ export interface FolderView {
   encrypted: boolean;
   locked: boolean;
   pinned: boolean;
+  encVerify?: string | null;
 }
 
 export interface DriveSnapshot {
@@ -783,6 +786,7 @@ export async function resolveFolderViews(
             encrypted: true,
             locked: false,
             pinned: Boolean(entry.pinned),
+            encVerify: entry.encVerify ?? null,
           });
           continue;
         } catch {
@@ -798,6 +802,7 @@ export async function resolveFolderViews(
         encrypted: true,
         locked: true,
         pinned: Boolean(entry.pinned),
+        encVerify: entry.encVerify ?? null,
       });
     } else {
       folders.push({
@@ -808,6 +813,7 @@ export async function resolveFolderViews(
         encrypted: false,
         locked: false,
         pinned: Boolean(entry.pinned),
+        encVerify: entry.encVerify ?? null,
       });
     }
   }
@@ -1054,13 +1060,23 @@ export async function createFolderInManifest(
   manifest: FolderManifest,
   ref: ManifestRef,
   name: string,
-  options?: { passphrase?: string; onFloodWait?: (sec: number) => void },
+  options?: { passphrase?: string; encVerify?: string; onFloodWait?: (sec: number) => void },
 ): Promise<{ manifest: FolderManifest; ref: ManifestRef; folderId: string }> {
   const clean = name.trim();
   const id = generateFolderId();
   const entry: FolderEntry = options?.passphrase
-    ? { id, encName: await encryptFolderName(clean, options.passphrase), createdAt: Date.now() }
-    : { id, name: clean, createdAt: Date.now() };
+    ? {
+        id,
+        encName: await encryptFolderName(clean, options.passphrase),
+        createdAt: Date.now(),
+        ...(options.encVerify ? { encVerify: options.encVerify } : {}),
+      }
+    : {
+        id,
+        name: clean,
+        createdAt: Date.now(),
+        ...(options?.encVerify ? { encVerify: options.encVerify } : {}),
+      };
 
   const next: FolderManifest = {
     ...manifest,
@@ -1083,9 +1099,9 @@ export async function renameFolderInManifest(
   const nextFolders = manifest.folders.map((f) => {
     if (f.id !== folderId) return f;
     if (encNext) {
-      return { id: f.id, encName: encNext, createdAt: f.createdAt, pinned: f.pinned };
+      return { id: f.id, encName: encNext, createdAt: f.createdAt, pinned: f.pinned, encVerify: f.encVerify };
     }
-    return { id: f.id, name: clean, createdAt: f.createdAt, pinned: f.pinned };
+    return { id: f.id, name: clean, createdAt: f.createdAt, pinned: f.pinned, encVerify: f.encVerify };
   });
 
   const next: FolderManifest = {

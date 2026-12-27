@@ -29,6 +29,7 @@ import { captureCanvasThumb, getCachedThumb, setCachedThumb } from "./ui/thumbCa
 import { DEFAULT_FOLDER_NAMES, matchAutoFolderName } from "./ui/autoFolders.ts";
 import { CLOUD_ENABLED } from "./config.ts";
 import { ContextMenu, type ContextMenuState } from "./ui/ContextMenu.tsx";
+import { CreateFolderModal, UnlockFolderView } from "./ui/EncryptedFolderModals.tsx";
 import {
   getSavedAutoLockMinutes,
   saveAutoLockMinutes,
@@ -162,6 +163,16 @@ export default function PersonalDrive({
     }
   });
   const [showSettings, setShowSettings] = useState(false);
+  const [encFoldersEnabled, setEncFoldersEnabled] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("skylocker_tg_enc_folders_enabled") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const [showCreateFolderModal, setShowCreateFolderModal] = useState(false);
+  // Independent per-folder in-memory passphrases (never saved to disk/localStorage).
+  const [unlockedFolderKeys, setUnlockedFolderKeys] = useState<Record<string, string>>({});
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [encryptionEnabled, setEncryptionEnabled] = useState<boolean>(() => {
     try {
@@ -496,9 +507,11 @@ export default function PersonalDrive({
     });
     try {
       const mod = await import("./telegram/files.ts");
+      const folderId = fileFolderMap[item.id];
+      const folderKey = folderId ? unlockedFolderKeys[folderId] : undefined;
       const { blob, name } = await mod.fetchSavedFileBlob(item, {
         signal: controller.signal,
-        passphrase: vaultPassphrase || undefined,
+        passphrase: folderKey ?? (vaultPassphrase || undefined),
         onFloodWait: (sec) => setFloodWaitSec(sec),
         onProgress: (loadedBytes, totalBytes) => {
           if (controller.signal.aborted) return;
@@ -803,13 +816,22 @@ export default function PersonalDrive({
     const targetFolderView = targetFolderId
       ? folders.find((f) => f.id === targetFolderId) ?? null
       : null;
+    let effectivePassphrase = activePassphrase;
+    if (targetFolderView?.encVerify) {
+      const folderKey = unlockedFolderKeys[targetFolderView.id];
+      if (!folderKey) {
+        setError(`Unlock "${targetFolderView.name}" before uploading files into it.`);
+        return;
+      }
+      effectivePassphrase = folderKey;
+    }
     setUploadState({ name: file.name, done: 0, total: file.size, startedAt });
 
     try {
       const mod = await import("./telegram/files.ts");
       const res = await mod.uploadSavedFile(file, {
         signal: controller.signal,
-        passphrase: activePassphrase,
+        passphrase: effectivePassphrase,
         onProgress: (done, total) => setUploadState({ name: file.name, done, total, startedAt }),
         onFloodWait: (sec) => setFloodWaitSec(sec),
       });
@@ -901,9 +923,11 @@ export default function PersonalDrive({
 
     try {
       const mod = await import("./telegram/files.ts");
+      const folderId = fileFolderMap[item.id];
+      const folderKey = folderId ? unlockedFolderKeys[folderId] : undefined;
       const res = await mod.downloadSavedFile(item, {
         signal: controller.signal,
-        passphrase: vaultPassphrase || undefined,
+        passphrase: folderKey ?? (vaultPassphrase || undefined),
         onProgress: (done, total, streamedToDisk) =>
           setDownloadState({ name: item.name, done, total, streamedToDisk, startedAt }),
         onFloodWait: (sec) => setFloodWaitSec(sec),
@@ -968,6 +992,10 @@ export default function PersonalDrive({
   function handleCreateFolder() {
     if (manifestCorrupt) {
       setError("Folder data in SkyLocker Drive could not be read. Existing files are safe in All files.");
+      return;
+    }
+    if (encFoldersEnabled) {
+      setShowCreateFolderModal(true);
       return;
     }
     setModal({
@@ -1700,10 +1728,16 @@ export default function PersonalDrive({
                             <path d="M16 3a1 1 0 0 1 .7.3l4 4a1 1 0 0 1-.4 1.65l-3.2.8-3.6 3.6.7 3.7a1 1 0 0 1-1.69.9L9.3 14.7 4.7 19.3a1 1 0 0 1-1.4-1.4l4.6-4.6-3.25-3.21a1 1 0 0 1 .9-1.69l3.7.7 3.6-3.6.8-3.2A1 1 0 0 1 16 3Z" />
                           </svg>
                         ) : null}
-                        {folder.encrypted ? (
+                        {folder.encrypted || folder.encVerify ? (
                           <FolderLockIcon
                             className={`h-3 w-3 shrink-0 ${
-                              folder.locked ? "text-[#FFD59A]" : "text-emerald-400"
+                              folder.encVerify
+                                ? unlockedFolderKeys[folder.id]
+                                  ? "text-emerald-400"
+                                  : "text-[#6BA5FF]"
+                                : folder.locked
+                                  ? "text-[#FFD59A]"
+                                  : "text-emerald-400"
                             }`}
                           />
                         ) : null}
@@ -1801,7 +1835,23 @@ export default function PersonalDrive({
                 {viewTitle}
               </h1>
               {activeFolder ? (
-                <div className="flex items-center gap-2 pt-1.5">
+                <div className="flex flex-wrap items-center gap-2 pt-1.5">
+                  {activeFolder.encVerify && unlockedFolderKeys[activeFolder.id] ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUnlockedFolderKeys((prev) => {
+                          const next = { ...prev };
+                          delete next[activeFolder.id];
+                          return next;
+                        });
+                        setNotice(`Locked "${activeFolder.name}".`);
+                      }}
+                      className="rounded-[10px] border border-emerald-500/35 bg-emerald-500/12 px-3 py-1.5 text-xs font-medium text-emerald-300 hover:bg-emerald-500/20 transition-colors cursor-pointer"
+                    >
+                      Lock folder
+                    </button>
+                  ) : null}
                   <button
                     type="button"
                     disabled={activeFolder.locked}
@@ -2168,7 +2218,19 @@ export default function PersonalDrive({
           ) : null}
 
           {/* Files */}
-          {loading ? (
+          {activeFolder?.encVerify && !unlockedFolderKeys[activeFolder.id] ? (
+            <UnlockFolderView
+              folderName={activeFolder.name}
+              encVerify={activeFolder.encVerify}
+              onUnlock={(pass) => {
+                setUnlockedFolderKeys((prev) => ({
+                  ...prev,
+                  [activeFolder.id]: pass,
+                }));
+                setNotice(`Unlocked "${activeFolder.name}".`);
+              }}
+            />
+          ) : loading ? (
             <div className="rounded-[24px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] p-12 text-center text-sm text-[var(--color-muted)]">
               Reading your files from SkyLocker Drive...
             </div>
@@ -2657,6 +2719,23 @@ export default function PersonalDrive({
             autoLockMinutes,
             onAutoLockChange: handleAutoLockChange,
           }}
+          cloudEncryptedFolders={{
+            enabled: encFoldersEnabled,
+            onToggle: (next) => {
+              setEncFoldersEnabled(next);
+              try {
+                if (next) localStorage.setItem("skylocker_tg_enc_folders_enabled", "1");
+                else localStorage.removeItem("skylocker_tg_enc_folders_enabled");
+              } catch {
+                // ignore
+              }
+            },
+            unlockedCount: Object.keys(unlockedFolderKeys).length,
+            onLockAll: () => {
+              setUnlockedFolderKeys({});
+              setNotice("Locked all encrypted folders.");
+            },
+          }}
         />
       ) : null}
 
@@ -2771,6 +2850,42 @@ export default function PersonalDrive({
       ) : null}
 
       {modal ? <PromptModal state={modal} onClose={() => setModal(null)} /> : null}
+      {showCreateFolderModal ? (
+        <CreateFolderModal
+          existingNames={folders.filter((f) => !f.locked).map((f) => f.name)}
+          onClose={() => setShowCreateFolderModal(false)}
+          onCreate={async ({ name, encrypted, encVerify, passphrase }) => {
+            setError(null);
+            setNotice(null);
+            setBusy(true);
+            try {
+              const mod = await import("./telegram/files.ts");
+              const saved = await mod.createFolderInManifest(
+                manifest,
+                manifestRef,
+                name,
+                {
+                  passphrase: activePassphrase,
+                  encVerify: encrypted ? encVerify : undefined,
+                  onFloodWait: (sec) => setFloodWaitSec(sec),
+                },
+              );
+              setManifest(saved.manifest);
+              setManifestRef(saved.ref);
+              if (encrypted && passphrase) {
+                setUnlockedFolderKeys((prev) => ({ ...prev, [saved.folderId]: passphrase }));
+                setNotice(`Encrypted folder "${name}" created and unlocked.`);
+              } else {
+                setNotice(`Folder "${name}" created.`);
+              }
+              setSelectedFolder(saved.folderId);
+            } finally {
+              setFloodWaitSec(0);
+              setBusy(false);
+            }
+          }}
+        />
+      ) : null}
       <ContextMenu menu={contextMenu} onClose={() => setContextMenu(null)} />
       {showShortcuts ? <ShortcutsModal onClose={() => setShowShortcuts(false)} /> : null}
     </div>
