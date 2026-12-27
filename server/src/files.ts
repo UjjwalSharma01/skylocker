@@ -23,7 +23,8 @@ const telegramUploadQueue = new FairQueue<number>({
 
 const MAX_FILE_SIZE_GB = Math.max(1, Number(process.env.MAX_FILE_SIZE_GB || 8));
 const MAX_FILE_SIZE = MAX_FILE_SIZE_GB * 1024 * 1024 * 1024; // Configurable, default 8 GB
-const PART_PLAIN_SIZE = 1900 * 1024 * 1024; // 1,900 MiB per Telegram document (safe below 2,000 MiB bot limit)
+// Peak server temp disk stays capped at one slice (1,900 MiB) even for 8 GB uploads.
+export const PART_PLAIN_SIZE = 1900 * 1024 * 1024; // Safe below Telegram's 2,000 MiB bot limit
 const CHUNK_SIZE = 4 * 1024 * 1024; // 4 MiB per HTTP chunk
 const DISK_SAFETY_MARGIN = 64 * 1024 * 1024; // keep 64 MiB free buffer
 const UPLOAD_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
@@ -126,7 +127,7 @@ export function getUserStorageStats(
        FROM uploads u
        WHERE u.user_id = ?
          AND u.expires_at > ?
-         AND u.stage IN ('uploading', 'hashing', 'uploading_main', 'copying_backup')`,
+         AND u.stage IN ('uploading', 'flushing_part', 'hashing', 'uploading_main', 'copying_backup')`,
     )
     .get(userId, Date.now()) as { pendingBytes: number };
 
@@ -206,7 +207,7 @@ export async function cleanupExpiredUploads(
     .prepare(
       `SELECT id, file_id, temp_path
        FROM uploads
-       WHERE stage IN ('hashing', 'uploading_main', 'copying_backup')`,
+       WHERE stage IN ('flushing_part', 'hashing', 'uploading_main', 'copying_backup')`,
     )
     .all() as Array<{ id: string; file_id: number; temp_path: string }>;
 
@@ -227,7 +228,7 @@ export async function cleanupExpiredUploads(
     `UPDATE files
      SET status = 'failed'
      WHERE status = 'saving'
-       AND id NOT IN (SELECT file_id FROM uploads WHERE stage IN ('hashing', 'uploading_main', 'copying_backup'))`,
+       AND id NOT IN (SELECT file_id FROM uploads WHERE stage IN ('flushing_part', 'hashing', 'uploading_main', 'copying_backup'))`,
   ).run();
 
   // Expire abandoned chunk uploads after 24 hours.
@@ -258,7 +259,7 @@ export async function cleanupExpiredUploads(
     (
       db
         .prepare(
-          "SELECT temp_path FROM uploads WHERE stage IN ('uploading', 'hashing', 'uploading_main', 'copying_backup')",
+          "SELECT temp_path FROM uploads WHERE stage IN ('uploading', 'flushing_part', 'hashing', 'uploading_main', 'copying_backup')",
         )
         .all() as Array<{ temp_path: string }>
     ).map((r) => path.resolve(r.temp_path)),
@@ -273,6 +274,156 @@ export async function cleanupExpiredUploads(
   }
 }
 
+async function deleteRecordedParts(
+  db: DatabaseSync,
+  config: AppConfig,
+  fileId: number,
+): Promise<void> {
+  const rows = db
+    .prepare("SELECT main_message_id, backup_message_id FROM parts WHERE file_id = ?")
+    .all(fileId) as Array<{ main_message_id: number; backup_message_id: number }>;
+  if (rows.length === 0) return;
+  try {
+    const client = await getSharedBotClient(config);
+    const mainIds = rows.map((r) => r.main_message_id).filter((id) => id > 0);
+    const backupIds = rows.map((r) => r.backup_message_id).filter((id) => id > 0);
+    if (mainIds.length > 0) {
+      await client.deleteMessages(config.mainChannelId, mainIds, { revoke: true }).catch(() => {});
+    }
+    if (backupIds.length > 0) {
+      await client.deleteMessages(config.backupChannelId, backupIds, { revoke: true }).catch(() => {});
+    }
+  } catch {
+    // ignore cleanup failures
+  }
+  db.prepare("DELETE FROM parts WHERE file_id = ?").run(fileId);
+}
+
+/**
+ * Encrypts the current rolling slice file on disk, sends it to Telegram main + backup,
+ * records it in `parts`, and truncates the temp file back to 0 bytes so peak server disk
+ * stays capped at ~1.9 GB even for 8 GB+ uploads.
+ */
+async function flushSliceToTelegram(
+  db: DatabaseSync,
+  config: AppConfig,
+  row: {
+    id: string;
+    user_id: number;
+    file_id: number;
+    total_size: number;
+    flushed_bytes: number;
+    next_part_index: number;
+    temp_path: string;
+  },
+): Promise<void> {
+  activeJobs.add(row.id);
+  const partEncPath = `${row.temp_path}.p${row.next_part_index}.enc`;
+  let uploadedMainId: number | null = null;
+  let uploadedBackupId: number | null = null;
+  let clientRef: Awaited<ReturnType<typeof getSharedBotClient>> | null = null;
+  try {
+    const st = await fsp.stat(row.temp_path);
+    if (st.size <= 0) {
+      db.prepare("UPDATE uploads SET stage = 'uploading' WHERE id = ?").run(row.id);
+      return;
+    }
+
+    // Detect MIME from the very first slice before flushing it away.
+    if (row.next_part_index === 0) {
+      const mimeType = await detectMimeFromMagicBytes(row.temp_path);
+      if (mimeType) {
+        db.prepare("UPDATE files SET mime_type = ? WHERE id = ?").run(mimeType, row.file_id);
+      }
+    }
+
+    const masterKey = getFileEncryptionMasterKey(config.dbBackupKey);
+    const { encryptedSize } = await encryptFileRangeChunked(
+      row.temp_path,
+      0,
+      st.size,
+      partEncPath,
+      masterKey,
+    );
+
+    const client = await getSharedBotClient(config);
+    clientRef = client;
+    const totalPartsEst = Math.max(1, Math.ceil(row.total_size / PART_PLAIN_SIZE));
+    const opaqueFileName = `sl_u${row.user_id}_f${row.file_id}_p${row.next_part_index}.bin`;
+    const opaqueTag = `SkyLocker · User #${row.user_id} · File #${row.file_id} · Part ${row.next_part_index + 1}/${totalPartsEst}\n#u${row.user_id} #f${row.file_id}`;
+    const customFile = new tgUploads.CustomFile(opaqueFileName, encryptedSize, partEncPath);
+
+    const mainMessage = await withFloodWaitOnce(`flush part ${row.next_part_index}`, () =>
+      client.sendFile(config.mainChannelId, {
+        file: customFile,
+        forceDocument: true,
+        caption: opaqueTag,
+      }),
+    );
+    if (!mainMessage?.id || !mainMessage.media) {
+      throw new Error(`Telegram did not confirm part ${row.next_part_index + 1}.`);
+    }
+    uploadedMainId = mainMessage.id;
+
+    const mainMedia = mainMessage.media;
+    const backupMessage = await withFloodWaitOnce(`flush backup ${row.next_part_index}`, () =>
+      client.sendFile(config.backupChannelId, {
+        file: mainMedia,
+        caption: opaqueTag,
+      }),
+    );
+    if (!backupMessage?.id) {
+      throw new Error(`Telegram did not confirm backup for part ${row.next_part_index + 1}.`);
+    }
+    uploadedBackupId = backupMessage.id;
+
+    const newFlushed = row.flushed_bytes + st.size;
+    const newPartIndex = row.next_part_index + 1;
+
+    db.exec("BEGIN IMMEDIATE");
+    db.prepare(
+      `INSERT INTO parts (file_id, "index", main_message_id, backup_message_id, size)
+       VALUES (?, ?, ?, ?, ?)`,
+    ).run(row.file_id, row.next_part_index, uploadedMainId, uploadedBackupId, st.size);
+    db.prepare(
+      `UPDATE uploads
+       SET flushed_bytes = ?, next_part_index = ?, tg_uploaded_bytes = ?, stage = 'uploading', error_message = NULL
+       WHERE id = ?`,
+    ).run(newFlushed, newPartIndex, newFlushed, row.id);
+    db.exec("COMMIT");
+
+    // Truncate the temp buffer back to 0 so the next slice reuses the exact same disk budget.
+    await fsp.truncate(row.temp_path, 0);
+  } catch (err) {
+    try {
+      db.exec("ROLLBACK");
+    } catch {
+      // ignore
+    }
+    if (clientRef) {
+      if (uploadedMainId) {
+        await clientRef.deleteMessages(config.mainChannelId, [uploadedMainId], { revoke: true }).catch(() => {});
+      }
+      if (uploadedBackupId) {
+        await clientRef.deleteMessages(config.backupChannelId, [uploadedBackupId], { revoke: true }).catch(() => {});
+      }
+    }
+    await deleteRecordedParts(db, config, row.file_id);
+    const message = err instanceof Error ? err.message : "Could not save part to Telegram.";
+    db.prepare("UPDATE files SET status = 'failed' WHERE id = ?").run(row.file_id);
+    db.prepare("UPDATE uploads SET stage = 'failed', error_message = ? WHERE id = ?").run(
+      message,
+      row.id,
+    );
+    releaseTempSpace(row.id);
+    await fsp.rm(row.temp_path, { force: true }).catch(() => {});
+    console.error("[uploads] slice flush error:", message);
+  } finally {
+    activeJobs.delete(row.id);
+    await fsp.rm(partEncPath, { force: true }).catch(() => {});
+  }
+}
+
 async function runTelegramSaveJob(
   db: DatabaseSync,
   config: AppConfig,
@@ -282,44 +433,48 @@ async function runTelegramSaveJob(
     file_id: number;
     name: string;
     total_size: number;
+    flushed_bytes?: number;
+    next_part_index?: number;
     temp_path: string;
   },
 ): Promise<void> {
   activeJobs.add(row.id);
+  const flushedBytes = row.flushed_bytes ?? 0;
+  const startPartIndex = row.next_part_index ?? 0;
   const uploadedMainIds: number[] = [];
   const uploadedBackupIds: number[] = [];
   let currentPartEncPath: string | null = null;
   let clientRef: Awaited<ReturnType<typeof getSharedBotClient>> | null = null;
   try {
     const st = await fsp.stat(row.temp_path);
-    if (st.size !== row.total_size) {
+    if (flushedBytes + st.size !== row.total_size) {
       throw new Error("Temporary upload file size does not match expected size.");
     }
 
     db.prepare("UPDATE files SET status = 'saving' WHERE id = ?").run(row.file_id);
     db.prepare(
-      "UPDATE uploads SET stage = 'hashing', tg_uploaded_bytes = 0, error_message = NULL WHERE id = ?",
-    ).run(row.id);
+      "UPDATE uploads SET stage = 'hashing', tg_uploaded_bytes = ?, error_message = NULL WHERE id = ?",
+    ).run(flushedBytes, row.id);
 
-    const sha256 = await computeFileSha256(row.temp_path);
-    const mimeType = await detectMimeFromMagicBytes(row.temp_path);
+    // Single-part files compute exact SHA-256 directly; rolled multi-part files keep MIME from slice 0.
+    const sha256 = flushedBytes === 0 ? await computeFileSha256(row.temp_path) : null;
+    const detectedMime =
+      startPartIndex === 0 ? await detectMimeFromMagicBytes(row.temp_path) : null;
 
     const masterKey = getFileEncryptionMasterKey(config.dbBackupKey);
     const client = await getSharedBotClient(config);
     clientRef = client;
 
-    // Split files larger than 1,900 MiB into multiple Telegram documents so 8 GB+ files
-    // stay within Telegram's 2,000 MiB per-message limit and stream back seamlessly.
-    const totalParts = Math.max(1, Math.ceil(st.size / PART_PLAIN_SIZE));
+    // Upload the remaining buffer (normally 1 final slice ≤ 1,900 MiB, or multiple if > 1,900 MiB).
+    const sliceParts = Math.max(1, Math.ceil(st.size / PART_PLAIN_SIZE));
+    const totalPartsEst = startPartIndex + sliceParts;
     const insertedParts: Array<{ index: number; mainId: number; backupId: number; size: number }> = [];
-    let completedPlainBytes = 0;
-    let lastReportedBytes = -1;
+    let completedPlainBytes = flushedBytes;
+    let lastReportedBytes = flushedBytes - 1;
 
-    // Remove any stale partial rows from an earlier failed attempt for this file_id.
-    db.prepare("DELETE FROM parts WHERE file_id = ?").run(row.file_id);
-
-    for (let partIndex = 0; partIndex < totalParts; partIndex++) {
-      const partOffset = partIndex * PART_PLAIN_SIZE;
+    for (let i = 0; i < sliceParts; i++) {
+      const partIndex = startPartIndex + i;
+      const partOffset = i * PART_PLAIN_SIZE;
       const partPlainSize = Math.min(PART_PLAIN_SIZE, st.size - partOffset);
       currentPartEncPath = `${row.temp_path}.p${partIndex}.enc`;
 
@@ -335,12 +490,11 @@ async function runTelegramSaveJob(
         "UPDATE uploads SET stage = 'uploading_main', tg_uploaded_bytes = ? WHERE id = ?",
       ).run(completedPlainBytes, row.id);
 
-      // Opaque filename and caption — real filename and email never go to Telegram.
       const opaqueFileName = `sl_u${row.user_id}_f${row.file_id}_p${partIndex}.bin`;
       const opaqueTag =
-        totalParts === 1
+        totalPartsEst === 1
           ? `SkyLocker · User #${row.user_id} · File #${row.file_id} · Part 0\n#u${row.user_id} #f${row.file_id}`
-          : `SkyLocker · User #${row.user_id} · File #${row.file_id} · Part ${partIndex + 1}/${totalParts}\n#u${row.user_id} #f${row.file_id}`;
+          : `SkyLocker · User #${row.user_id} · File #${row.file_id} · Part ${partIndex + 1}/${totalPartsEst}\n#u${row.user_id} #f${row.file_id}`;
       const customFile = new tgUploads.CustomFile(
         opaqueFileName,
         encryptedSize,
@@ -367,7 +521,7 @@ async function runTelegramSaveJob(
       );
 
       if (!mainMessage?.id || !mainMessage.media) {
-        throw new Error(`Telegram did not confirm uploaded part ${partIndex + 1}/${totalParts}.`);
+        throw new Error(`Telegram did not confirm uploaded part ${partIndex + 1}/${totalPartsEst}.`);
       }
       uploadedMainIds.push(mainMessage.id);
 
@@ -384,11 +538,10 @@ async function runTelegramSaveJob(
       );
 
       if (!backupMessage?.id) {
-        throw new Error(`Telegram did not confirm backup copy for part ${partIndex + 1}/${totalParts}.`);
+        throw new Error(`Telegram did not confirm backup copy for part ${partIndex + 1}/${totalPartsEst}.`);
       }
       uploadedBackupIds.push(backupMessage.id);
 
-      // Delete this part's encrypted temp file right away to keep disk usage bounded.
       await fsp.rm(currentPartEncPath, { force: true }).catch(() => {});
       currentPartEncPath = null;
 
@@ -409,12 +562,18 @@ async function runTelegramSaveJob(
     for (const p of insertedParts) {
       insertPartStmt.run(row.file_id, p.index, p.mainId, p.backupId, p.size);
     }
-    db.prepare(
-      "UPDATE files SET status = 'saved', sha256 = ?, mime_type = ?, encrypted = 1 WHERE id = ?",
-    ).run(sha256, mimeType, row.file_id);
+    if (detectedMime) {
+      db.prepare(
+        "UPDATE files SET status = 'saved', sha256 = ?, mime_type = ?, encrypted = 1 WHERE id = ?",
+      ).run(sha256, detectedMime, row.file_id);
+    } else {
+      db.prepare(
+        "UPDATE files SET status = 'saved', sha256 = COALESCE(?, sha256), encrypted = 1 WHERE id = ?",
+      ).run(sha256, row.file_id);
+    }
     db.prepare(
       "UPDATE uploads SET stage = 'saved', tg_uploaded_bytes = ?, error_message = NULL WHERE id = ?",
-    ).run(st.size, row.id);
+    ).run(row.total_size, row.id);
     db.exec("COMMIT");
     logActivity(db, row.user_id, "uploaded", row.name);
   } catch (err) {
@@ -423,7 +582,6 @@ async function runTelegramSaveJob(
     } catch {
       // ignore
     }
-    // Clean up any partial messages sent to Telegram so failed multi-part uploads leave no orphans.
     if (clientRef) {
       if (uploadedMainIds.length > 0) {
         await clientRef
@@ -436,9 +594,9 @@ async function runTelegramSaveJob(
           .catch(() => {});
       }
     }
+    await deleteRecordedParts(db, config, row.file_id);
     const message =
       err instanceof Error ? err.message : "Upload to Telegram failed. No file was saved.";
-    db.prepare("DELETE FROM parts WHERE file_id = ?").run(row.file_id);
     db.prepare("UPDATE files SET status = 'failed' WHERE id = ?").run(row.file_id);
     db.prepare("UPDATE uploads SET stage = 'failed', error_message = ? WHERE id = ?").run(
       message,
@@ -877,8 +1035,10 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
       return;
     }
 
+    // Rolling buffer: only reserve at most one 1,900 MiB slice on server disk at once.
+    const reserveSize = Math.min(size, PART_PLAIN_SIZE);
     try {
-      const okDisk = await hasEnoughDiskSpace(tmpUploadsDir, size);
+      const okDisk = await hasEnoughDiskSpace(tmpUploadsDir, reserveSize);
       if (!okDisk) {
         res.status(507).json({
           error: "The server does not have enough temporary disk space right now.",
@@ -924,8 +1084,9 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
       fileExpiresAt = now + Math.round(hours * 60 * 60 * 1000);
     }
 
-    // Reserve temp space before touching disk so parallel uploads can't exhaust the VPS.
-    const denied = await claimTempSpace(uploadId, user.id, size, tmpUploadsDir, {
+    // Reserve temp space for at most one rolling slice (≤ 1,900 MiB) so an 8 GB upload
+    // never ties up 8 GB of VPS disk.
+    const denied = await claimTempSpace(uploadId, user.id, reserveSize, tmpUploadsDir, {
       filePath: tempPath,
     });
     if (denied === "user") {
@@ -1002,7 +1163,7 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
                 error_message AS errorMessage, expires_at AS expiresAt
          FROM uploads
          WHERE user_id = ?
-           AND stage IN ('uploading', 'hashing', 'uploading_main', 'copying_backup', 'failed')
+           AND stage IN ('uploading', 'flushing_part', 'hashing', 'uploading_main', 'copying_backup', 'failed')
            AND expires_at > ?
          ORDER BY created_at DESC`,
       )
@@ -1015,7 +1176,7 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
     const user = req.user!;
     const row = db
       .prepare(
-        `SELECT id, file_id, name, total_size, chunk_size, received_bytes, stage, tg_uploaded_bytes, error_message, temp_path, expires_at
+        `SELECT id, file_id, name, total_size, chunk_size, received_bytes, flushed_bytes, stage, tg_uploaded_bytes, error_message, temp_path, expires_at
          FROM uploads
          WHERE id = ? AND user_id = ?`,
       )
@@ -1027,6 +1188,7 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
           total_size: number;
           chunk_size: number;
           received_bytes: number;
+          flushed_bytes: number;
           stage: string;
           tg_uploaded_bytes: number;
           error_message: string | null;
@@ -1047,8 +1209,9 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
         res.status(404).json({ error: "Temporary upload file is missing. Please restart." });
         return;
       }
-      if (st.size !== row.received_bytes) {
-        verifiedReceived = st.size;
+      const actualLogical = row.flushed_bytes + st.size;
+      if (actualLogical !== row.received_bytes) {
+        verifiedReceived = actualLogical;
         db.prepare("UPDATE uploads SET received_bytes = ? WHERE id = ?").run(
           verifiedReceived,
           row.id,
@@ -1077,16 +1240,20 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
 
     const row = db
       .prepare(
-        `SELECT id, total_size, chunk_size, received_bytes, stage, temp_path, expires_at
+        `SELECT id, user_id, file_id, total_size, chunk_size, received_bytes, flushed_bytes, next_part_index, stage, temp_path, expires_at
          FROM uploads
          WHERE id = ? AND user_id = ?`,
       )
       .get(uploadId, user.id) as
       | {
           id: string;
+          user_id: number;
+          file_id: number;
           total_size: number;
           chunk_size: number;
           received_bytes: number;
+          flushed_bytes: number;
+          next_part_index: number;
           stage: string;
           temp_path: string;
           expires_at: number;
@@ -1106,10 +1273,11 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
       return;
     }
 
+    const sliceOffset = row.received_bytes - row.flushed_bytes;
     const remaining = row.total_size - row.received_bytes;
-    const maxAllowed = Math.min(row.chunk_size, remaining);
+    const maxAllowed = Math.min(row.chunk_size, remaining, PART_PLAIN_SIZE - sliceOffset);
     if (maxAllowed <= 0) {
-      res.json({ receivedBytes: row.received_bytes });
+      res.json({ receivedBytes: row.received_bytes, stage: row.stage });
       return;
     }
 
@@ -1167,14 +1335,48 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
       }
 
       const nextReceived = row.received_bytes + written;
+      const nextSliceSize = nextReceived - row.flushed_bytes;
+      const shouldFlushSlice = nextReceived < row.total_size && nextSliceSize >= PART_PLAIN_SIZE;
+
+      if (shouldFlushSlice) {
+        db.prepare(
+          "UPDATE uploads SET received_bytes = ?, stage = 'flushing_part', error_message = NULL WHERE id = ?",
+        ).run(nextReceived, uploadId);
+
+        void telegramUploadQueue
+          .run(row.user_id, () =>
+            flushSliceToTelegram(db, config, {
+              id: row.id,
+              user_id: row.user_id,
+              file_id: row.file_id,
+              total_size: row.total_size,
+              flushed_bytes: row.flushed_bytes,
+              next_part_index: row.next_part_index,
+              temp_path: row.temp_path,
+            }),
+          )
+          .catch((err) => {
+            if (err instanceof QueueFullError) {
+              db.prepare("UPDATE files SET status = 'failed' WHERE id = ?").run(row.file_id);
+              db.prepare("UPDATE uploads SET stage = 'failed', error_message = ? WHERE id = ?").run(
+                err.message,
+                row.id,
+              );
+            }
+          });
+
+        res.json({ receivedBytes: nextReceived, stage: "flushing_part" });
+        return;
+      }
+
       db.prepare("UPDATE uploads SET received_bytes = ? WHERE id = ?").run(
         nextReceived,
         uploadId,
       );
 
-      res.json({ receivedBytes: nextReceived });
+      res.json({ receivedBytes: nextReceived, stage: "uploading" });
     } catch (err) {
-      await fsp.truncate(row.temp_path, row.received_bytes).catch(() => {});
+      await fsp.truncate(row.temp_path, Math.max(0, row.received_bytes - row.flushed_bytes)).catch(() => {});
       const message = err instanceof Error ? err.message : "Failed to save chunk.";
       res.status(400).json({ error: message, receivedBytes: row.received_bytes });
     }
@@ -1187,7 +1389,7 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
 
     const row = db
       .prepare(
-        `SELECT id, user_id, file_id, name, total_size, received_bytes, stage, tg_uploaded_bytes, error_message, temp_path
+        `SELECT id, user_id, file_id, name, total_size, received_bytes, flushed_bytes, next_part_index, stage, tg_uploaded_bytes, error_message, temp_path
          FROM uploads
          WHERE id = ? AND user_id = ?`,
       )
@@ -1199,6 +1401,8 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
           name: string;
           total_size: number;
           received_bytes: number;
+          flushed_bytes: number;
+          next_part_index: number;
           stage: string;
           tg_uploaded_bytes: number;
           error_message: string | null;
@@ -1289,6 +1493,7 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
 
     await fsp.rm(row.temp_path, { force: true }).catch(() => {});
     releaseTempSpace(row.id);
+    await deleteRecordedParts(db, config, row.file_id);
     db.prepare("DELETE FROM uploads WHERE id = ?").run(row.id);
     db.prepare("DELETE FROM files WHERE id = ? AND status IN ('uploading', 'failed')").run(
       row.file_id,

@@ -137,6 +137,12 @@ export function openDatabase(dataDir: string): DatabaseSync {
   if (!uploadCols.has("error_message")) {
     db.exec("ALTER TABLE uploads ADD COLUMN error_message TEXT");
   }
+  if (!uploadCols.has("flushed_bytes")) {
+    db.exec("ALTER TABLE uploads ADD COLUMN flushed_bytes INTEGER NOT NULL DEFAULT 0");
+  }
+  if (!uploadCols.has("next_part_index")) {
+    db.exec("ALTER TABLE uploads ADD COLUMN next_part_index INTEGER NOT NULL DEFAULT 0");
+  }
 
   const partCols = new Set(
     (

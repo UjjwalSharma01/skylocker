@@ -210,6 +210,7 @@ export async function deleteFile(fileId: number): Promise<void> {
 
 export type UploadStage =
   | "uploading"
+  | "flushing_part"
   | "hashing"
   | "uploading_main"
   | "copying_backup"
@@ -227,6 +228,10 @@ interface UploadStatusResponse {
 }
 
 const RESUME_KEY_PREFIX = "skylocker_upload_";
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 function fileResumeKey(file: File): string {
   return `${RESUME_KEY_PREFIX}${file.name}:${file.size}:${file.lastModified}`;
@@ -317,6 +322,29 @@ export async function uploadFileResumable(
   });
 
   // Phase A: Stream 4 MiB chunks from browser to server.
+  // If resuming during an active server buffer flush, wait for it to return to "uploading".
+  if (stage === "flushing_part") {
+    while (true) {
+      if (options.signal.aborted) {
+        throw new DOMException("Upload aborted", "AbortError");
+      }
+      await sleep(1000);
+      const poll = await requestJson<UploadStatusResponse>(
+        `/api/uploads/${encodeURIComponent(uploadId)}`,
+        { method: "GET", signal: options.signal },
+      );
+      if (poll.stage === "failed") {
+        localStorage.removeItem(resumeKey);
+        throw new Error(poll.errorMessage || "Upload failed. Please try again.");
+      }
+      if (poll.stage === "uploading") {
+        offset = poll.receivedBytes;
+        stage = "uploading";
+        break;
+      }
+    }
+  }
+
   if (stage === "uploading") {
     while (offset < file.size) {
       const end = Math.min(offset + chunkSize, file.size);
@@ -338,6 +366,7 @@ export async function uploadFileResumable(
       const data = (await response.json().catch(() => ({}))) as {
         error?: string;
         receivedBytes?: number;
+        stage?: UploadStage;
       };
 
       if (!response.ok) {
@@ -354,6 +383,38 @@ export async function uploadFileResumable(
         totalBytes: file.size,
         uploadId,
       });
+
+      // Invisible per-part server flush: wait quietly while the server pushes a full
+      // 1.9 GB buffer slice to Telegram and frees disk, then continue the same upload seamlessly.
+      if (data.stage === "flushing_part") {
+        stage = "flushing_part";
+        while (true) {
+          if (options.signal.aborted) {
+            throw new DOMException("Upload aborted", "AbortError");
+          }
+          await sleep(1000);
+          const poll = await requestJson<UploadStatusResponse>(
+            `/api/uploads/${encodeURIComponent(uploadId)}`,
+            { method: "GET", signal: options.signal },
+          );
+          if (poll.stage === "failed") {
+            localStorage.removeItem(resumeKey);
+            throw new Error(poll.errorMessage || "Upload failed. Please try again.");
+          }
+          if (poll.stage === "uploading") {
+            offset = poll.receivedBytes;
+            stage = "uploading";
+            break;
+          }
+          options.onProgress({
+            stage: "uploading",
+            uploadedBytes: offset,
+            tgUploadedBytes: poll.tgUploadedBytes,
+            totalBytes: file.size,
+            uploadId,
+          });
+        }
+      }
     }
 
     // Kick off async Telegram upload (returns 202 immediately).
