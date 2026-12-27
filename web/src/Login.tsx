@@ -108,7 +108,10 @@ export default function Login({
   const [tgMethod, setTgMethod] = useState<"phone" | "qr">("phone");
   const [qrUrl, setQrUrl] = useState<string | null>(null);
   const [qrBusy, setQrBusy] = useState(false);
+  const [qrElapsedSec, setQrElapsedSec] = useState(0);
+  const [qrSessionId, setQrSessionId] = useState(0);
   const qrAbortRef = useRef<AbortController | null>(null);
+  const QR_RETRY_DELAY_SEC = 45;
 
   // Telegram multi-step prompt state (stays inside the same card)
   const [promptKind, setPromptKind] = useState<PromptKind | null>(null);
@@ -198,6 +201,7 @@ export default function Login({
     qrAbortRef.current = null;
     setQrUrl(null);
     setQrBusy(false);
+    setQrElapsedSec(0);
   }
 
   useEffect(() => {
@@ -206,12 +210,27 @@ export default function Login({
     };
   }, []);
 
+  // Track how long the current QR attempt has been active (so auto-rotated QR codes
+  // do not reset the 45-second Retry countdown).
+  useEffect(() => {
+    if (tgMethod !== "qr" || qrSessionId === 0) {
+      setQrElapsedSec(0);
+      return;
+    }
+    setQrElapsedSec(0);
+    const id = window.setInterval(() => {
+      setQrElapsedSec((prev) => (prev < QR_RETRY_DELAY_SEC ? prev + 1 : prev));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [tgMethod, qrSessionId]);
+
   async function startQrLogin() {
     if (!hasBundledKeys) return;
     stopQr();
     setError(null);
     setQrBusy(true);
     setTgMethod("qr");
+    setQrSessionId((n) => n + 1);
     const controller = new AbortController();
     qrAbortRef.current = controller;
 
@@ -705,6 +724,26 @@ export default function Login({
                           Open Telegram on your phone &rarr; <strong>Settings &rarr; Devices &rarr; Link Desktop Device</strong>.
                         </p>
                       </div>
+                      {qrUrl ? (
+                        <div className="w-full rounded-[12px] border border-[var(--color-border-subtle)] bg-[var(--color-page)]/80 px-3.5 py-2.5 text-left space-y-2">
+                          <p className="text-[11px] leading-relaxed text-[var(--color-muted)]">
+                            Already scanned? Please wait about <strong className="text-[var(--color-ink)] font-medium">15 seconds</strong> for it to finish loading.
+                            {qrElapsedSec < QR_RETRY_DELAY_SEC
+                              ? ` If nothing happens, you can retry in ${QR_RETRY_DELAY_SEC - qrElapsedSec}s.`
+                              : " Taking too long? Tap Retry below to get a fresh code."}
+                          </p>
+                          <div className="h-1 w-full overflow-hidden rounded-full bg-[#222222]" aria-hidden="true">
+                            <div
+                              className={`h-full rounded-full transition-all duration-1000 ease-linear ${
+                                qrElapsedSec >= QR_RETRY_DELAY_SEC ? "bg-[#0A66F5]" : "bg-[#0A66F5]/65"
+                              }`}
+                              style={{
+                                width: `${Math.min(100, Math.round((qrElapsedSec / QR_RETRY_DELAY_SEC) * 100))}%`,
+                              }}
+                            />
+                          </div>
+                        </div>
+                      ) : null}
                       {error ? (
                         <div
                           key={errorKey}
@@ -715,13 +754,20 @@ export default function Login({
                         </div>
                       ) : null}
                       <div className="flex items-center gap-2 w-full">
-                        <button
-                          type="button"
-                          onClick={() => void startQrLogin()}
-                          className="flex-1 rounded-[12px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-3 py-2 text-xs font-medium text-[var(--color-ink)] hover:bg-[#222222] cursor-pointer"
-                        >
-                          Refresh QR
-                        </button>
+                        {(() => {
+                          const canRetry = Boolean(error) || !qrUrl || qrElapsedSec >= QR_RETRY_DELAY_SEC;
+                          const remaining = Math.max(0, QR_RETRY_DELAY_SEC - qrElapsedSec);
+                          return (
+                            <button
+                              type="button"
+                              disabled={qrBusy || !canRetry}
+                              onClick={() => void startQrLogin()}
+                              className="flex-1 rounded-[12px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-3 py-2 text-xs font-medium text-[var(--color-ink)] hover:bg-[#222222] disabled:opacity-45 disabled:hover:bg-[var(--color-page)] disabled:cursor-not-allowed cursor-pointer transition-colors"
+                            >
+                              {qrBusy ? "Generating..." : !qrUrl ? "Refresh QR" : canRetry ? "Retry" : `Retry (${remaining}s)`}
+                            </button>
+                          );
+                        })()}
                         <button
                           type="button"
                           onClick={() => {
