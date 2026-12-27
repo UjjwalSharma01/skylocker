@@ -230,6 +230,14 @@ export default function Drive({
       return false;
     }
   });
+  const [hideEncryptedFolders, setHideEncryptedFolders] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("skylocker_cloud_hide_enc_folders") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const hideEncNow = !encFoldersEnabled || hideEncryptedFolders;
   const [showCreateFolderModal, setShowCreateFolderModal] = useState(false);
   // Per-folder in-memory passphrases (never saved to disk/localStorage/server).
   const [unlockedFolderKeys, setUnlockedFolderKeys] = useState<Record<number, string>>({});
@@ -356,11 +364,25 @@ export default function Drive({
     visibleIdsRef.current = visibleFiles.map((f) => f.id);
   });
 
+  const visibleFolders = useMemo(
+    () => (hideEncNow ? folders.filter((f) => !f.encrypted) : folders),
+    [folders, hideEncNow],
+  );
+
+  const hiddenEncryptedFolderIds = useMemo(() => {
+    if (!hideEncNow) return new Set<number>();
+    return new Set(folders.filter((f) => f.encrypted).map((f) => f.id));
+  }, [folders, hideEncNow]);
+
   const visibleFiles = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
+    const base =
+      hiddenEncryptedFolderIds.size > 0
+        ? files.filter((f) => f.folderId === null || !hiddenEncryptedFolderIds.has(f.folderId))
+        : files;
     const filtered = q
-      ? files.filter((f) => f.name.toLowerCase().includes(q))
-      : files;
+      ? base.filter((f) => f.name.toLowerCase().includes(q))
+      : base;
     const sorted = [...filtered];
     if (sortMode === "oldest") {
       sorted.sort((a, b) => a.createdAt - b.createdAt);
@@ -372,7 +394,7 @@ export default function Drive({
       sorted.sort((a, b) => b.createdAt - a.createdAt);
     }
     return sorted;
-  }, [files, searchQuery, sortMode]);
+  }, [files, hiddenEncryptedFolderIds, searchQuery, sortMode]);
 
   async function startUploadFile(file: File, skipDuplicateCheck = false, skipBusyCheck = false) {
     if (!skipBusyCheck && upload) {
@@ -1757,7 +1779,7 @@ export default function Drive({
       if (file.folderId !== null) {
         moveTargets.push({ label: "All files", onClick: () => void handleMoveFile(file, "") });
       }
-      folders.forEach((folder) => {
+      visibleFolders.forEach((folder) => {
         if (folder.id !== file.folderId) {
           moveTargets.push({
             label: folder.name,
@@ -1890,12 +1912,12 @@ export default function Drive({
               </button>
             </div>
             <div className="space-y-0.5 text-sm">
-              {folders.length === 0 ? (
+              {visibleFolders.length === 0 ? (
                 <p className="px-2 py-1 text-xs text-[var(--color-muted)]/70">
                   No folders yet
                 </p>
               ) : (
-                folders.map((folder) => {
+                visibleFolders.map((folder) => {
                   const isDropTarget = dropTargetKey === `sidebar-${folder.id}`;
                   return (
                     <button
@@ -2185,7 +2207,7 @@ export default function Drive({
             >
               All files
             </button>
-            {folders.map((folder) => (
+            {visibleFolders.map((folder) => (
               <button
                 key={folder.id}
                 type="button"
@@ -2579,7 +2601,7 @@ export default function Drive({
           ) : null}
 
           {/* Pinned folder cards (only folders explicitly pinned appear here; sidebar holds all folders) */}
-          {selectedFolder === "all" && !searchQuery.trim() && folders.some((f) => f.pinned) ? (
+          {selectedFolder === "all" && !searchQuery.trim() && visibleFolders.some((f) => f.pinned) ? (
             <section className="space-y-2.5">
               <div className="flex items-center justify-between px-1">
                 <h2 className="text-xs font-medium uppercase tracking-wider text-[var(--color-muted)]">
@@ -2594,7 +2616,7 @@ export default function Drive({
                 </button>
               </div>
               <div className="grid gap-3 grid-cols-2 sm:grid-cols-3 lg:grid-cols-4">
-                {folders.filter((f) => f.pinned).map((folder) => {
+                {visibleFolders.filter((f) => f.pinned).map((folder) => {
                   const isDropTarget = dropTargetKey === `card-${folder.id}`;
                   return (
                     <button
@@ -3130,7 +3152,7 @@ export default function Drive({
               >
                 <option value="">Move to...</option>
                 <option value="__root__">All files</option>
-                {folders.map((folder) => (
+                {visibleFolders.map((folder) => (
                   <option key={folder.id} value={String(folder.id)}>
                     {folder.name}
                   </option>
@@ -3329,6 +3351,24 @@ export default function Drive({
                 else localStorage.removeItem("skylocker_cloud_enc_folders_enabled");
               } catch {
                 // ignore
+              }
+              if (!next) {
+                setUnlockedFolderKeys({});
+                if (activeFolder?.encrypted) setSelectedFolder("all");
+              }
+            },
+            hidden: hideEncryptedFolders,
+            onToggleHidden: (next) => {
+              setHideEncryptedFolders(next);
+              try {
+                if (next) localStorage.setItem("skylocker_cloud_hide_enc_folders", "1");
+                else localStorage.removeItem("skylocker_cloud_hide_enc_folders");
+              } catch {
+                // ignore
+              }
+              if (next) {
+                setUnlockedFolderKeys({});
+                if (activeFolder?.encrypted) setSelectedFolder("all");
               }
             },
             unlockedCount: Object.keys(unlockedFolderKeys).length,

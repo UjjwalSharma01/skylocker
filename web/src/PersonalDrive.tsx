@@ -170,6 +170,14 @@ export default function PersonalDrive({
       return false;
     }
   });
+  const [hideEncryptedFolders, setHideEncryptedFolders] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("skylocker_tg_hide_enc_folders") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const hideEncNow = !encFoldersEnabled || hideEncryptedFolders;
   const [showCreateFolderModal, setShowCreateFolderModal] = useState(false);
   // Independent per-folder in-memory passphrases (never saved to disk/localStorage).
   const [unlockedFolderKeys, setUnlockedFolderKeys] = useState<Record<string, string>>({});
@@ -556,10 +564,25 @@ export default function PersonalDrive({
     }
   }, [vaultPassphrase]);
 
+  const visibleFolders = useMemo(
+    () => (hideEncNow ? folders.filter((f) => !f.encVerify) : folders),
+    [folders, hideEncNow],
+  );
+
+  const hiddenEncryptedFolderIds = useMemo(() => {
+    if (!hideEncNow) return new Set<string>();
+    return new Set(folders.filter((f) => f.encVerify).map((f) => f.id));
+  }, [folders, hideEncNow]);
+
   const visibleFiles = useMemo(() => {
     const inFolder =
       selectedFolder === "all" || selectedFolder === "root"
-        ? files
+        ? hiddenEncryptedFolderIds.size > 0
+          ? files.filter((f) => {
+              const fid = fileFolderMap[f.id];
+              return !fid || !hiddenEncryptedFolderIds.has(fid);
+            })
+          : files
         : files.filter((f) => fileFolderMap[f.id] === selectedFolder);
     const q = searchQuery.trim().toLowerCase();
     const filtered = q ? inFolder.filter((f) => f.name.toLowerCase().includes(q)) : inFolder;
@@ -569,7 +592,7 @@ export default function PersonalDrive({
     else if (sortMode === "largest") sorted.sort((a, b) => b.size - a.size);
     else sorted.sort((a, b) => b.date - a.date);
     return sorted;
-  }, [files, fileFolderMap, selectedFolder, searchQuery, sortMode]);
+  }, [files, fileFolderMap, hiddenEncryptedFolderIds, selectedFolder, searchQuery, sortMode]);
 
   const previewableItems = useMemo(
     () =>
@@ -1704,7 +1727,7 @@ export default function PersonalDrive({
           disabled: busy,
         });
       }
-      for (const folder of folders) {
+      for (const folder of visibleFolders) {
         if (folder.id !== currentFolderId) {
           moveTargets.push({
             label: folder.name,
@@ -1829,12 +1852,12 @@ export default function PersonalDrive({
               </button>
             </div>
             <div className="space-y-0.5 text-sm">
-              {folders.length === 0 ? (
+              {visibleFolders.length === 0 ? (
                 <p className="px-2 py-1 text-xs text-[var(--color-muted)]/70">
                   No folders yet
                 </p>
               ) : (
-                folders.map((folder) => {
+                visibleFolders.map((folder) => {
                   const isDropTarget = dropTargetKey === `sidebar-${folder.id}`;
                   return (
                     <button
@@ -2079,7 +2102,7 @@ export default function PersonalDrive({
             >
               All files
             </button>
-            {folders.map((folder) => (
+            {visibleFolders.map((folder) => (
               <button
                 key={folder.id}
                 type="button"
@@ -2279,7 +2302,7 @@ export default function PersonalDrive({
           </section>
 
           {/* Pinned folder cards inside My Drive (sidebar handles all folders) */}
-          {selectedFolder === "all" && !searchQuery.trim() && folders.some((f) => f.pinned) ? (
+          {selectedFolder === "all" && !searchQuery.trim() && visibleFolders.some((f) => f.pinned) ? (
             <section className="space-y-2.5">
               <div className="flex items-center justify-between px-1">
                 <h2 className="text-xs font-medium uppercase tracking-wider text-[var(--color-muted)]">
@@ -2294,7 +2317,7 @@ export default function PersonalDrive({
                 </button>
               </div>
               <div className="grid gap-3 grid-cols-2 sm:grid-cols-3 lg:grid-cols-4">
-                {folders.filter((f) => f.pinned).map((folder) => {
+                {visibleFolders.filter((f) => f.pinned).map((folder) => {
                   const isDropTarget = dropTargetKey === `card-${folder.id}`;
                   return (
                     <button
@@ -2707,7 +2730,7 @@ export default function PersonalDrive({
           >
             <option value="">Move to...</option>
             <option value="__root__">All files</option>
-            {folders.map((folder) => (
+            {visibleFolders.map((folder) => (
               <option key={folder.id} value={folder.id}>
                 {folder.name}
               </option>
@@ -2871,6 +2894,24 @@ export default function PersonalDrive({
                 else localStorage.removeItem("skylocker_tg_enc_folders_enabled");
               } catch {
                 // ignore
+              }
+              if (!next) {
+                setUnlockedFolderKeys({});
+                if (activeFolder?.encVerify) setSelectedFolder("all");
+              }
+            },
+            hidden: hideEncryptedFolders,
+            onToggleHidden: (next) => {
+              setHideEncryptedFolders(next);
+              try {
+                if (next) localStorage.setItem("skylocker_tg_hide_enc_folders", "1");
+                else localStorage.removeItem("skylocker_tg_hide_enc_folders");
+              } catch {
+                // ignore
+              }
+              if (next) {
+                setUnlockedFolderKeys({});
+                if (activeFolder?.encVerify) setSelectedFolder("all");
               }
             },
             unlockedCount: Object.keys(unlockedFolderKeys).length,

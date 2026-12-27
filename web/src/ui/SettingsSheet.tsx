@@ -68,6 +68,8 @@ interface SettingsSheetProps {
   cloudEncryptedFolders?: {
     enabled: boolean;
     onToggle: (next: boolean) => void;
+    hidden: boolean;
+    onToggleHidden: (next: boolean) => void;
     unlockedCount: number;
     onLockAll: () => void;
   };
@@ -662,7 +664,7 @@ export function SettingsSheet({
                             Encrypted folders
                           </p>
                           <p className="text-[11px] text-[var(--color-muted)] leading-relaxed">
-                            Lets you lock new folders with their own passphrase and 12-word recovery kit. Each folder unlocks independently.
+                            Enables creating passphrase-locked folders with recovery kits. When off, existing encrypted folders are hidden.
                           </p>
                         </div>
                         <button
@@ -681,6 +683,33 @@ export function SettingsSheet({
                           />
                         </button>
                       </div>
+                      {cloudEncryptedFolders.enabled ? (
+                        <div className="flex items-start justify-between gap-3 pt-1">
+                          <div className="space-y-0.5 min-w-0">
+                            <p className="text-xs font-medium text-[var(--color-ink)]">
+                              Hide encrypted folders
+                            </p>
+                            <p className="text-[11px] text-[var(--color-muted)] leading-relaxed">
+                              Temporarily hides encrypted folders and their files from your Drive.
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={cloudEncryptedFolders.hidden}
+                            onClick={() => cloudEncryptedFolders.onToggleHidden(!cloudEncryptedFolders.hidden)}
+                            className={`shrink-0 relative inline-flex h-6 w-11 items-center rounded-full transition-colors cursor-pointer ${
+                              cloudEncryptedFolders.hidden ? "bg-[#0A66F5]" : "bg-[#2C2C2C]"
+                            }`}
+                          >
+                            <span
+                              className={`inline-block h-4 w-4 rounded-full bg-white shadow transition-transform ${
+                                cloudEncryptedFolders.hidden ? "translate-x-6" : "translate-x-1"
+                              }`}
+                            />
+                          </button>
+                        </div>
+                      ) : null}
                       {cloudEncryptedFolders.unlockedCount > 0 ? (
                         <button
                           type="button"
