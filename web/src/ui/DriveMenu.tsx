@@ -1,12 +1,146 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
+export type MenuIconName =
+  | "open"
+  | "preview"
+  | "download"
+  | "share"
+  | "telegram"
+  | "cloud"
+  | "rename"
+  | "folder"
+  | "all"
+  | "pin"
+  | "restore"
+  | "trash";
+
 export interface DriveMenuItem {
   label: string;
   onClick?: () => void;
   danger?: boolean;
   disabled?: boolean;
+  icon?: MenuIconName;
   children?: DriveMenuItem[];
+}
+
+function inferIcon(item: DriveMenuItem): MenuIconName | null {
+  if (item.icon) return item.icon;
+  const l = item.label.toLowerCase();
+  if (l === "open") return "open";
+  if (l === "preview") return "preview";
+  if (l === "download") return "download";
+  if (l.startsWith("share")) return "share";
+  if (l.includes("telegram")) return "telegram";
+  if (l.includes("skycloud") || l.includes("cloud")) return "cloud";
+  if (l === "rename") return "rename";
+  if (l === "move to") return "folder";
+  if (l === "all files") return "all";
+  if (l.includes("pin")) return "pin";
+  if (l === "restore") return "restore";
+  if (l.includes("trash") || l.includes("delete")) return "trash";
+  return null;
+}
+
+function MenuIcon({ name, className = "h-[15px] w-[15px] shrink-0" }: { name: MenuIconName; className?: string }) {
+  const props = {
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke: "currentColor",
+    strokeWidth: 1.75,
+    strokeLinecap: "round" as const,
+    strokeLinejoin: "round" as const,
+    className,
+    "aria-hidden": true as const,
+  };
+  switch (name) {
+    case "open":
+      return (
+        <svg {...props}>
+          <path d="M5 12h14" />
+          <path d="m13 6 6 6-6 6" />
+        </svg>
+      );
+    case "preview":
+      return (
+        <svg {...props}>
+          <path d="M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12s-3.5 6.5-9.5 6.5S2.5 12 2.5 12Z" />
+          <circle cx="12" cy="12" r="2.75" />
+        </svg>
+      );
+    case "download":
+      return (
+        <svg {...props}>
+          <path d="M12 4v11" />
+          <path d="m7.5 10.5 4.5 4.5 4.5-4.5" />
+          <path d="M5 19.5h14" />
+        </svg>
+      );
+    case "share":
+      return (
+        <svg {...props}>
+          <circle cx="9.5" cy="8.5" r="3.5" />
+          <path d="M3 19.5a6.5 6.5 0 0 1 13 0" />
+          <path d="M19 8v6M16 11h6" />
+        </svg>
+      );
+    case "telegram":
+      return (
+        <svg {...props}>
+          <path d="m21 4-3.2 15.2a1 1 0 0 1-1.6.6l-4.5-3.4-2.5 2.4a.6.6 0 0 1-1-.4v-3.5L17.5 7 6.8 13.7l-3.7-1.2a.7.7 0 0 1 0-1.3L20.1 3.3A.7.7 0 0 1 21 4Z" />
+        </svg>
+      );
+    case "cloud":
+      return (
+        <svg {...props}>
+          <path d="M7 18h10.5a4.5 4.5 0 0 0 .8-8.9A6 6 0 0 0 6.8 8.3 4 4 0 0 0 7 18Z" />
+          <path d="M12 10.5v5M9.8 12.7 12 10.5l2.2 2.2" />
+        </svg>
+      );
+    case "rename":
+      return (
+        <svg {...props}>
+          <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z" />
+          <path d="m14.5 5.5 3 3" />
+        </svg>
+      );
+    case "folder":
+      return (
+        <svg {...props}>
+          <path d="M3 7a2 2 0 0 1 2-2h4.2a2 2 0 0 1 1.4.6l1.4 1.4H19a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" />
+        </svg>
+      );
+    case "all":
+      return (
+        <svg {...props}>
+          <path d="M4 7.5 12 3l8 4.5-8 4.5L4 7.5Z" />
+          <path d="m4 12.5 8 4.5 8-4.5" />
+          <path d="m4 17 8 4.5 8-4.5" />
+        </svg>
+      );
+    case "pin":
+      return (
+        <svg {...props}>
+          <path d="M15 4 20 9l-3 1-3 3 .5 4.5-2-2L8 20l-1-1 4.5-4.5-2-2L14 13l3-3 1-3Z" />
+        </svg>
+      );
+    case "restore":
+      return (
+        <svg {...props}>
+          <path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1L3.5 8.5" />
+          <path d="M3.5 3.5v5h5" />
+        </svg>
+      );
+    case "trash":
+      return (
+        <svg {...props}>
+          <path d="M4 7h16" />
+          <path d="M9 7V4.5A1.5 1.5 0 0 1 10.5 3h3A1.5 1.5 0 0 1 15 4.5V7" />
+          <path d="M6.5 7 7.4 19a2 2 0 0 0 2 1.8h5.2a2 2 0 0 0 2-1.8L17.5 7" />
+          <path d="M10 11.5v5M14 11.5v5" />
+        </svg>
+      );
+  }
 }
 
 interface MenuItemsListProps {
@@ -16,7 +150,8 @@ interface MenuItemsListProps {
 }
 
 /**
- * Renders menu rows with optional nested hover submenus (e.g., "Move to ▸").
+ * Renders menu rows with crisp VoidBox-style line icons, danger dividers,
+ * and optional nested hover submenus (e.g., "Move to ▸").
  * Shared by both DriveMenu ("...") and ContextMenu (right-click).
  */
 export function MenuItemsList({ items, onCloseAll, registerSubmenuEl }: MenuItemsListProps) {
@@ -78,60 +213,74 @@ export function MenuItemsList({ items, onCloseAll, registerSubmenuEl }: MenuItem
       {items.map((item, idx) => {
         const hasChildren = Boolean(item.children && item.children.length > 0);
         const isOpen = openIdx === idx && hasChildren;
-        if (hasChildren) {
-          return (
-            <button
-              key={item.label}
-              ref={(el) => {
-                rowRefs.current[idx] = el;
-              }}
-              type="button"
-              role="menuitem"
-              aria-haspopup="menu"
-              aria-expanded={isOpen}
-              disabled={item.disabled}
-              onMouseEnter={() => {
-                cancelClose();
-                setOpenIdx(idx);
-              }}
-              onMouseLeave={scheduleClose}
-              onClick={(e) => {
-                e.stopPropagation();
-                cancelClose();
-                setOpenIdx((cur) => (cur === idx ? null : idx));
-              }}
-              className={`flex w-full items-center justify-between gap-4 rounded-[10px] px-3 py-2 text-left text-xs font-medium whitespace-nowrap transition-colors cursor-pointer disabled:opacity-40 ${
-                isOpen ? "bg-[#242424] text-[#F2F2F2]" : "text-[#F2F2F2]/90 hover:bg-[#242424]"
-              }`}
-            >
-              <span className="truncate">{item.label}</span>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-3.5 w-3.5 shrink-0 opacity-70" aria-hidden="true">
-                <path d="m9 18 6-6-6-6" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-            </button>
-          );
-        }
+        const icon = inferIcon(item);
+        const prev = idx > 0 ? items[idx - 1] : null;
+        const showDivider = Boolean(item.danger && prev && !prev.danger);
 
         return (
-          <button
-            key={item.label}
-            type="button"
-            role="menuitem"
-            disabled={item.disabled}
-            onMouseEnter={scheduleClose}
-            onClick={(e) => {
-              e.stopPropagation();
-              onCloseAll();
-              item.onClick?.();
-            }}
-            className={`block w-full truncate rounded-[10px] px-3 py-2 text-left text-xs font-medium whitespace-nowrap transition-colors cursor-pointer disabled:opacity-40 ${
-              item.danger
-                ? "text-[#FF5C5C] hover:bg-[#FF5C5C]/15"
-                : "text-[#F2F2F2]/90 hover:bg-[#242424]"
-            }`}
-          >
-            {item.label}
-          </button>
+          <div key={item.label}>
+            {showDivider ? (
+              <div className="my-1.5 mx-1.5 h-px bg-[var(--color-border-subtle)]" aria-hidden="true" />
+            ) : null}
+            {hasChildren ? (
+              <button
+                ref={(el) => {
+                  rowRefs.current[idx] = el;
+                }}
+                type="button"
+                role="menuitem"
+                aria-haspopup="menu"
+                aria-expanded={isOpen}
+                disabled={item.disabled}
+                onMouseEnter={() => {
+                  cancelClose();
+                  setOpenIdx(idx);
+                }}
+                onMouseLeave={scheduleClose}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  cancelClose();
+                  setOpenIdx((cur) => (cur === idx ? null : idx));
+                }}
+                className={`flex w-full items-center justify-between gap-4 rounded-[10px] px-3 py-2 text-left text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer disabled:opacity-40 ${
+                  isOpen ? "bg-[#242424] text-[#F2F2F2]" : "text-[#F2F2F2]/90 hover:bg-[#242424]"
+                }`}
+              >
+                <span className="inline-flex items-center gap-2.5 min-w-0">
+                  {icon ? <MenuIcon name={icon} className="h-[15px] w-[15px] shrink-0 opacity-85" /> : null}
+                  <span className="truncate">{item.label}</span>
+                </span>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-3.5 w-3.5 shrink-0 opacity-60" aria-hidden="true">
+                  <path d="m9 18 6-6-6-6" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              </button>
+            ) : (
+              <button
+                type="button"
+                role="menuitem"
+                disabled={item.disabled}
+                onMouseEnter={scheduleClose}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onCloseAll();
+                  item.onClick?.();
+                }}
+                className={`flex w-full items-center gap-2.5 rounded-[10px] px-3 py-2 text-left text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer disabled:opacity-40 ${
+                  item.danger
+                    ? "text-[#FF5C5C] hover:bg-[#FF5C5C]/15"
+                    : "text-[#F2F2F2]/90 hover:bg-[#242424]"
+                }`}
+              >
+                {icon ? (
+                  <MenuIcon
+                    name={icon}
+                    className={`h-[15px] w-[15px] shrink-0 ${item.danger ? "opacity-95" : "opacity-85"}`}
+                  />
+                ) : null}
+                <span className="truncate">{item.label}</span>
+              </button>
+            )}
+          </div>
         );
       })}
 
@@ -154,28 +303,32 @@ export function MenuItemsList({ items, onCloseAll, registerSubmenuEl }: MenuItem
                 e.preventDefault();
                 e.stopPropagation();
               }}
-              className="z-[60] w-max min-w-[168px] max-w-[240px] max-h-[min(320px,calc(100vh-16px))] overflow-y-auto rounded-[14px] border border-[var(--color-border-subtle)] bg-[#161616] p-1.5 shadow-2xl"
+              className="z-[60] w-max min-w-[176px] max-w-[240px] max-h-[min(320px,calc(100vh-16px))] overflow-y-auto rounded-[14px] border border-[var(--color-border-subtle)] bg-[#161616] p-1.5 shadow-2xl"
             >
-              {activeChildren.map((child) => (
-                <button
-                  key={child.label}
-                  type="button"
-                  role="menuitem"
-                  disabled={child.disabled}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onCloseAll();
-                    child.onClick?.();
-                  }}
-                  className={`block w-full truncate rounded-[10px] px-3 py-2 text-left text-xs font-medium whitespace-nowrap transition-colors cursor-pointer disabled:opacity-40 ${
-                    child.danger
-                      ? "text-[#FF5C5C] hover:bg-[#FF5C5C]/15"
-                      : "text-[#F2F2F2]/90 hover:bg-[#242424]"
-                  }`}
-                >
-                  {child.label}
-                </button>
-              ))}
+              {activeChildren.map((child) => {
+                const childIcon = inferIcon(child) ?? "folder";
+                return (
+                  <button
+                    key={child.label}
+                    type="button"
+                    role="menuitem"
+                    disabled={child.disabled}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onCloseAll();
+                      child.onClick?.();
+                    }}
+                    className={`flex w-full items-center gap-2.5 rounded-[10px] px-3 py-2 text-left text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer disabled:opacity-40 ${
+                      child.danger
+                        ? "text-[#FF5C5C] hover:bg-[#FF5C5C]/15"
+                        : "text-[#F2F2F2]/90 hover:bg-[#242424]"
+                    }`}
+                  >
+                    <MenuIcon name={childIcon} className="h-[14px] w-[14px] shrink-0 opacity-75" />
+                    <span className="truncate">{child.label}</span>
+                  </button>
+                );
+              })}
             </div>,
             document.body,
           )
@@ -203,7 +356,7 @@ export function DriveMenu({ items, label = "More actions" }: DriveMenuProps) {
   useLayoutEffect(() => {
     if (!open || !buttonRef.current) return;
     const rect = buttonRef.current.getBoundingClientRect();
-    const estimatedHeight = items.length * 36 + 16;
+    const estimatedHeight = items.length * 38 + 24;
     const spaceBelow = window.innerHeight - rect.bottom;
     const openUp = spaceBelow < estimatedHeight && rect.top > estimatedHeight;
     setCoords({
@@ -280,7 +433,7 @@ export function DriveMenu({ items, label = "More actions" }: DriveMenuProps) {
                 right: coords.right,
                 transform: coords.openUp ? "translateY(-100%)" : undefined,
               }}
-              className={`z-50 w-max min-w-[180px] max-w-[260px] rounded-[14px] border border-[var(--color-border-subtle)] bg-[#161616] p-1.5 shadow-2xl ${coords.openUp ? "" : "sl-slide-in"}`}
+              className={`z-50 w-max min-w-[196px] max-w-[260px] rounded-[14px] border border-[var(--color-border-subtle)] bg-[#161616] p-1.5 shadow-2xl ${coords.openUp ? "" : "sl-slide-in"}`}
             >
               <MenuItemsList
                 items={items}

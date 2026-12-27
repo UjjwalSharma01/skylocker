@@ -75,7 +75,7 @@ export function ContextMenu({ menu, onClose }: ContextMenuProps) {
         e.preventDefault();
         e.stopPropagation();
       }}
-      className="z-50 w-max min-w-[180px] max-w-[260px] rounded-[14px] border border-[var(--color-border-subtle)] bg-[#161616] p-1.5 shadow-2xl"
+      className="z-50 w-max min-w-[196px] max-w-[260px] rounded-[14px] border border-[var(--color-border-subtle)] bg-[#161616] p-1.5 shadow-2xl"
     >
       <MenuItemsList
         items={menu.items}
