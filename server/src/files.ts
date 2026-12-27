@@ -613,7 +613,7 @@ async function runTelegramSaveJob(
   }
 }
 
-function getSafePreviewMime(name: string, detectedMime: string | null): string | null {
+export function getSafePreviewMime(name: string, detectedMime: string | null): string | null {
   const mime = (detectedMime || "").toLowerCase();
   const safeDirect = new Set([
     "image/jpeg",

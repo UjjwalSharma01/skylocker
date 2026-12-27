@@ -12,6 +12,7 @@ import {
 } from "./auth.js";
 import { parseSingleRange, streamTelegramFile } from "./streamDownload.js";
 import { openFileId, sealFileId } from "./sealedIds.js";
+import { getSafePreviewMime } from "./files.js";
 
 const RESUME_GRANT_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours for resuming an allowed download
 const SHARE_AUTH_TTL_MS = 15 * 60 * 1000; // 15 minutes for unlocked password-protected shares
@@ -305,16 +306,16 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
     }
 
     const folderRow = db
-      .prepare("SELECT id, name FROM folders WHERE id = ? AND user_id = ?")
-      .get(folderId, user.id) as { id: number; name: string } | undefined;
+      .prepare("SELECT id, name, encrypted FROM folders WHERE id = ? AND user_id = ?")
+      .get(folderId, user.id) as { id: number; name: string; encrypted: number } | undefined;
     if (!folderRow) {
       res.status(404).json({ error: "Folder not found." });
       return;
     }
 
     const expiresHours = Number(req.body?.expiresHours ?? 24);
-    if (!Number.isFinite(expiresHours) || expiresHours <= 0 || expiresHours > 24 * 30) {
-      res.status(400).json({ error: "Expiry must be between 1 hour and 30 days." });
+    if (!Number.isFinite(expiresHours) || expiresHours <= 0 || expiresHours > 24 * 365) {
+      res.status(400).json({ error: "Expiry must be between 1 hour and 1 year." });
       return;
     }
 
@@ -326,6 +327,22 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
         return;
       }
       maxDownloads = parsed;
+    }
+
+    const rawLabel = typeof req.body?.label === "string" ? req.body.label : "";
+    const label = rawLabel.replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 80) || null;
+
+    const allowPreview = req.body?.allowPreview === undefined ? true : Boolean(req.body.allowPreview);
+    const isEncryptedFolder = Boolean(folderRow.encrypted);
+    const allowDownload = isEncryptedFolder
+      ? true
+      : req.body?.allowDownload === undefined
+        ? true
+        : Boolean(req.body.allowDownload);
+
+    if (!allowPreview && !allowDownload) {
+      res.status(400).json({ error: "Enable at least preview or downloads." });
+      return;
     }
 
     const rawPassword = typeof req.body?.password === "string" ? req.body.password : "";
@@ -341,9 +358,19 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
     const expiresAt = now + Math.round(expiresHours * 60 * 60 * 1000);
 
     db.prepare(
-      `INSERT INTO folder_shares (token_hash, folder_id, expires_at, max_downloads, download_count, revoked, password_hash, created_at)
-       VALUES (?, ?, ?, ?, 0, 0, ?, ?)`,
-    ).run(tokenHash, folderId, expiresAt, maxDownloads, passwordHash, now);
+      `INSERT INTO folder_shares (token_hash, folder_id, expires_at, max_downloads, download_count, revoked, password_hash, label, allow_preview, allow_download, created_at)
+       VALUES (?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?)`,
+    ).run(
+      tokenHash,
+      folderId,
+      expiresAt,
+      maxDownloads,
+      passwordHash,
+      label,
+      allowPreview ? 1 : 0,
+      allowDownload ? 1 : 0,
+      now,
+    );
 
     res.status(201).json({
       share: {
@@ -351,9 +378,13 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
         urlPath: `/s/${token}`,
         folderId,
         folderName: folderRow.name,
+        label,
         expiresAt,
         maxDownloads,
         hasPassword: Boolean(passwordHash),
+        allowPreview,
+        allowDownload,
+        encrypted: isEncryptedFolder,
       },
     });
   });
@@ -375,7 +406,9 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
     const rows = db
       .prepare(
         `SELECT token_hash AS tokenHash, expires_at AS expiresAt, max_downloads AS maxDownloads,
-                download_count AS downloadCount, revoked, password_hash AS passwordHash, created_at AS createdAt
+                download_count AS downloadCount, revoked, password_hash AS passwordHash,
+                label, allow_preview AS allowPreview, allow_download AS allowDownload,
+                created_at AS createdAt
          FROM folder_shares
          WHERE folder_id = ?
          ORDER BY created_at DESC`,
@@ -387,6 +420,9 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
       downloadCount: number;
       revoked: number;
       passwordHash: string | null;
+      label: string | null;
+      allowPreview: number;
+      allowDownload: number;
       createdAt: number;
     }>;
     const now = Date.now();
@@ -399,6 +435,9 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
         revoked: Boolean(r.revoked),
         expired: r.expiresAt <= now,
         hasPassword: Boolean(r.passwordHash),
+        label: r.label,
+        allowPreview: Boolean(r.allowPreview),
+        allowDownload: Boolean(r.allowDownload),
         createdAt: r.createdAt,
       })),
     });
@@ -513,7 +552,8 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
       const folderRow = db
         .prepare(
           `SELECT fs.folder_id, fs.expires_at, fs.max_downloads, fs.download_count, fs.revoked, fs.password_hash,
-                  fo.name
+                  fs.label, fs.allow_preview, fs.allow_download,
+                  fo.name, fo.encrypted, fo.enc_verify
            FROM folder_shares fs
            JOIN folders fo ON fo.id = fs.folder_id
            WHERE fs.token_hash = ?`,
@@ -526,7 +566,12 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
             download_count: number;
             revoked: number;
             password_hash: string | null;
+            label: string | null;
+            allow_preview: number;
+            allow_download: number;
             name: string;
+            encrypted: number;
+            enc_verify: string | null;
           }
         | undefined;
 
@@ -553,7 +598,7 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
 
       const fileRows = db
         .prepare(
-          `SELECT f.id, f.name, COALESCE(SUM(p.size), 0) AS size, f.mime_type AS mimeType
+          `SELECT f.id, f.name, COALESCE(SUM(p.size), 0) AS size, f.mime_type AS mimeType, f.client_encrypted AS clientEncrypted
            FROM files f
            JOIN parts p ON p.file_id = f.id
            WHERE f.folder_id = ? AND f.status = 'saved' AND f.share_blocked = 0
@@ -565,6 +610,7 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
         name: string;
         size: number;
         mimeType: string | null;
+        clientEncrypted: number;
       }>;
 
       res.json({
@@ -573,15 +619,21 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
         unlocked: true,
         folder: {
           name: folderRow.name,
+          label: folderRow.label,
           expiresAt: folderRow.expires_at,
           maxDownloads: folderRow.max_downloads,
           downloadCount: folderRow.download_count,
+          allowPreview: Boolean(folderRow.allow_preview),
+          allowDownload: Boolean(folderRow.allow_download),
+          encrypted: Boolean(folderRow.encrypted),
+          encVerify: folderRow.encrypted ? folderRow.enc_verify : null,
           items: fileRows.map((f) => ({
             // HMAC-sealed ID scoped to this exact share token — raw DB file_id is never leaked.
             id: sealFileId(config.sessionSecret, tokenHash, f.id),
             name: f.name,
             size: Number(f.size),
             mimeType: f.mimeType,
+            clientEncrypted: Boolean(f.clientEncrypted),
           })),
         },
       });
@@ -629,6 +681,131 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
     });
   });
 
+  // Preview a single non-E2EE item from a shared folder (does not count toward download limit).
+  router.get("/shares/:token/items/:sealedId/preview", shareAccessLimiter, async (req, res) => {
+    const token = String(req.params.token);
+    const sealedId = String(req.params.sealedId);
+    if (!token || token.length < 32) {
+      res.status(404).json({ error: "Share link not found." });
+      return;
+    }
+
+    const tokenHash = sha256Hex(token);
+    const openedFileId = openFileId(config.sessionSecret, tokenHash, sealedId);
+    if (openedFileId === null) {
+      res.status(404).json({ error: "Shared file not found." });
+      return;
+    }
+
+    const folderShare = db
+      .prepare(
+        `SELECT folder_id, expires_at, max_downloads, download_count, revoked, password_hash, allow_preview
+         FROM folder_shares
+         WHERE token_hash = ?`,
+      )
+      .get(tokenHash) as
+      | {
+          folder_id: number;
+          expires_at: number;
+          max_downloads: number | null;
+          download_count: number;
+          revoked: number;
+          password_hash: string | null;
+          allow_preview: number;
+        }
+      | undefined;
+
+    if (!folderShare || folderShare.revoked || folderShare.expires_at <= Date.now()) {
+      res.status(410).json({ error: "This share link is no longer active." });
+      return;
+    }
+    if (
+      folderShare.password_hash &&
+      !hasValidShareAuthCookie(req, config.sessionSecret, tokenHash)
+    ) {
+      res.status(403).json({ error: "Password required to preview files from this folder." });
+      return;
+    }
+    if (!folderShare.allow_preview) {
+      res.status(403).json({ error: "Preview is disabled for this shared folder." });
+      return;
+    }
+
+    const fileRow = db
+      .prepare(
+        `SELECT f.id, f.name, f.mime_type AS mimeType, f.encrypted, f.client_encrypted AS clientEncrypted, COALESCE(SUM(p.size), 0) AS size
+         FROM files f
+         JOIN parts p ON p.file_id = f.id
+         WHERE f.id = ? AND f.folder_id = ? AND f.status = 'saved' AND f.share_blocked = 0
+         GROUP BY f.id`,
+      )
+      .get(openedFileId, folderShare.folder_id) as
+      | {
+          id: number;
+          name: string;
+          mimeType: string | null;
+          encrypted: number;
+          clientEncrypted: number;
+          size: number;
+        }
+      | undefined;
+
+    if (!fileRow) {
+      res.status(404).json({ error: "Shared file not found." });
+      return;
+    }
+    if (fileRow.clientEncrypted) {
+      res.status(415).json({ error: "Decrypt this file in the browser to preview it." });
+      return;
+    }
+
+    const safeMime = getSafePreviewMime(fileRow.name, fileRow.mimeType);
+    if (!safeMime) {
+      res.status(415).json({ error: "Preview is not available for this file type." });
+      return;
+    }
+
+    const totalSize = Number(fileRow.size);
+    const parsedRange = parseSingleRange(req.headers.range, totalSize);
+    if (parsedRange === "invalid") {
+      res.setHeader("Content-Range", `bytes */${totalSize}`);
+      res.status(416).end();
+      return;
+    }
+
+    const parts = db
+      .prepare(
+        `SELECT "index", size, main_message_id, backup_message_id
+         FROM parts
+         WHERE file_id = ?
+         ORDER BY "index" ASC`,
+      )
+      .all(fileRow.id) as Array<{
+      index: number;
+      size: number;
+      main_message_id: number;
+      backup_message_id: number;
+    }>;
+    if (parts.length === 0) {
+      res.status(404).json({ error: "File data is missing." });
+      return;
+    }
+
+    await streamTelegramFile({
+      req,
+      res,
+      config,
+      fileName: fileRow.name,
+      totalSize,
+      parts,
+      parsedRange,
+      encrypted: Boolean(fileRow.encrypted),
+      inline: true,
+      contentType: safeMime,
+      cacheControl: "no-store",
+    });
+  });
+
   // Download a single item from a shared folder using its HMAC-sealed ID.
   router.get("/shares/:token/items/:sealedId/download", shareAccessLimiter, async (req, res) => {
     const token = String(req.params.token);
@@ -647,7 +824,7 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
 
     const folderShare = db
       .prepare(
-        `SELECT folder_id, expires_at, max_downloads, download_count, revoked, password_hash
+        `SELECT folder_id, expires_at, max_downloads, download_count, revoked, password_hash, allow_download, allow_preview
          FROM folder_shares
          WHERE token_hash = ?`,
       )
@@ -659,6 +836,8 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
           download_count: number;
           revoked: number;
           password_hash: string | null;
+          allow_download: number;
+          allow_preview: number;
         }
       | undefined;
 
@@ -676,18 +855,22 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
 
     const fileRow = db
       .prepare(
-        `SELECT f.id, f.name, f.encrypted, COALESCE(SUM(p.size), 0) AS size
+        `SELECT f.id, f.name, f.encrypted, f.client_encrypted AS clientEncrypted, COALESCE(SUM(p.size), 0) AS size
          FROM files f
          JOIN parts p ON p.file_id = f.id
          WHERE f.id = ? AND f.folder_id = ? AND f.status = 'saved' AND f.share_blocked = 0
          GROUP BY f.id`,
       )
       .get(openedFileId, folderShare.folder_id) as
-      | { id: number; name: string; encrypted: number; size: number }
+      | { id: number; name: string; encrypted: number; clientEncrypted: number; size: number }
       | undefined;
 
     if (!fileRow) {
       res.status(404).json({ error: "Shared file not found." });
+      return;
+    }
+    if (!folderShare.allow_download && !(fileRow.clientEncrypted && folderShare.allow_preview)) {
+      res.status(403).json({ error: "Downloads are disabled for this shared folder." });
       return;
     }
 

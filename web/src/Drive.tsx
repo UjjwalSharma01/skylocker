@@ -52,7 +52,7 @@ import { SettingsSheet } from "./ui/SettingsSheet.tsx";
 import { GitHubLink, GitHubSidebarLink } from "./ui/GitHubLink.tsx";
 import { WorkspaceMenu } from "./ui/WorkspaceMenu.tsx";
 import { ShortcutsModal } from "./ui/ShortcutsModal.tsx";
-import { QrCode } from "./ui/QrCode.tsx";
+import { ShareModal, type ShareTarget } from "./ui/ShareModal.tsx";
 import { ProgressiveImageThumb, VideoPosterThumb } from "./ui/MediaThumb.tsx";
 import { DEFAULT_FOLDER_NAMES, matchAutoFolderName } from "./ui/autoFolders.ts";
 import { ContextMenu, type ContextMenuState } from "./ui/ContextMenu.tsx";
@@ -201,12 +201,13 @@ export default function Drive({
   } | null>(null);
   const crossAbortRef = useRef<AbortController | null>(null);
 
-  const [shareTarget, setShareTarget] = useState<
-    { kind: "file"; item: FileItem } | { kind: "folder"; item: FolderItem } | null
-  >(null);
+  const [shareTarget, setShareTarget] = useState<ShareTarget | null>(null);
   const [shareExpiresHours, setShareExpiresHours] = useState("24");
   const [shareMaxDownloads, setShareMaxDownloads] = useState("");
   const [sharePassword, setSharePassword] = useState("");
+  const [shareLabel, setShareLabel] = useState("");
+  const [shareAllowPreview, setShareAllowPreview] = useState(true);
+  const [shareAllowDownload, setShareAllowDownload] = useState(true);
   const [createdShare, setCreatedShare] = useState<CreatedShare | null>(null);
   const [fileShares, setFileShares] = useState<ShareSummary[]>([]);
   const [shareBusy, setShareBusy] = useState(false);
@@ -1234,6 +1235,9 @@ export default function Drive({
     setShareTarget({ kind: "file", item: file });
     setCreatedShare(null);
     setSharePassword("");
+    setShareLabel("");
+    setShareAllowPreview(true);
+    setShareAllowDownload(true);
     setError(null);
     setShareBusy(true);
     try {
@@ -1250,6 +1254,9 @@ export default function Drive({
     setShareTarget({ kind: "folder", item: folder });
     setCreatedShare(null);
     setSharePassword("");
+    setShareLabel("");
+    setShareAllowPreview(true);
+    setShareAllowDownload(true);
     setError(null);
     setShareBusy(true);
     try {
@@ -1267,15 +1274,20 @@ export default function Drive({
     setShareBusy(true);
     setError(null);
     try {
-      const payload = {
+      const basePayload = {
         expiresHours: Number(shareExpiresHours) || 24,
         maxDownloads: shareMaxDownloads.trim() ? Number(shareMaxDownloads) : null,
         password: sharePassword || undefined,
       };
       const created =
         shareTarget.kind === "folder"
-          ? await createFolderShareLink(shareTarget.item.id, payload)
-          : await createShareLink(shareTarget.item.id, payload);
+          ? await createFolderShareLink(shareTarget.item.id, {
+              ...basePayload,
+              label: shareLabel.trim() || undefined,
+              allowPreview: shareAllowPreview,
+              allowDownload: shareTarget.item.encrypted ? true : shareAllowDownload,
+            })
+          : await createShareLink(shareTarget.item.id, basePayload);
       setCreatedShare(created);
       setSharePassword("");
       const list =
@@ -1831,10 +1843,8 @@ export default function Drive({
                 visibleFolders.map((folder) => {
                   const isDropTarget = dropTargetKey === `sidebar-${folder.id}`;
                   return (
-                    <button
+                    <div
                       key={folder.id}
-                      type="button"
-                      onClick={() => setSelectedFolder(folder.id)}
                       onContextMenu={(e) => {
                         e.preventDefault();
                         e.stopPropagation();
@@ -1849,7 +1859,7 @@ export default function Drive({
                         setDropTargetKey((k) => (k === `sidebar-${folder.id}` ? null : k))
                       }
                       onDrop={(e) => void handleFolderDrop(e, folder.id, folder.name)}
-                      className={`w-full flex items-center justify-between gap-2 rounded-[12px] px-3 py-2 text-left transition-all cursor-pointer ${
+                      className={`group w-full flex items-center justify-between gap-1 rounded-[12px] px-3 py-2 transition-all ${
                         isDropTarget
                           ? "bg-[#0A66F5]/25 text-[#F2F2F2] ring-2 ring-[#0A66F5]"
                           : selectedFolder === folder.id
@@ -1857,26 +1867,43 @@ export default function Drive({
                             : "text-[var(--color-muted)] hover:bg-[#202020] hover:text-[var(--color-ink)]"
                       }`}
                     >
-                      <span className="inline-flex items-center gap-1.5 min-w-0">
-                        {folder.pinned ? (
-                          <svg viewBox="0 0 24 24" fill="currentColor" className="h-3 w-3 shrink-0 text-[#6BA5FF]" aria-hidden="true">
-                            <path d="M16 3a1 1 0 0 1 .7.3l4 4a1 1 0 0 1-.4 1.65l-3.2.8-3.6 3.6.7 3.7a1 1 0 0 1-1.69.9L9.3 14.7 4.7 19.3a1 1 0 0 1-1.4-1.4l4.6-4.6-3.25-3.21a1 1 0 0 1 .9-1.69l3.7.7 3.6-3.6.8-3.2A1 1 0 0 1 16 3Z" />
-                          </svg>
-                        ) : null}
-                        {folder.encrypted ? (
-                          <svg
-                            viewBox="0 0 24 24"
-                            fill="currentColor"
-                            className={`h-3 w-3 shrink-0 ${unlockedFolderKeys[folder.id] ? "text-emerald-400" : "text-[#6BA5FF]"}`}
-                            aria-hidden="true"
-                          >
-                            <path d="M12 2a5 5 0 0 0-5 5v3H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-1V7a5 5 0 0 0-5-5Zm-3 8V7a3 3 0 1 1 6 0v3H9Z" />
-                          </svg>
-                        ) : null}
-                        <span className="truncate">{folder.name}</span>
-                      </span>
-                      <span className="text-xs opacity-60 tabular-nums">{folder.fileCount}</span>
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedFolder(folder.id)}
+                        className="flex-1 flex items-center justify-between gap-2 min-w-0 text-left cursor-pointer"
+                      >
+                        <span className="inline-flex items-center gap-1.5 min-w-0">
+                          {folder.pinned ? (
+                            <svg viewBox="0 0 24 24" fill="currentColor" className="h-3 w-3 shrink-0 text-[#6BA5FF]" aria-hidden="true">
+                              <path d="M16 3a1 1 0 0 1 .7.3l4 4a1 1 0 0 1-.4 1.65l-3.2.8-3.6 3.6.7 3.7a1 1 0 0 1-1.69.9L9.3 14.7 4.7 19.3a1 1 0 0 1-1.4-1.4l4.6-4.6-3.25-3.21a1 1 0 0 1 .9-1.69l3.7.7 3.6-3.6.8-3.2A1 1 0 0 1 16 3Z" />
+                            </svg>
+                          ) : null}
+                          {folder.encrypted ? (
+                            <svg
+                              viewBox="0 0 24 24"
+                              fill="currentColor"
+                              className={`h-3 w-3 shrink-0 ${unlockedFolderKeys[folder.id] ? "text-emerald-400" : "text-[#6BA5FF]"}`}
+                              aria-hidden="true"
+                            >
+                              <path d="M12 2a5 5 0 0 0-5 5v3H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-1V7a5 5 0 0 0-5-5Zm-3 8V7a3 3 0 1 1 6 0v3H9Z" />
+                            </svg>
+                          ) : null}
+                          <span className="truncate">{folder.name}</span>
+                        </span>
+                        <span className="text-xs opacity-60 tabular-nums group-hover:hidden">
+                          {folder.fileCount}
+                        </span>
+                      </button>
+                      <div
+                        className="hidden group-hover:flex shrink-0"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <DriveMenu
+                          label={`Actions for ${folder.name}`}
+                          items={buildFolderMenuItems(folder)}
+                        />
+                      </div>
+                    </div>
                   );
                 })
               )}
@@ -2362,153 +2389,6 @@ export default function Drive({
                 ×
               </button>
             </div>
-          ) : null}
-
-          {/* Share panel */}
-          {shareTarget ? (
-            <section className="rounded-[20px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] p-5 space-y-4 sl-slide-in">
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <h2 className="font-display font-semibold text-base text-[var(--color-ink)]">
-                    Share {shareTarget.kind === "folder" ? "folder " : ""}&ldquo;{shareTarget.item.name}&rdquo;
-                  </h2>
-                  <p className="text-xs text-[var(--color-muted)]">
-                    {shareTarget.kind === "folder"
-                      ? "Anyone with this link can download files inside this folder using sealed links until it expires, hits its limit, or is revoked."
-                      : "Anyone with this link can download until it expires, hits its limit, is revoked, or is reported."}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setShareTarget(null)}
-                  className="rounded-[10px] border border-[var(--color-border-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--color-muted)] hover:text-[var(--color-ink)] cursor-pointer"
-                >
-                  Close
-                </button>
-              </div>
-
-              <div className="flex flex-wrap items-end gap-3">
-                <div className="space-y-1">
-                  <label htmlFor="share-expiry" className="block text-xs font-medium text-[var(--color-muted)]">
-                    Expires in (hours)
-                  </label>
-                  <input
-                    id="share-expiry"
-                    type="number"
-                    min={1}
-                    max={720}
-                    value={shareExpiresHours}
-                    onChange={(e) => setShareExpiresHours(e.target.value)}
-                    className="w-24 rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-3 py-1.5 text-sm text-[var(--color-ink)]"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label htmlFor="share-limit" className="block text-xs font-medium text-[var(--color-muted)]">
-                    Max downloads
-                  </label>
-                  <input
-                    id="share-limit"
-                    type="number"
-                    min={1}
-                    placeholder="No limit"
-                    value={shareMaxDownloads}
-                    onChange={(e) => setShareMaxDownloads(e.target.value)}
-                    className="w-28 rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-3 py-1.5 text-sm text-[var(--color-ink)]"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label htmlFor="share-password" className="block text-xs font-medium text-[var(--color-muted)]">
-                    Password (optional)
-                  </label>
-                  <input
-                    id="share-password"
-                    type="password"
-                    autoComplete="new-password"
-                    placeholder="None"
-                    value={sharePassword}
-                    onChange={(e) => setSharePassword(e.target.value)}
-                    className="w-40 rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-3 py-1.5 text-sm text-[var(--color-ink)]"
-                  />
-                </div>
-                <button
-                  type="button"
-                  disabled={shareBusy}
-                  onClick={() => void handleCreateShare()}
-                  className="rounded-[10px] bg-[#0A66F5] px-4 py-2 text-xs font-medium text-[#F2F2F2] hover:bg-[#0A66F5]/90 disabled:opacity-50 cursor-pointer"
-                >
-                  Create link
-                </button>
-              </div>
-
-              {createdShare ? (
-                <div className="rounded-[14px] border border-emerald-500/30 bg-emerald-500/10 p-3.5 space-y-3">
-                  <p className="text-xs font-medium text-emerald-300">
-                    New share link{createdShare.hasPassword ? " (password protected)" : ""} — copy or scan on your phone:
-                  </p>
-                  <div className="flex flex-col sm:flex-row items-center gap-3">
-                    <div className="shrink-0">
-                      <QrCode
-                        value={`${window.location.origin}${createdShare.urlPath}`}
-                        size={132}
-                        label="Share link QR code"
-                      />
-                    </div>
-                    <div className="flex-1 w-full space-y-2">
-                      <input
-                        type="text"
-                        readOnly
-                        value={`${window.location.origin}${createdShare.urlPath}`}
-                        className="w-full rounded-[10px] border border-emerald-500/30 bg-[#0B0B0B] px-3 py-1.5 text-xs font-mono text-[#F2F2F2]"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          void navigator.clipboard.writeText(
-                            `${window.location.origin}${createdShare.urlPath}`,
-                          );
-                          setNotice("Share link copied to clipboard.");
-                        }}
-                        className="rounded-[10px] bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-[#0B0B0B] hover:bg-emerald-400 cursor-pointer"
-                      >
-                        Copy link
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              ) : null}
-
-              {fileShares.length > 0 ? (
-                <div className="space-y-1.5 pt-3 border-t border-[var(--color-border-subtle)]">
-                  <p className="text-xs font-medium text-[var(--color-muted)]">Existing links</p>
-                  <ul className="divide-y divide-[var(--color-border-subtle)] text-xs">
-                    {fileShares.map((s) => (
-                      <li key={s.id} className="py-2 flex items-center justify-between gap-3">
-                        <span className="text-[var(--color-muted)]">
-                          <code className="font-mono text-[var(--color-ink)]">{s.id.slice(0, 8)}...</code>
-                          {s.hasPassword ? " · Password" : ""} · {s.downloadCount}
-                          {s.maxDownloads !== null ? ` / ${s.maxDownloads}` : ""} downloads ·{" "}
-                          {s.revoked
-                            ? "Revoked"
-                            : s.expired
-                              ? "Expired"
-                              : `Expires ${new Date(s.expiresAt).toLocaleString()}`}
-                        </span>
-                        {!s.revoked && !s.expired ? (
-                          <button
-                            type="button"
-                            disabled={shareBusy}
-                            onClick={() => void handleRevokeShare(s.id)}
-                            className="rounded-lg border border-[#FF5C5C]/30 px-2.5 py-1 text-[#FF8A8A] hover:bg-[#FF5C5C]/15 cursor-pointer"
-                          >
-                            Revoke
-                          </button>
-                        ) : null}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ) : null}
-            </section>
           ) : null}
 
           {/* Pinned folder cards (only folders explicitly pinned appear here; sidebar holds all folders) */}
@@ -3337,6 +3217,33 @@ export default function Drive({
       ) : null}
 
       {modal ? <PromptModal state={modal} onClose={() => setModal(null)} /> : null}
+      {shareTarget ? (
+        <ShareModal
+          target={shareTarget}
+          expiresHours={shareExpiresHours}
+          onExpiresHoursChange={setShareExpiresHours}
+          maxDownloads={shareMaxDownloads}
+          onMaxDownloadsChange={setShareMaxDownloads}
+          password={sharePassword}
+          onPasswordChange={setSharePassword}
+          label={shareLabel}
+          onLabelChange={setShareLabel}
+          allowPreview={shareAllowPreview}
+          onAllowPreviewChange={setShareAllowPreview}
+          allowDownload={shareAllowDownload}
+          onAllowDownloadChange={setShareAllowDownload}
+          createdShare={createdShare}
+          shares={fileShares}
+          busy={shareBusy}
+          onCreate={() => void handleCreateShare()}
+          onRevoke={(prefix) => void handleRevokeShare(prefix)}
+          onCopy={(url) => {
+            void navigator.clipboard.writeText(url);
+            setNotice("Share link copied to clipboard.");
+          }}
+          onClose={() => setShareTarget(null)}
+        />
+      ) : null}
       {showCreateFolderModal ? (
         <CreateFolderModal
           existingNames={folders.map((f) => f.name)}

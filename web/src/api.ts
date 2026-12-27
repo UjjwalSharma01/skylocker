@@ -709,9 +709,13 @@ export interface CreatedShare {
   fileName?: string;
   folderId?: number;
   folderName?: string;
+  label?: string | null;
   expiresAt: number;
   maxDownloads: number | null;
   hasPassword?: boolean;
+  allowPreview?: boolean;
+  allowDownload?: boolean;
+  encrypted?: boolean;
 }
 
 export interface ShareSummary {
@@ -722,6 +726,9 @@ export interface ShareSummary {
   revoked: boolean;
   expired: boolean;
   hasPassword?: boolean;
+  label?: string | null;
+  allowPreview?: boolean;
+  allowDownload?: boolean;
   createdAt: number;
 }
 
@@ -752,7 +759,14 @@ export async function revokeShareLink(fileId: number, prefix: string): Promise<v
 
 export async function createFolderShareLink(
   folderId: number,
-  input: { expiresHours: number; maxDownloads: number | null; password?: string },
+  input: {
+    expiresHours: number;
+    maxDownloads: number | null;
+    password?: string;
+    label?: string;
+    allowPreview?: boolean;
+    allowDownload?: boolean;
+  },
 ): Promise<CreatedShare> {
   const data = await requestJson<{ share: CreatedShare }>(`/api/folders/${folderId}/shares`, {
     method: "POST",
@@ -789,13 +803,19 @@ export interface PublicFolderItem {
   name: string;
   size: number;
   mimeType?: string | null;
+  clientEncrypted?: boolean;
 }
 
 export interface PublicFolderInfo {
   name: string;
+  label?: string | null;
   expiresAt: number;
   maxDownloads: number | null;
   downloadCount: number;
+  allowPreview?: boolean;
+  allowDownload?: boolean;
+  encrypted?: boolean;
+  encVerify?: string | null;
   items: PublicFolderItem[];
 }
 

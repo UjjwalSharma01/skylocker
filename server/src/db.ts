@@ -83,6 +83,9 @@ export function openDatabase(dataDir: string): DatabaseSync {
       download_count INTEGER NOT NULL DEFAULT 0,
       revoked INTEGER NOT NULL DEFAULT 0,
       password_hash TEXT,
+      label TEXT,
+      allow_preview INTEGER NOT NULL DEFAULT 1,
+      allow_download INTEGER NOT NULL DEFAULT 1,
       created_at INTEGER NOT NULL
     );
 
@@ -223,6 +226,21 @@ export function openDatabase(dataDir: string): DatabaseSync {
   }
   if (!folderCols.has("enc_verify")) {
     db.exec("ALTER TABLE folders ADD COLUMN enc_verify TEXT");
+  }
+
+  const folderShareCols = new Set(
+    (
+      db.prepare("PRAGMA table_info(folder_shares)").all() as Array<{ name: string }>
+    ).map((col) => col.name),
+  );
+  if (!folderShareCols.has("label")) {
+    db.exec("ALTER TABLE folder_shares ADD COLUMN label TEXT");
+  }
+  if (!folderShareCols.has("allow_preview")) {
+    db.exec("ALTER TABLE folder_shares ADD COLUMN allow_preview INTEGER NOT NULL DEFAULT 1");
+  }
+  if (!folderShareCols.has("allow_download")) {
+    db.exec("ALTER TABLE folder_shares ADD COLUMN allow_download INTEGER NOT NULL DEFAULT 1");
   }
 
   return db;
