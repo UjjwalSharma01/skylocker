@@ -16,8 +16,33 @@ import { getSafePreviewMime } from "./files.js";
 
 const RESUME_GRANT_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours for resuming an allowed download
 const SHARE_AUTH_TTL_MS = 15 * 60 * 1000; // 15 minutes for unlocked password-protected shares
+// Sentinel timestamp representing "Never expires" while keeping expires_at INTEGER NOT NULL.
+export const NEVER_EXPIRES_AT = 253402300799000; // 9999-12-31T23:59:59Z
 // Unique reporter threshold before a file's share links are auto-disabled (never exposed to users).
 const REPORT_DISABLE_THRESHOLD = 5;
+
+function resolveShareExpiry(
+  body: Record<string, unknown> | undefined,
+  now: number,
+): { ok: true; expiresAt: number; neverExpires: boolean } | { ok: false; error: string } {
+  if (body?.never === true) {
+    return { ok: true, expiresAt: NEVER_EXPIRES_AT, neverExpires: true };
+  }
+  if (body?.expiresAt !== undefined && body?.expiresAt !== null && body?.expiresAt !== "") {
+    const ts = Number(body.expiresAt);
+    if (!Number.isFinite(ts) || ts <= now + 60_000) {
+      return { ok: false, error: "Expiry date must be at least 1 minute in the future." };
+    }
+    const clamped = Math.min(Math.round(ts), NEVER_EXPIRES_AT);
+    return { ok: true, expiresAt: clamped, neverExpires: clamped >= NEVER_EXPIRES_AT };
+  }
+  const expiresHours = Number(body?.expiresHours ?? 24);
+  if (!Number.isFinite(expiresHours) || expiresHours <= 0 || expiresHours > 24 * 365 * 10) {
+    return { ok: false, error: "Expiry must be between 1 hour and 10 years, or choose Never." };
+  }
+  const expiresAt = now + Math.round(expiresHours * 60 * 60 * 1000);
+  return { ok: true, expiresAt, neverExpires: false };
+}
 
 function shareAuthCookieName(tokenHash: string): string {
   return `sl_sa_${tokenHash.slice(0, 12)}`;
@@ -179,9 +204,10 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
       return;
     }
 
-    const expiresHours = Number(req.body?.expiresHours ?? 24);
-    if (!Number.isFinite(expiresHours) || expiresHours <= 0 || expiresHours > 24 * 30) {
-      res.status(400).json({ error: "Expiry must be between 1 hour and 30 days." });
+    const now = Date.now();
+    const expiry = resolveShareExpiry(req.body as Record<string, unknown> | undefined, now);
+    if (!expiry.ok) {
+      res.status(400).json({ error: expiry.error });
       return;
     }
 
@@ -204,8 +230,7 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
 
     const token = crypto.randomBytes(32).toString("base64url");
     const tokenHash = sha256Hex(token);
-    const now = Date.now();
-    const expiresAt = now + Math.round(expiresHours * 60 * 60 * 1000);
+    const expiresAt = expiry.expiresAt;
 
     db.prepare(
       `INSERT INTO shares (token_hash, file_id, expires_at, max_downloads, download_count, revoked, password_hash, created_at)
@@ -219,6 +244,7 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
         fileId,
         fileName: fileRow.name,
         expiresAt,
+        neverExpires: expiry.neverExpires,
         maxDownloads,
         hasPassword: Boolean(passwordHash),
       },
@@ -264,6 +290,7 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
       shares: rows.map((r) => ({
         id: r.tokenHash.slice(0, 16),
         expiresAt: r.expiresAt,
+        neverExpires: r.expiresAt >= NEVER_EXPIRES_AT,
         maxDownloads: r.maxDownloads,
         downloadCount: r.downloadCount,
         revoked: Boolean(r.revoked),
@@ -313,9 +340,10 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
       return;
     }
 
-    const expiresHours = Number(req.body?.expiresHours ?? 24);
-    if (!Number.isFinite(expiresHours) || expiresHours <= 0 || expiresHours > 24 * 365) {
-      res.status(400).json({ error: "Expiry must be between 1 hour and 1 year." });
+    const now = Date.now();
+    const expiry = resolveShareExpiry(req.body as Record<string, unknown> | undefined, now);
+    if (!expiry.ok) {
+      res.status(400).json({ error: expiry.error });
       return;
     }
 
@@ -354,8 +382,7 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
 
     const token = crypto.randomBytes(32).toString("base64url");
     const tokenHash = sha256Hex(token);
-    const now = Date.now();
-    const expiresAt = now + Math.round(expiresHours * 60 * 60 * 1000);
+    const expiresAt = expiry.expiresAt;
 
     db.prepare(
       `INSERT INTO folder_shares (token_hash, folder_id, expires_at, max_downloads, download_count, revoked, password_hash, label, allow_preview, allow_download, created_at)
@@ -380,6 +407,7 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
         folderName: folderRow.name,
         label,
         expiresAt,
+        neverExpires: expiry.neverExpires,
         maxDownloads,
         hasPassword: Boolean(passwordHash),
         allowPreview,
@@ -430,6 +458,7 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
       shares: rows.map((r) => ({
         id: r.tokenHash.slice(0, 16),
         expiresAt: r.expiresAt,
+        neverExpires: r.expiresAt >= NEVER_EXPIRES_AT,
         maxDownloads: r.maxDownloads,
         downloadCount: r.downloadCount,
         revoked: Boolean(r.revoked),
@@ -621,6 +650,7 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
           name: folderRow.name,
           label: folderRow.label,
           expiresAt: folderRow.expires_at,
+          neverExpires: folderRow.expires_at >= NEVER_EXPIRES_AT,
           maxDownloads: folderRow.max_downloads,
           downloadCount: folderRow.download_count,
           allowPreview: Boolean(folderRow.allow_preview),
@@ -674,6 +704,7 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
         name: row.name,
         size: Number(row.size),
         expiresAt: row.expires_at,
+        neverExpires: row.expires_at >= NEVER_EXPIRES_AT,
         maxDownloads: row.max_downloads,
         downloadCount: row.download_count,
         clientEncrypted: Boolean(row.clientEncrypted),

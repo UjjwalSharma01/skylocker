@@ -1,15 +1,43 @@
-import { useEffect, useState } from "react";
-import type { CreatedShare, FileItem, FolderItem, ShareSummary } from "../api.ts";
+import { useEffect, useMemo, useState } from "react";
+import type {
+  CreatedShare,
+  FileItem,
+  FolderItem,
+  ShareExpiryPayload,
+  ShareSummary,
+} from "../api.ts";
 import { QrCode } from "./QrCode.tsx";
 
 export type ShareTarget =
   | { kind: "file"; item: FileItem }
   | { kind: "folder"; item: FolderItem };
 
+export const NEVER_EXPIRES_AT = 253402300799000;
+
+type ExpiryMode = "hours" | "days" | "date" | "never";
+
+const HOUR_PRESETS = ["1", "6", "12", "24"] as const;
+const DAY_PRESETS = ["1", "3", "7", "14", "30"] as const;
+
+function toLocalDateTimeInput(ts: number): string {
+  const d = new Date(ts);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function formatExpiryLabel(ts: number, neverExpires?: boolean): string {
+  if (neverExpires || ts >= NEVER_EXPIRES_AT) return "Never expires";
+  return `Expires ${new Date(ts).toLocaleString([], {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  })}`;
+}
+
 interface ShareModalProps {
   target: ShareTarget;
-  expiresHours: string;
-  onExpiresHoursChange: (value: string) => void;
   maxDownloads: string;
   onMaxDownloadsChange: (value: string) => void;
   password: string;
@@ -23,32 +51,14 @@ interface ShareModalProps {
   createdShare: CreatedShare | null;
   shares: ShareSummary[];
   busy: boolean;
-  onCreate: () => void;
+  onCreate: (expiry: ShareExpiryPayload) => void;
   onRevoke: (prefix: string) => void;
   onCopy: (url: string) => void;
   onClose: () => void;
 }
 
-const EXPIRY_PRESETS = [
-  { label: "1h", hours: "1" },
-  { label: "24h", hours: "24" },
-  { label: "7d", hours: "168" },
-  { label: "30d", hours: "720" },
-  { label: "1y", hours: "8760" },
-] as const;
-
-function formatExpiryShort(hoursStr: string): string {
-  const h = Number(hoursStr);
-  if (!Number.isFinite(h) || h <= 0) return "";
-  if (h % 8760 === 0) return `${h / 8760}y`;
-  if (h % 24 === 0) return `${h / 24}d`;
-  return `${h}h`;
-}
-
 export function ShareModal({
   target,
-  expiresHours,
-  onExpiresHoursChange,
   maxDownloads,
   onMaxDownloadsChange,
   password,
@@ -70,6 +80,13 @@ export function ShareModal({
   const [copied, setCopied] = useState(false);
   const [showPass, setShowPass] = useState(false);
 
+  const [expiryMode, setExpiryMode] = useState<ExpiryMode>("hours");
+  const [hoursValue, setHoursValue] = useState("24");
+  const [daysValue, setDaysValue] = useState("7");
+  const [dateValue, setDateValue] = useState(() =>
+    toLocalDateTimeInput(Date.now() + 7 * 24 * 60 * 60 * 1000),
+  );
+
   const isFolder = target.kind === "folder";
   const isEncryptedFolder = isFolder && Boolean(target.item.encrypted);
 
@@ -85,6 +102,35 @@ export function ShareModal({
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
+  const expiryPreview = useMemo(() => {
+    if (expiryMode === "never") return { text: "Never expires", valid: true };
+    if (expiryMode === "hours") {
+      const h = Number(hoursValue);
+      if (!Number.isFinite(h) || h < 1 || h > 87600) {
+        return { text: "Enter 1+ hours", valid: false };
+      }
+      return {
+        text: formatExpiryLabel(Date.now() + h * 60 * 60 * 1000),
+        valid: true,
+      };
+    }
+    if (expiryMode === "days") {
+      const d = Number(daysValue);
+      if (!Number.isFinite(d) || d < 1 || d > 3650) {
+        return { text: "Enter 1+ days", valid: false };
+      }
+      return {
+        text: formatExpiryLabel(Date.now() + d * 24 * 60 * 60 * 1000),
+        valid: true,
+      };
+    }
+    const ts = dateValue ? new Date(dateValue).getTime() : NaN;
+    if (!Number.isFinite(ts) || ts <= Date.now() + 60_000) {
+      return { text: "Pick a future date", valid: false };
+    }
+    return { text: formatExpiryLabel(ts), valid: true };
+  }, [expiryMode, hoursValue, daysValue, dateValue]);
+
   const fullUrl = createdShare ? `${window.location.origin}${createdShare.urlPath}` : "";
 
   function handleCopy() {
@@ -92,6 +138,19 @@ export function ShareModal({
     onCopy(fullUrl);
     setCopied(true);
     window.setTimeout(() => setCopied(false), 1800);
+  }
+
+  function handleSubmit() {
+    if (!expiryPreview.valid) return;
+    if (expiryMode === "never") {
+      onCreate({ never: true });
+    } else if (expiryMode === "hours") {
+      onCreate({ expiresHours: Number(hoursValue) });
+    } else if (expiryMode === "days") {
+      onCreate({ expiresHours: Number(daysValue) * 24 });
+    } else {
+      onCreate({ expiresAt: new Date(dateValue).getTime() });
+    }
   }
 
   return (
@@ -104,7 +163,7 @@ export function ShareModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-[20px] border border-[#262626] bg-[#141414] shadow-2xl"
+        className="w-full max-w-[500px] max-h-[90vh] overflow-y-auto rounded-[20px] border border-[#262626] bg-[#141414] shadow-2xl"
       >
         <div className="h-[2px] w-full bg-[#0A66F5]" aria-hidden="true" />
 
@@ -125,17 +184,17 @@ export function ShareModal({
                   </span>
                 ) : null}
               </div>
-              <p className="text-xs text-[#9A9A9A]">
+              <p className="text-xs text-[#8F8F8F]">
                 {isFolder
-                  ? "Only files inside this folder are shared. Customize access below."
-                  : "Anyone with this link can download until it expires, hits its limit, or is revoked."}
+                  ? "Only files inside this folder are shared."
+                  : "Anyone with this link can download until it expires or is revoked."}
               </p>
             </div>
             <button
               type="button"
               onClick={onClose}
               aria-label="Close share dialog"
-              className="shrink-0 rounded-[10px] border border-[#2A2A2A] px-2.5 py-1 text-xs font-medium text-[#9A9A9A] hover:text-[#F2F2F2] hover:bg-[#1E1E1E] cursor-pointer"
+              className="shrink-0 rounded-[10px] border border-[#2A2A2A] px-2.5 py-1 text-xs font-medium text-[#9A9A9A] hover:text-[#F2F2F2] hover:bg-[#1E1E1E] cursor-pointer transition-colors"
             >
               Close
             </button>
@@ -155,7 +214,7 @@ export function ShareModal({
                   htmlFor="share-label"
                   className="block text-xs font-medium text-[#D4D4D4]"
                 >
-                  Custom title <span className="text-[#7A7A7A] font-normal">(optional)</span>
+                  Custom title <span className="text-[#707070] font-normal">(optional)</span>
                 </label>
                 <input
                   id="share-label"
@@ -164,58 +223,132 @@ export function ShareModal({
                   value={label}
                   onChange={(e) => onLabelChange(e.target.value)}
                   placeholder={target.item.name}
-                  className="w-full rounded-[12px] border border-[#2A2A2A] bg-[#0B0B0B] px-3.5 py-2 text-sm text-[#F2F2F2] placeholder:text-[#666] focus:border-[#0A66F5] focus:outline-none"
+                  className="h-10 w-full rounded-[12px] border border-[#2A2A2A] bg-[#0B0B0B] px-3.5 text-sm text-[#F2F2F2] placeholder:text-[#5E5E5E] focus:border-[#0A66F5] focus:outline-none"
                 />
               </div>
             ) : null}
 
-            {/* Expiry presets + custom */}
-            <div className="space-y-1.5">
+            {/* Expiry segmented control */}
+            <div className="space-y-2.5 rounded-[14px] border border-[#242424] bg-[#0F0F0F] p-3.5">
               <div className="flex items-center justify-between gap-2">
-                <label
-                  htmlFor="share-expiry"
-                  className="block text-xs font-medium text-[#D4D4D4]"
+                <span className="text-xs font-medium text-[#D4D4D4]">Expires</span>
+                <span
+                  className={`text-[11px] tabular-nums ${
+                    expiryPreview.valid ? "text-[#8A8A8A]" : "text-[#FF8A8A]"
+                  }`}
                 >
-                  Expires in
-                </label>
-                <span className="text-[11px] text-[#7A7A7A] tabular-nums">
-                  {formatExpiryShort(expiresHours) ? `${formatExpiryShort(expiresHours)} from now` : ""}
+                  {expiryPreview.text}
                 </span>
               </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {EXPIRY_PRESETS.map((preset) => {
-                  const active = expiresHours === preset.hours;
+
+              <div className="grid grid-cols-4 gap-1 rounded-[10px] bg-[#0B0B0B] p-1 border border-[#222]">
+                {(
+                  [
+                    { id: "hours", label: "Hours" },
+                    { id: "days", label: "Days" },
+                    { id: "date", label: "Date" },
+                    { id: "never", label: "Never" },
+                  ] as const
+                ).map((tab) => {
+                  const active = expiryMode === tab.id;
                   return (
                     <button
-                      key={preset.hours}
+                      key={tab.id}
                       type="button"
-                      onClick={() => onExpiresHoursChange(preset.hours)}
-                      className={`rounded-[10px] px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                      onClick={() => setExpiryMode(tab.id)}
+                      className={`rounded-[7px] py-1.5 text-xs font-medium transition-colors cursor-pointer ${
                         active
                           ? "bg-[#0A66F5] text-[#F2F2F2]"
-                          : "border border-[#2A2A2A] bg-[#0B0B0B] text-[#B8B8B8] hover:text-[#F2F2F2] hover:border-[#3A3A3A]"
+                          : "text-[#8A8A8A] hover:text-[#F2F2F2]"
                       }`}
                     >
-                      {preset.label}
+                      {tab.label}
                     </button>
                   );
                 })}
-                <div className="flex items-center gap-1.5 ml-auto">
-                  <input
-                    id="share-expiry"
-                    type="number"
-                    min={1}
-                    max={isFolder ? 8760 : 720}
-                    value={expiresHours}
-                    onChange={(e) => onExpiresHoursChange(e.target.value)}
-                    className="w-20 rounded-[10px] border border-[#2A2A2A] bg-[#0B0B0B] px-2.5 py-1.5 text-xs text-[#F2F2F2] tabular-nums focus:border-[#0A66F5] focus:outline-none"
-                  />
-                  <span className="text-[11px] text-[#7A7A7A]">hrs</span>
-                </div>
               </div>
+
+              {expiryMode === "hours" ? (
+                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                  {HOUR_PRESETS.map((preset) => {
+                    const active = hoursValue === preset;
+                    return (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setHoursValue(preset)}
+                        className={`rounded-[9px] px-2.5 py-1.5 text-xs font-medium tabular-nums transition-colors cursor-pointer ${
+                          active
+                            ? "border border-[#0A66F5]/60 bg-[#0A66F5]/18 text-[#9CC2FF]"
+                            : "border border-[#262626] bg-[#0B0B0B] text-[#A8A8A8] hover:text-[#F2F2F2]"
+                        }`}
+                      >
+                        {preset}h
+                      </button>
+                    );
+                  })}
+                  <div className="flex items-center gap-1.5 ml-auto">
+                    <input
+                      type="number"
+                      min={1}
+                      max={87600}
+                      value={hoursValue}
+                      onChange={(e) => setHoursValue(e.target.value)}
+                      aria-label="Hours until expiry"
+                      className="h-8 w-20 rounded-[9px] border border-[#2A2A2A] bg-[#0B0B0B] px-2.5 text-xs text-[#F2F2F2] tabular-nums focus:border-[#0A66F5] focus:outline-none"
+                    />
+                    <span className="text-[11px] text-[#7A7A7A]">hrs</span>
+                  </div>
+                </div>
+              ) : expiryMode === "days" ? (
+                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                  {DAY_PRESETS.map((preset) => {
+                    const active = daysValue === preset;
+                    return (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setDaysValue(preset)}
+                        className={`rounded-[9px] px-2.5 py-1.5 text-xs font-medium tabular-nums transition-colors cursor-pointer ${
+                          active
+                            ? "border border-[#0A66F5]/60 bg-[#0A66F5]/18 text-[#9CC2FF]"
+                            : "border border-[#262626] bg-[#0B0B0B] text-[#A8A8A8] hover:text-[#F2F2F2]"
+                        }`}
+                      >
+                        {preset}d
+                      </button>
+                    );
+                  })}
+                  <div className="flex items-center gap-1.5 ml-auto">
+                    <input
+                      type="number"
+                      min={1}
+                      max={3650}
+                      value={daysValue}
+                      onChange={(e) => setDaysValue(e.target.value)}
+                      aria-label="Days until expiry"
+                      className="h-8 w-20 rounded-[9px] border border-[#2A2A2A] bg-[#0B0B0B] px-2.5 text-xs text-[#F2F2F2] tabular-nums focus:border-[#0A66F5] focus:outline-none"
+                    />
+                    <span className="text-[11px] text-[#7A7A7A]">days</span>
+                  </div>
+                </div>
+              ) : expiryMode === "date" ? (
+                <input
+                  type="datetime-local"
+                  value={dateValue}
+                  min={toLocalDateTimeInput(Date.now() + 5 * 60_000)}
+                  onChange={(e) => setDateValue(e.target.value)}
+                  aria-label="Expiry date and time"
+                  className="h-9 w-full rounded-[10px] border border-[#2A2A2A] bg-[#0B0B0B] px-3 text-xs text-[#F2F2F2] [color-scheme:dark] focus:border-[#0A66F5] focus:outline-none"
+                />
+              ) : (
+                <p className="text-[11px] text-[#808080] py-0.5">
+                  Stays active until you revoke it or it reaches the download limit.
+                </p>
+              )}
             </div>
 
-            {/* Max downloads + Link password */}
+            {/* Max downloads + Password */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
@@ -243,7 +376,7 @@ export function ShareModal({
                   placeholder="Unlimited"
                   value={maxDownloads}
                   onChange={(e) => onMaxDownloadsChange(e.target.value)}
-                  className="w-full rounded-[12px] border border-[#2A2A2A] bg-[#0B0B0B] px-3 py-2 text-sm text-[#F2F2F2] placeholder:text-[#666] tabular-nums focus:border-[#0A66F5] focus:outline-none"
+                  className="h-10 w-full rounded-[12px] border border-[#2A2A2A] bg-[#0B0B0B] px-3.5 text-sm text-[#F2F2F2] placeholder:text-[#5E5E5E] tabular-nums focus:border-[#0A66F5] focus:outline-none"
                 />
               </div>
 
@@ -252,8 +385,8 @@ export function ShareModal({
                   htmlFor="share-password"
                   className="block text-xs font-medium text-[#D4D4D4]"
                 >
-                  {isEncryptedFolder ? "Extra link password" : "Password"}{" "}
-                  <span className="text-[#7A7A7A] font-normal">(optional)</span>
+                  {isEncryptedFolder ? "Extra password" : "Password"}{" "}
+                  <span className="text-[#707070] font-normal">(optional)</span>
                 </label>
                 <div className="flex items-center gap-1.5">
                   <input
@@ -263,12 +396,12 @@ export function ShareModal({
                     placeholder="None"
                     value={password}
                     onChange={(e) => onPasswordChange(e.target.value)}
-                    className="flex-1 min-w-0 rounded-[12px] border border-[#2A2A2A] bg-[#0B0B0B] px-3 py-2 text-sm text-[#F2F2F2] placeholder:text-[#666] focus:border-[#0A66F5] focus:outline-none"
+                    className="h-10 flex-1 min-w-0 rounded-[12px] border border-[#2A2A2A] bg-[#0B0B0B] px-3.5 text-sm text-[#F2F2F2] placeholder:text-[#5E5E5E] focus:border-[#0A66F5] focus:outline-none"
                   />
                   <button
                     type="button"
                     onClick={() => setShowPass((v) => !v)}
-                    className="shrink-0 rounded-[12px] border border-[#2A2A2A] bg-[#0B0B0B] px-2.5 py-2 text-[11px] font-medium text-[#B8B8B8] hover:text-[#F2F2F2] cursor-pointer"
+                    className="h-10 shrink-0 rounded-[12px] border border-[#2A2A2A] bg-[#0B0B0B] px-2.5 text-[11px] font-medium text-[#A8A8A8] hover:text-[#F2F2F2] cursor-pointer"
                   >
                     {showPass ? "Hide" : "Show"}
                   </button>
@@ -278,7 +411,7 @@ export function ShareModal({
 
             {/* Folder permissions */}
             {isFolder ? (
-              <div className="flex flex-wrap items-center gap-3 rounded-[12px] border border-[#242424] bg-[#0B0B0B] px-3.5 py-2.5">
+              <div className="flex flex-wrap items-center gap-4 rounded-[12px] border border-[#242424] bg-[#0F0F0F] px-3.5 py-2.5">
                 <label className="inline-flex items-center gap-2 text-xs text-[#D4D4D4] cursor-pointer">
                   <input
                     type="checkbox"
@@ -323,11 +456,15 @@ export function ShareModal({
 
             <button
               type="button"
-              disabled={busy || (isFolder && !isEncryptedFolder && !allowPreview && !allowDownload)}
-              onClick={onCreate}
-              className="w-full rounded-[12px] bg-[#0A66F5] px-4 py-2.5 text-sm font-medium text-[#F2F2F2] hover:bg-[#1E75FF] disabled:opacity-50 transition-colors cursor-pointer"
+              disabled={
+                busy ||
+                !expiryPreview.valid ||
+                (isFolder && !isEncryptedFolder && !allowPreview && !allowDownload)
+              }
+              onClick={handleSubmit}
+              className="h-10 w-full rounded-[12px] bg-[#0A66F5] px-4 text-sm font-medium text-[#F2F2F2] hover:bg-[#1E75FF] disabled:opacity-50 transition-colors cursor-pointer"
             >
-              {busy ? "Generating link…" : createdShare ? "Generate another link" : "Generate link"}
+              {busy ? "Generating link…" : createdShare ? "Generate another link" : "Create link"}
             </button>
           </div>
 
@@ -337,6 +474,11 @@ export function ShareModal({
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="text-xs font-medium text-[#F2F2F2] mr-1">
                   Link ready
+                </span>
+                <span className="rounded-full bg-[#0B0B0B]/70 border border-[#0A66F5]/30 px-2 py-0.5 text-[10px] text-[#9CC2FF]">
+                  {createdShare.neverExpires || createdShare.expiresAt >= NEVER_EXPIRES_AT
+                    ? "Never expires"
+                    : new Date(createdShare.expiresAt).toLocaleDateString()}
                 </span>
                 {createdShare.hasPassword ? (
                   <span className="rounded-full bg-[#0B0B0B]/70 border border-[#0A66F5]/30 px-2 py-0.5 text-[10px] text-[#9CC2FF]">
@@ -361,7 +503,7 @@ export function ShareModal({
               </div>
               <div className="flex flex-col sm:flex-row items-center gap-3">
                 <div className="shrink-0">
-                  <QrCode value={fullUrl} size={120} label="Share link QR code" />
+                  <QrCode value={fullUrl} size={116} label="Share link QR code" />
                 </div>
                 <div className="flex-1 w-full space-y-2 min-w-0">
                   <input
@@ -420,7 +562,7 @@ export function ShareModal({
                           ? "Revoked"
                           : s.expired
                             ? "Expired"
-                            : `Expires ${new Date(s.expiresAt).toLocaleDateString()}`}
+                            : formatExpiryLabel(s.expiresAt, s.neverExpires)}
                       </p>
                     </div>
                     {!s.revoked && !s.expired ? (

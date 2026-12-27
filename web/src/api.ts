@@ -711,6 +711,7 @@ export interface CreatedShare {
   folderName?: string;
   label?: string | null;
   expiresAt: number;
+  neverExpires?: boolean;
   maxDownloads: number | null;
   hasPassword?: boolean;
   allowPreview?: boolean;
@@ -721,6 +722,7 @@ export interface CreatedShare {
 export interface ShareSummary {
   id: string;
   expiresAt: number;
+  neverExpires?: boolean;
   maxDownloads: number | null;
   downloadCount: number;
   revoked: boolean;
@@ -732,9 +734,15 @@ export interface ShareSummary {
   createdAt: number;
 }
 
+export interface ShareExpiryPayload {
+  expiresHours?: number;
+  expiresAt?: number;
+  never?: boolean;
+}
+
 export async function createShareLink(
   fileId: number,
-  input: { expiresHours: number; maxDownloads: number | null; password?: string },
+  input: ShareExpiryPayload & { maxDownloads: number | null; password?: string },
 ): Promise<CreatedShare> {
   const data = await requestJson<{ share: CreatedShare }>(`/api/files/${fileId}/shares`, {
     method: "POST",
@@ -759,8 +767,7 @@ export async function revokeShareLink(fileId: number, prefix: string): Promise<v
 
 export async function createFolderShareLink(
   folderId: number,
-  input: {
-    expiresHours: number;
+  input: ShareExpiryPayload & {
     maxDownloads: number | null;
     password?: string;
     label?: string;
@@ -793,6 +800,7 @@ export interface PublicShareInfo {
   name: string;
   size: number;
   expiresAt: number;
+  neverExpires?: boolean;
   maxDownloads: number | null;
   downloadCount: number;
   clientEncrypted?: boolean;
@@ -810,6 +818,7 @@ export interface PublicFolderInfo {
   name: string;
   label?: string | null;
   expiresAt: number;
+  neverExpires?: boolean;
   maxDownloads: number | null;
   downloadCount: number;
   allowPreview?: boolean;

@@ -38,6 +38,7 @@ import {
   type FileItem,
   type FolderItem,
   type PendingUploadItem,
+  type ShareExpiryPayload,
   type ShareSummary,
   type UploadStage,
   type UserProfile,
@@ -202,7 +203,6 @@ export default function Drive({
   const crossAbortRef = useRef<AbortController | null>(null);
 
   const [shareTarget, setShareTarget] = useState<ShareTarget | null>(null);
-  const [shareExpiresHours, setShareExpiresHours] = useState("24");
   const [shareMaxDownloads, setShareMaxDownloads] = useState("");
   const [sharePassword, setSharePassword] = useState("");
   const [shareLabel, setShareLabel] = useState("");
@@ -1269,13 +1269,13 @@ export default function Drive({
     }
   }
 
-  async function handleCreateShare() {
+  async function handleCreateShare(expiry: ShareExpiryPayload) {
     if (!shareTarget) return;
     setShareBusy(true);
     setError(null);
     try {
       const basePayload = {
-        expiresHours: Number(shareExpiresHours) || 24,
+        ...expiry,
         maxDownloads: shareMaxDownloads.trim() ? Number(shareMaxDownloads) : null,
         password: sharePassword || undefined,
       };
@@ -3220,8 +3220,6 @@ export default function Drive({
       {shareTarget ? (
         <ShareModal
           target={shareTarget}
-          expiresHours={shareExpiresHours}
-          onExpiresHoursChange={setShareExpiresHours}
           maxDownloads={shareMaxDownloads}
           onMaxDownloadsChange={setShareMaxDownloads}
           password={sharePassword}
@@ -3235,7 +3233,7 @@ export default function Drive({
           createdShare={createdShare}
           shares={fileShares}
           busy={shareBusy}
-          onCreate={() => void handleCreateShare()}
+          onCreate={(expiry) => void handleCreateShare(expiry)}
           onRevoke={(prefix) => void handleRevokeShare(prefix)}
           onCopy={(url) => {
             void navigator.clipboard.writeText(url);

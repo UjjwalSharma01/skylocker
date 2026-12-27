@@ -13,6 +13,13 @@ import { LoadingDots } from "./ui/LoadingDots.tsx";
 import { verifyFolderPassphrase } from "./ui/EncryptedFolderModals.tsx";
 import { CLOUD_ENABLED } from "./config.ts";
 
+const NEVER_EXPIRES_AT = 253402300799000;
+
+function formatShareExpiry(expiresAt: number, neverExpires?: boolean): string {
+  if (neverExpires || expiresAt >= NEVER_EXPIRES_AT) return "Never expires";
+  return `Expires ${new Date(expiresAt).toLocaleString()}`;
+}
+
 interface SharePageProps {
   token: string;
 }
@@ -587,7 +594,7 @@ export default function SharePage({ token }: SharePageProps) {
                       <p className="text-xs text-[#7A7A7A]">{folderInfo.name}</p>
                     ) : null}
                     <p className="text-xs text-[#9A9A9A]/85 tabular-nums">
-                      Expires {new Date(folderInfo.expiresAt).toLocaleString()}
+                      {formatShareExpiry(folderInfo.expiresAt, folderInfo.neverExpires)}
                       {folderInfo.maxDownloads !== null
                         ? ` · ${folderInfo.downloadCount} / ${folderInfo.maxDownloads} downloads`
                         : ""}
@@ -789,7 +796,7 @@ export default function SharePage({ token }: SharePageProps) {
                       {info.clientEncrypted ? "Locked file" : info.name}
                     </h1>
                     <p className="text-xs text-[#9A9A9A] tabular-nums">
-                      {formatSize(info.size)} · Expires {new Date(info.expiresAt).toLocaleString()}
+                      {formatSize(info.size)} · {formatShareExpiry(info.expiresAt, info.neverExpires)}
                       {info.maxDownloads !== null
                         ? ` · ${info.downloadCount} / ${info.maxDownloads} downloads`
                         : ""}
