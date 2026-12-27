@@ -323,7 +323,7 @@ export async function uploadFileResumable(
 ): Promise<void> {
   const resumeKey = fileResumeKey(file);
   let uploadId = "";
-  let chunkSize = 4 * 1024 * 1024;
+  let chunkSize = 16 * 1024 * 1024;
   let offset = 0;
   let stage: UploadStage = "uploading";
 

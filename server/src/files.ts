@@ -15,7 +15,7 @@ import { claimTempSpace, releaseTempSpace } from "./diskSpace.js";
 import { FairQueue, QueueFullError } from "./fairQueue.js";
 
 const telegramUploadQueue = new FairQueue<number>({
-  running: Math.max(1, Number(process.env.UPLOAD_QUEUE_CONCURRENCY || 2)),
+  running: Math.max(1, Number(process.env.UPLOAD_QUEUE_CONCURRENCY || 4)),
   perUser: 1,
   waiting: 40,
   waitingPerUser: 10,
@@ -25,7 +25,7 @@ const MAX_FILE_SIZE_GB = Math.max(1, Number(process.env.MAX_FILE_SIZE_GB || 8));
 const MAX_FILE_SIZE = MAX_FILE_SIZE_GB * 1024 * 1024 * 1024; // Configurable, default 8 GB
 // Peak server temp disk stays capped at one slice (1,900 MiB) even for 8 GB uploads.
 export const PART_PLAIN_SIZE = 1900 * 1024 * 1024; // Safe below Telegram's 2,000 MiB bot limit
-const CHUNK_SIZE = 4 * 1024 * 1024; // 4 MiB per HTTP chunk
+const CHUNK_SIZE = 16 * 1024 * 1024; // 16 MiB per HTTP chunk (4× fewer round trips, well under CF 100 MB cap)
 const DISK_SAFETY_MARGIN = 64 * 1024 * 1024; // keep 64 MiB free buffer
 const UPLOAD_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 const FINISHED_UPLOAD_STATUS_TTL_MS = 60 * 60 * 1000; // keep status row 1h after finish

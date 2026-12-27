@@ -18,15 +18,14 @@ export function formatContentDisposition(fileName: string): string {
   return `attachment; filename="${asciiFallback}"; filename*=UTF-8''${utf8Encoded}`;
 }
 
-const MAX_RANGE_BYTES = 16 * 1024 * 1024; // 16 MiB cap per single Range request
+const MAX_RANGE_BYTES = 32 * 1024 * 1024; // 32 MiB cap per single Range request for smooth 1080p/4K streaming
 
-// Tiny bounded in-memory LRU caches so video seeking (moov atom at end -> jump to start)
-// doesn't re-fetch the same 32-byte header or 1 MiB chunk from Telegram repeatedly.
-// Zero disk used; strictly capped in RAM (~12 MiB max for chunks).
-const MSG_TTL_MS = 5 * 60 * 1000;
-const MAX_CACHED_MSGS = 64;
-const MAX_CACHED_HEADERS = 64;
-const MAX_CACHED_CHUNKS = 12; // 12 × 1 MiB max
+// Bounded in-memory LRU caches so video seeking/scrubbing serves instantly from RAM
+// without re-fetching headers or 1 MiB chunks from Telegram (~96 MiB max for chunks).
+const MSG_TTL_MS = 15 * 60 * 1000;
+const MAX_CACHED_MSGS = 256;
+const MAX_CACHED_HEADERS = 256;
+const MAX_CACHED_CHUNKS = 96; // 96 × 1 MiB max
 
 const msgCache = new Map<string, { msg: any; expiresAt: number }>();
 const headerCache = new Map<string, { header: EncHeader; key: Buffer }>();

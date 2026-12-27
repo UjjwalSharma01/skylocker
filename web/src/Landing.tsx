@@ -47,7 +47,7 @@ const BRICK_ROW_3 = [
   { label: "Shared link", bg: "bg-[#FF7DA8] text-[#0B0B0B]" },
   { label: "Trash", bg: "bg-[#161616] text-[#F2F2F2] border border-[#2A2A2A]" },
   { label: "Password lock", bg: "bg-[#0A66F5] text-[#F2F2F2]" },
-  { label: "Saved Messages", bg: "bg-[#FFD59A] text-[#0B0B0B]" },
+  { label: "SkyLocker Drive", bg: "bg-[#FFD59A] text-[#0B0B0B]" },
   { label: "Vault", bg: "bg-[#CFC6FF] text-[#0B0B0B]" },
 ];
 
@@ -565,7 +565,7 @@ export default function Landing({ onOpenLogin, onOpenLegal }: LandingProps) {
               <div className="relative z-10 space-y-3">
                 <div className="flex flex-wrap items-center gap-2.5">
                   <h3 className="font-display font-semibold text-3xl sm:text-4xl text-[#0B0B0B]">
-                    SkyLocker Cloud
+                    Email
                   </h3>
                   {!CLOUD_ENABLED ? (
                     <span className="rounded-full bg-[#0B0B0B]/85 text-[#FFD59A] px-3 py-1 text-[11px] font-semibold">
@@ -575,7 +575,7 @@ export default function Landing({ onOpenLogin, onOpenLegal }: LandingProps) {
                 </div>
                 <p className="text-base sm:text-lg text-[#0B0B0B]/85 max-w-md leading-relaxed">
                   {CLOUD_ENABLED
-                    ? "Invite-only. Share links with passwords and limits."
+                    ? "Free email sign-up with OTP verification. Share links with passwords and limits."
                     : "Email login and share links with passwords and limits. Coming soon."}
                 </p>
               </div>
@@ -605,10 +605,10 @@ export default function Landing({ onOpenLogin, onOpenLegal }: LandingProps) {
               <div className="sl-grain absolute inset-0 pointer-events-none opacity-25" aria-hidden="true" />
               <div className="relative z-10 space-y-3">
                 <h3 className="font-display font-semibold text-3xl sm:text-4xl text-[#0B0B0B]">
-                  Your own Telegram
+                  Self Host
                 </h3>
                 <p className="text-base sm:text-lg text-[#0B0B0B]/85 max-w-md leading-relaxed">
-                  Files go to your Saved Messages, straight from your browser.
+                  Files go to a private SkyLocker Drive channel, straight from your browser.
                 </p>
               </div>
               <div className="relative z-10 pt-8 flex flex-wrap items-center justify-between gap-3">

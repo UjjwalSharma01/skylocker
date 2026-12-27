@@ -57,7 +57,7 @@ const LOGIN_ROWS = [
     items: [
       { label: "Share link", bg: "bg-[#FF7DA8]/90 text-[#0B0B0B]" },
       { label: "Vault", bg: "bg-[#CFC6FF]/90 text-[#0B0B0B]" },
-      { label: "Saved Messages", bg: "bg-[#FFD59A]/90 text-[#0B0B0B]" },
+      { label: "SkyLocker Drive", bg: "bg-[#FFD59A]/90 text-[#0B0B0B]" },
       { label: "Password lock", bg: "bg-[#0A66F5]/90 text-[#F2F2F2]" },
     ],
   },
@@ -639,7 +639,7 @@ export default function Login({
                 </p>
                 <p className="text-[var(--color-muted)]">
                   Your phone number, code, 2FA password, and session never touch our server.
-                  Files are stored in your Saved Messages.
+                  Files are stored in a private SkyLocker Drive channel in your Telegram account.
                 </p>
               </div>
 
