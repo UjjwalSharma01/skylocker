@@ -247,8 +247,17 @@ app.use("/api", createAdminRouter(db, config));
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const webDistDir = path.resolve(__dirname, "../../web/dist");
 if (fs.existsSync(webDistDir)) {
-  app.use(express.static(webDistDir));
+  app.use(
+    express.static(webDistDir, {
+      setHeaders(res, filePath) {
+        if (filePath.endsWith(".html")) {
+          res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+        }
+      },
+    }),
+  );
   app.get(/^(?!\/api\/).*/, (_req, res) => {
+    res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
     res.sendFile(path.join(webDistDir, "index.html"));
   });
 }

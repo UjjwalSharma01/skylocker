@@ -414,6 +414,19 @@ export default function PersonalDrive({
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Could not read SkyLocker Drive.";
+      if (/Failed to fetch dynamically imported module|Importing a module script failed/i.test(msg)) {
+        try {
+          const last = Number(sessionStorage.getItem("skylocker_chunk_reload_at") ?? "0");
+          if (Date.now() - last >= 10_000) {
+            sessionStorage.setItem("skylocker_chunk_reload_at", String(Date.now()));
+            window.location.reload();
+            return;
+          }
+        } catch {
+          window.location.reload();
+          return;
+        }
+      }
       if (
         /AUTH_KEY_UNREGISTERED|AUTH_KEY_INVALID|SESSION_REVOKED|SESSION_EXPIRED|USER_DEACTIVATED|Not signed in/i.test(
           msg,
