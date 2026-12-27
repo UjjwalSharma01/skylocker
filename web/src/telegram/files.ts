@@ -1542,6 +1542,7 @@ export async function fetchSavedFileBlob(
     onFloodWait?: (secondsLeft: number) => void;
     onProgress?: (loadedBytes: number, totalBytes: number) => void;
     passphrase?: string;
+    allowAnyMime?: boolean;
   },
 ): Promise<{ blob: Blob; mime: string; name: string }> {
   const client = getActiveClient();
@@ -1551,7 +1552,7 @@ export async function fetchSavedFileBlob(
     throw new Error("Enter your Vault passphrase in Settings to preview this encrypted file.");
   }
 
-  if (!item.encrypted) {
+  if (!item.encrypted && !options?.allowAnyMime) {
     const mime = getSavedFileMime(item.name);
     if (!mime) {
       throw new Error("Preview is not available for this file type.");
@@ -1609,7 +1610,10 @@ export async function fetchSavedFileBlob(
       pos += c.byteLength;
     }
     const decrypted = await decryptBytesInBrowser(joined, options!.passphrase!);
-    const mime = getSavedFileMime(decrypted.meta.name) ?? decrypted.meta.type;
+    const mime =
+      getSavedFileMime(decrypted.meta.name) ??
+      decrypted.meta.type ??
+      (options?.allowAnyMime ? "application/octet-stream" : null);
     if (!mime) {
       throw new Error("Preview is not available for this decrypted file type.");
     }
@@ -1620,7 +1624,13 @@ export async function fetchSavedFileBlob(
     };
   }
 
-  const mime = getSavedFileMime(item.name)!;
+  const mime =
+    getSavedFileMime(item.name) ??
+    (targetMsg.media instanceof Api.MessageMediaDocument &&
+    targetMsg.media.document instanceof Api.Document
+      ? targetMsg.media.document.mimeType
+      : undefined) ??
+    "application/octet-stream";
   return {
     blob: new Blob(chunks as BlobPart[], { type: mime }),
     mime,

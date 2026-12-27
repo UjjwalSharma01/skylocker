@@ -622,6 +622,61 @@ export async function downloadFileWithProgress(
   }
 }
 
+/**
+ * Downloads a Cloud file into a browser File object so it can be sent
+ * directly to Own Telegram without making the user save and re-pick it.
+ */
+export async function fetchCloudFileAsFile(
+  file: FileItem,
+  options: {
+    signal: AbortSignal;
+    onProgress?: (downloadedBytes: number, totalBytes: number) => void;
+  },
+): Promise<File> {
+  if (!CLOUD_ENABLED) {
+    throw new Error("SkyLocker Cloud is currently under development.");
+  }
+  const response = await fetch(`/api/files/${file.id}/download`, {
+    method: "GET",
+    credentials: "same-origin",
+    signal: options.signal,
+  });
+  if (!response.ok) {
+    const data = (await response.json().catch(() => ({}))) as { error?: string };
+    throw new Error(data.error || "Could not read file from SkyCloud.");
+  }
+  const contentLengthHeader = Number(response.headers.get("content-length") || 0);
+  const totalBytes = contentLengthHeader > 0 ? contentLengthHeader : file.size;
+  const contentType =
+    response.headers.get("content-type")?.split(";")[0]?.trim() ||
+    file.mimeType ||
+    "application/octet-stream";
+
+  const chunks: Uint8Array[] = [];
+  let downloadedBytes = 0;
+  options.onProgress?.(0, totalBytes);
+
+  if (response.body) {
+    const reader = response.body.getReader();
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        chunks.push(value);
+        downloadedBytes += value.byteLength;
+        options.onProgress?.(downloadedBytes, totalBytes);
+      }
+    }
+  } else {
+    const buf = new Uint8Array(await response.arrayBuffer());
+    chunks.push(buf);
+    downloadedBytes = buf.byteLength;
+    options.onProgress?.(downloadedBytes, totalBytes);
+  }
+
+  return new File(chunks as BlobPart[], file.name, { type: contentType });
+}
+
 export interface CreatedShare {
   token: string;
   urlPath: string;

@@ -97,7 +97,7 @@ export function DriveMenu({ items, label = "More actions" }: DriveMenuProps) {
                 right: coords.right,
                 transform: coords.openUp ? "translateY(-100%)" : undefined,
               }}
-              className="z-50 min-w-[180px] rounded-[14px] border border-[var(--color-border-subtle)] bg-[#161616] p-1.5 shadow-2xl sl-slide-in"
+              className={`z-50 w-max min-w-[180px] max-w-[260px] rounded-[14px] border border-[var(--color-border-subtle)] bg-[#161616] p-1.5 shadow-2xl ${coords.openUp ? "" : "sl-slide-in"}`}
             >
               {items.map((item) => (
                 <button
@@ -110,7 +110,7 @@ export function DriveMenu({ items, label = "More actions" }: DriveMenuProps) {
                     setOpen(false);
                     item.onClick();
                   }}
-                  className={`w-full rounded-[10px] px-3 py-2 text-left text-xs font-medium whitespace-nowrap transition-colors cursor-pointer disabled:opacity-40 ${
+                  className={`block w-full truncate rounded-[10px] px-3 py-2 text-left text-xs font-medium whitespace-nowrap transition-colors cursor-pointer disabled:opacity-40 ${
                     item.danger
                       ? "text-[#FF5C5C] hover:bg-[#FF5C5C]/15"
                       : "text-[#F2F2F2]/90 hover:bg-[#242424]"

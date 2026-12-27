@@ -17,6 +17,7 @@ import {
   deleteFolder,
   downloadFileWithProgress,
   fetchActivity,
+  fetchCloudFileAsFile,
   fetchFiles,
   fetchFileShares,
   fetchFolders,
@@ -169,6 +170,13 @@ export default function Drive({
   const [notice, setNotice] = useState<string | null>(null);
   const [upload, setUpload] = useState<UploadState | null>(null);
   const [download, setDownload] = useState<DownloadState | null>(null);
+  const [crossTransfer, setCrossTransfer] = useState<{
+    name: string;
+    label: string;
+    done: number;
+    total: number;
+  } | null>(null);
+  const crossAbortRef = useRef<AbortController | null>(null);
 
   const [shareTarget, setShareTarget] = useState<
     { kind: "file"; item: FileItem } | { kind: "folder"; item: FolderItem } | null
@@ -1015,6 +1023,164 @@ export default function Drive({
       ? Math.min(100, Math.round((download.downloadedBytes / download.totalBytes) * 100))
       : 0;
 
+  async function handleSendToTelegram(file: FileItem) {
+    if (!telegramSignedIn) {
+      setModal({
+        mode: "confirm",
+        title: "Connect Own Telegram?",
+        description:
+          "You aren't signed in to Your own Telegram yet. Sign in first, then you can send files straight into a \"From SkyCloud\" folder.",
+        confirmLabel: "Sign in to Telegram",
+        onSubmit: () => {
+          onSwitchToTelegram();
+        },
+      });
+      return;
+    }
+    if (crossTransfer) return;
+
+    const MAX_CROSS_BYTES = 1900 * 1024 * 1024;
+    if (file.size > MAX_CROSS_BYTES) {
+      setError(
+        "Sending directly between SkyCloud and Own Telegram supports files up to 1.9 GB. For larger files, download and upload directly.",
+      );
+      return;
+    }
+
+    let vaultEnabled = false;
+    let vaultPass: string | undefined;
+    try {
+      vaultEnabled = sessionStorage.getItem("skylocker_vault_enabled") === "1";
+      const storedPass = sessionStorage.getItem("skylocker_vault_passphrase") ?? "";
+      if (vaultEnabled && storedPass) vaultPass = storedPass;
+    } catch {
+      // ignore storage errors
+    }
+    if (vaultEnabled && !vaultPass) {
+      setError("Your Telegram Vault is locked. Open Own Telegram → Settings and enter your Vault passphrase first.");
+      return;
+    }
+
+    const controller = new AbortController();
+    crossAbortRef.current = controller;
+    setError(null);
+    setNotice(null);
+    setCrossTransfer({
+      name: file.name,
+      label: "Reading from SkyCloud…",
+      done: 0,
+      total: Math.max(1, file.size),
+    });
+
+    try {
+      const fileObj = await fetchCloudFileAsFile(file, {
+        signal: controller.signal,
+        onProgress: (done, total) => {
+          setCrossTransfer({
+            name: file.name,
+            label: "Reading from SkyCloud…",
+            done,
+            total: Math.max(1, total),
+          });
+        },
+      });
+
+      const tgMod = await import("./telegram/files.ts");
+      const { getActiveClient } = await import("./telegram/client.ts");
+      if (!getActiveClient()) {
+        setModal({
+          mode: "confirm",
+          title: "Reconnect Own Telegram?",
+          description:
+            "Your Telegram session isn't connected right now. Sign in to reconnect, then try sending this file again.",
+          confirmLabel: "Sign in to Telegram",
+          onSubmit: () => {
+            onSwitchToTelegram();
+          },
+        });
+        return;
+      }
+
+      setCrossTransfer({
+        name: file.name,
+        label: "Sending to Own Telegram…",
+        done: 0,
+        total: Math.max(1, fileObj.size),
+      });
+
+      const uploaded = await tgMod.uploadSavedFile(fileObj, {
+        signal: controller.signal,
+        passphrase: vaultPass,
+        onProgress: (done, total) => {
+          setCrossTransfer({
+            name: file.name,
+            label: "Sending to Own Telegram…",
+            done,
+            total: Math.max(1, total),
+          });
+        },
+      });
+
+      let savedToFolder = false;
+      let folderCorrupt = false;
+      if (uploaded.messageId !== null) {
+        try {
+          const snap = await tgMod.loadDriveSnapshot();
+          if (snap.manifestCorrupt) {
+            folderCorrupt = true;
+          } else {
+            const resolved = await tgMod.resolveFolderViews(snap.manifest, [], vaultPass);
+            const DEST_NAME = "From SkyCloud";
+            let destFolderId =
+              resolved.folders.find((f) => f.name.toLowerCase() === DEST_NAME.toLowerCase())?.id ??
+              null;
+            let curManifest = snap.manifest;
+            let curRef = snap.manifestRef;
+            if (!destFolderId) {
+              const created = await tgMod.createFolderInManifest(
+                curManifest,
+                curRef,
+                DEST_NAME,
+                { passphrase: vaultPass },
+              );
+              curManifest = created.manifest;
+              curRef = created.ref;
+              destFolderId = created.folderId;
+            }
+            await tgMod.assignFilesToFolderInManifest(
+              curManifest,
+              curRef,
+              [uploaded.messageId],
+              destFolderId,
+            );
+            savedToFolder = true;
+          }
+        } catch {
+          // File is already uploaded safely to SkyLocker Drive channel.
+        }
+      }
+
+      if (savedToFolder) {
+        setNotice(`Sent "${file.name}" to Own Telegram → "From SkyCloud".`);
+      } else if (folderCorrupt) {
+        setNotice(
+          `Sent "${file.name}" to Own Telegram (folder data couldn't be read, so it was saved without a folder).`,
+        );
+      } else {
+        setNotice(`Sent "${file.name}" to Own Telegram.`);
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        setNotice("Send canceled.");
+      } else {
+        setError(err instanceof Error ? err.message : "Could not send file to Own Telegram.");
+      }
+    } finally {
+      crossAbortRef.current = null;
+      setCrossTransfer(null);
+    }
+  }
+
   function buildFileMenuItems(file: FileItem): DriveMenuItem[] {
     if (isTrashView) {
       return [
@@ -1037,6 +1203,11 @@ export default function Drive({
       disabled: download !== null,
     });
     items.push({ label: "Share", onClick: () => void openSharePanel(file) });
+    items.push({
+      label: "Send to Own Telegram",
+      onClick: () => void handleSendToTelegram(file),
+      disabled: busyId === file.id || crossTransfer !== null,
+    });
     items.push({ label: "Rename", onClick: () => void handleRenameFile(file), disabled: busyId === file.id });
     if (folders.length > 0 || file.folderId !== null) {
       if (file.folderId !== null) {
@@ -2225,7 +2396,7 @@ export default function Drive({
       ) : null}
 
       {/* Progress dock at bottom-right */}
-      {upload || download ? (
+      {upload || download || crossTransfer ? (
         <div className="fixed bottom-4 right-4 z-40 w-[min(360px,calc(100vw-2rem))] space-y-2.5">
           {upload ? (
             <section className="rounded-[18px] border border-[var(--color-border-subtle)] bg-[#161616] p-4 shadow-2xl space-y-2.5 sl-slide-in">
@@ -2291,6 +2462,38 @@ export default function Drive({
               </div>
               <div className="h-1.5 w-full rounded-full bg-[#2A2A2A] overflow-hidden">
                 <div className="h-full bg-[#CFC6FF] transition-all" style={{ width: `${downloadPct}%` }} />
+              </div>
+            </section>
+          ) : null}
+
+          {crossTransfer ? (
+            <section className="rounded-[18px] border border-[var(--color-border-subtle)] bg-[#161616] p-4 shadow-2xl space-y-2.5 sl-slide-in">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <FileIcon name={crossTransfer.name} size="sm" />
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-[#F2F2F2] truncate">{crossTransfer.name}</p>
+                    <p className="text-[11px] text-[#9A9A9A] truncate">
+                      {crossTransfer.label}{" "}
+                      {Math.min(100, Math.round((crossTransfer.done / Math.max(1, crossTransfer.total)) * 100))}%
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => crossAbortRef.current?.abort()}
+                  className="rounded-lg border border-[var(--color-border-subtle)] px-2.5 py-1 text-[11px] text-[#9A9A9A] hover:text-[#F2F2F2] cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+              <div className="h-1.5 w-full rounded-full bg-[#2A2A2A] overflow-hidden">
+                <div
+                  className="h-full bg-[#0A66F5] transition-all"
+                  style={{
+                    width: `${Math.min(100, Math.round((crossTransfer.done / Math.max(1, crossTransfer.total)) * 100))}%`,
+                  }}
+                />
               </div>
             </section>
           ) : null}

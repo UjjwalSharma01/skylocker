@@ -27,6 +27,7 @@ import { ShortcutsModal } from "./ui/ShortcutsModal.tsx";
 import { SmartVideoPlayer } from "./ui/SmartVideoPlayer.tsx";
 import { captureCanvasThumb, getCachedThumb, setCachedThumb } from "./ui/thumbCache.ts";
 import { DEFAULT_FOLDER_NAMES, matchAutoFolderName } from "./ui/autoFolders.ts";
+import { CLOUD_ENABLED } from "./config.ts";
 import {
   getSavedAutoLockMinutes,
   saveAutoLockMinutes,
@@ -238,6 +239,13 @@ export default function PersonalDrive({
     streamedToDisk: boolean;
     startedAt: number;
   } | null>(null);
+  const [crossTransfer, setCrossTransfer] = useState<{
+    name: string;
+    label: string;
+    done: number;
+    total: number;
+  } | null>(null);
+  const crossAbortRef = useRef<AbortController | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -1283,6 +1291,123 @@ export default function PersonalDrive({
     await moveItemsToFolder(ids, targetFolder);
   }
 
+  async function handleSendToCloud(item: SavedFileItem) {
+    if (!CLOUD_ENABLED) return;
+    if (!cloudSignedIn) {
+      setModal({
+        mode: "confirm",
+        title: "Sign up for SkyCloud?",
+        description:
+          "You aren't signed in to SkyLocker Cloud yet. Sign up or log in first, then you can send files straight into a \"From Telegram\" folder.",
+        confirmLabel: "Sign in / Sign up",
+        onSubmit: () => {
+          onSwitchToCloud();
+        },
+      });
+      return;
+    }
+    if (crossTransfer) return;
+
+    if (item.parts && item.parts.length > 1) {
+      setError(
+        "This file is split into multiple parts (> 1.9 GB). Download it first, then upload it to SkyCloud.",
+      );
+      return;
+    }
+    const MAX_CROSS_BYTES = 1900 * 1024 * 1024;
+    if (item.size > MAX_CROSS_BYTES) {
+      setError(
+        "Sending directly between Own Telegram and SkyCloud supports files up to 1.9 GB. For larger files, download and upload directly.",
+      );
+      return;
+    }
+    if (item.encrypted && !vaultPassphrase) {
+      setError("Enter your Vault passphrase in Settings before sending this encrypted file to SkyCloud.");
+      return;
+    }
+
+    const controller = new AbortController();
+    crossAbortRef.current = controller;
+    setError(null);
+    setNotice(null);
+    setCrossTransfer({
+      name: item.name,
+      label: "Reading from Telegram…",
+      done: 0,
+      total: Math.max(1, item.size),
+    });
+
+    try {
+      const tgMod = await import("./telegram/files.ts");
+      const fetched = await tgMod.fetchSavedFileBlob(item, {
+        allowAnyMime: true,
+        passphrase: item.encrypted ? vaultPassphrase : undefined,
+        signal: controller.signal,
+        onFloodWait: (sec) => setFloodWaitSec(sec),
+        onProgress: (done, total) => {
+          setCrossTransfer({
+            name: item.name,
+            label: "Reading from Telegram…",
+            done,
+            total: Math.max(1, total),
+          });
+        },
+      });
+
+      const fileObj = new File([fetched.blob], fetched.name, {
+        type: fetched.mime || "application/octet-stream",
+      });
+
+      const apiMod = await import("./api.ts");
+      const existingFolders = await apiMod.fetchFolders();
+      const DEST_NAME = "From Telegram";
+      let destFolder = existingFolders.find(
+        (f) => f.name.toLowerCase() === DEST_NAME.toLowerCase(),
+      );
+      if (!destFolder) {
+        destFolder = await apiMod.createFolder(DEST_NAME);
+      }
+
+      setCrossTransfer({
+        name: fetched.name,
+        label: "Sending to SkyCloud…",
+        done: 0,
+        total: Math.max(1, fileObj.size),
+      });
+
+      await apiMod.uploadFileResumable(fileObj, {
+        folderId: destFolder.id,
+        signal: controller.signal,
+        onProgress: (info) => {
+          const done =
+            info.stage === "uploading_main"
+              ? info.tgUploadedBytes
+              : info.uploadedBytes;
+          setCrossTransfer({
+            name: fetched.name,
+            label:
+              info.stage === "uploading_main"
+                ? "Saving in SkyCloud…"
+                : "Sending to SkyCloud…",
+            done,
+            total: Math.max(1, info.totalBytes),
+          });
+        },
+      });
+
+      setNotice(`Sent "${fetched.name}" to SkyCloud → "From Telegram".`);
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        setNotice("Send canceled.");
+      } else {
+        setError(err instanceof Error ? err.message : "Could not send file to SkyCloud.");
+      }
+    } finally {
+      crossAbortRef.current = null;
+      setCrossTransfer(null);
+    }
+  }
+
   function buildMenuItems(item: SavedFileItem): DriveMenuItem[] {
     const items: DriveMenuItem[] = [];
     const previewKind = item.encrypted ? "encrypted" : getPersonalPreviewKind(item.name);
@@ -1294,6 +1419,13 @@ export default function PersonalDrive({
       onClick: () => void handleDownload(item),
       disabled: uploadState !== null || downloadState !== null,
     });
+    if (CLOUD_ENABLED) {
+      items.push({
+        label: "Send to SkyCloud",
+        onClick: () => void handleSendToCloud(item),
+        disabled: uploadState !== null || downloadState !== null || crossTransfer !== null,
+      });
+    }
     items.push({ label: "Rename", onClick: () => handleRenameFile(item), disabled: busy });
     const currentFolderId = fileFolderMap[item.id] ?? null;
     if (currentFolderId) {
@@ -2234,7 +2366,7 @@ export default function PersonalDrive({
       ) : null}
 
       {/* Progress dock at bottom-right */}
-      {uploadState || downloadState ? (
+      {uploadState || downloadState || crossTransfer ? (
         <div className="fixed bottom-4 right-4 z-40 w-[min(360px,calc(100vw-2rem))] space-y-2.5">
           {uploadState ? (
             <section className="rounded-[18px] border border-[var(--color-border-subtle)] bg-[#161616] p-4 shadow-2xl space-y-2.5 sl-slide-in">
@@ -2284,6 +2416,38 @@ export default function PersonalDrive({
               </div>
               <div className="h-1.5 w-full rounded-full bg-[#2A2A2A] overflow-hidden">
                 <div className="h-full bg-[#CFC6FF] transition-all" style={{ width: `${downloadPct}%` }} />
+              </div>
+            </section>
+          ) : null}
+
+          {crossTransfer ? (
+            <section className="rounded-[18px] border border-[var(--color-border-subtle)] bg-[#161616] p-4 shadow-2xl space-y-2.5 sl-slide-in">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <FileIcon name={crossTransfer.name} size="sm" />
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-[#F2F2F2] truncate">{crossTransfer.name}</p>
+                    <p className="text-[11px] text-[#9A9A9A] truncate">
+                      {crossTransfer.label}{" "}
+                      {Math.min(100, Math.round((crossTransfer.done / Math.max(1, crossTransfer.total)) * 100))}%
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => crossAbortRef.current?.abort()}
+                  className="rounded-lg border border-[var(--color-border-subtle)] px-2.5 py-1 text-[11px] text-[#9A9A9A] hover:text-[#F2F2F2] cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+              <div className="h-1.5 w-full rounded-full bg-[#2A2A2A] overflow-hidden">
+                <div
+                  className="h-full bg-[#0A66F5] transition-all"
+                  style={{
+                    width: `${Math.min(100, Math.round((crossTransfer.done / Math.max(1, crossTransfer.total)) * 100))}%`,
+                  }}
+                />
               </div>
             </section>
           ) : null}
