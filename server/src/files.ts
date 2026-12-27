@@ -668,8 +668,32 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
   });
 
   // List logged-in user's folders with verified file counts.
+  const DEFAULT_FOLDERS = ["Photos", "Videos", "Documents", "Music"] as const;
+
   router.get("/folders", auth, (req, res) => {
     const user = req.user!;
+    // Seed pre-made default folders ONCE per user so deleting one later keeps it deleted.
+    const seedRow = db
+      .prepare("SELECT default_folders_seeded AS seeded FROM users WHERE id = ?")
+      .get(user.id) as { seeded: number } | undefined;
+    if (seedRow && !seedRow.seeded) {
+      db.exec("BEGIN IMMEDIATE");
+      const now = Date.now();
+      const existsStmt = db.prepare(
+        "SELECT id FROM folders WHERE user_id = ? AND LOWER(name) = LOWER(?)",
+      );
+      const insertStmt = db.prepare(
+        "INSERT INTO folders (user_id, name, created_at) VALUES (?, ?, ?)",
+      );
+      for (const name of DEFAULT_FOLDERS) {
+        if (!existsStmt.get(user.id, name)) {
+          insertStmt.run(user.id, name, now);
+        }
+      }
+      db.prepare("UPDATE users SET default_folders_seeded = 1 WHERE id = ?").run(user.id);
+      db.exec("COMMIT");
+    }
+
     const folders = db
       .prepare(
         `SELECT f.id, f.name, f.created_at AS createdAt,
@@ -755,20 +779,46 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
   router.delete("/folders/:id", auth, (req, res) => {
     const user = req.user!;
     const folderId = Number(req.params.id);
+    const deleteFiles = req.query.deleteFiles === "1" || req.query.deleteFiles === "true";
     if (!Number.isInteger(folderId) || folderId <= 0) {
       res.status(400).json({ error: "Invalid folder ID." });
       return;
     }
 
-    const result = db
-      .prepare("DELETE FROM folders WHERE id = ? AND user_id = ?")
-      .run(folderId, user.id);
-    if (Number(result.changes) === 0) {
+    db.exec("BEGIN IMMEDIATE");
+    const folder = db
+      .prepare("SELECT id, name FROM folders WHERE id = ? AND user_id = ?")
+      .get(folderId, user.id) as { id: number; name: string } | undefined;
+    if (!folder) {
+      db.exec("ROLLBACK");
       res.status(404).json({ error: "Folder not found." });
       return;
     }
 
-    res.json({ ok: true });
+    let trashedCount = 0;
+    if (deleteFiles) {
+      const now = Date.now();
+      const inside = db
+        .prepare(
+          "SELECT id FROM files WHERE user_id = ? AND folder_id = ? AND status = 'saved'",
+        )
+        .all(user.id, folderId) as Array<{ id: number }>;
+      const revokeStmt = db.prepare("UPDATE shares SET revoked = 1 WHERE file_id = ?");
+      const trashStmt = db.prepare(
+        "UPDATE files SET status = 'trash', deleted_at = ?, folder_id = NULL WHERE id = ? AND user_id = ?",
+      );
+      for (const f of inside) {
+        revokeStmt.run(f.id);
+        trashStmt.run(now, f.id, user.id);
+        trashedCount++;
+      }
+      db.prepare("UPDATE folder_shares SET revoked = 1 WHERE folder_id = ?").run(folderId);
+    }
+
+    db.prepare("DELETE FROM folders WHERE id = ? AND user_id = ?").run(folderId, user.id);
+    db.exec("COMMIT");
+
+    res.json({ ok: true, trashedCount });
   });
 
   // Recent activity feed for the logged-in user (last 30 events).

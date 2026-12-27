@@ -9,7 +9,11 @@ export interface PromptModalState {
   initialValue?: string;
   confirmLabel: string;
   danger?: boolean;
-  onSubmit: (value: string) => void | Promise<void>;
+  checkbox?: {
+    label: string;
+    defaultChecked?: boolean;
+  };
+  onSubmit: (value: string, checked?: boolean) => void | Promise<void>;
 }
 
 interface PromptModalProps {
@@ -19,11 +23,13 @@ interface PromptModalProps {
 
 export function PromptModal({ state, onClose }: PromptModalProps) {
   const [value, setValue] = useState(state.initialValue ?? "");
+  const [checked, setChecked] = useState(Boolean(state.checkbox?.defaultChecked));
   const [submitting, setSubmitting] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     setValue(state.initialValue ?? "");
+    setChecked(Boolean(state.checkbox?.defaultChecked));
     if (state.mode === "prompt") {
       setTimeout(() => {
         inputRef.current?.focus();
@@ -43,7 +49,7 @@ export function PromptModal({ state, onClose }: PromptModalProps) {
     if (state.mode === "prompt" && !trimmed) return;
     setSubmitting(true);
     try {
-      await state.onSubmit(trimmed);
+      await state.onSubmit(trimmed, checked);
       onClose();
     } finally {
       setSubmitting(false);
@@ -87,6 +93,18 @@ export function PromptModal({ state, onClose }: PromptModalProps) {
             placeholder={state.placeholder}
             className="w-full rounded-[14px] border border-[var(--color-border-subtle)] bg-[#0B0B0B] px-4 py-3 text-base text-[#F2F2F2] placeholder:text-[#9A9A9A]/60 focus:border-[#0A66F5] focus:outline-none transition-colors"
           />
+        ) : null}
+
+        {state.checkbox ? (
+          <label className="flex items-start gap-2.5 rounded-[12px] border border-[var(--color-border-subtle)] bg-[#0B0B0B] px-3.5 py-2.5 text-xs text-[#D4D4D4] cursor-pointer hover:border-[#3A3A3A] transition-colors">
+            <input
+              type="checkbox"
+              checked={checked}
+              onChange={(e) => setChecked(e.target.checked)}
+              className="mt-0.5 shrink-0 accent-[#FF5C5C]"
+            />
+            <span className="leading-relaxed">{state.checkbox.label}</span>
+          </label>
         ) : null}
 
         <div className="flex items-center justify-end gap-2.5 pt-1">

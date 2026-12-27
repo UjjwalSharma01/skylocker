@@ -51,6 +51,7 @@ import { WorkspaceMenu } from "./ui/WorkspaceMenu.tsx";
 import { ShortcutsModal } from "./ui/ShortcutsModal.tsx";
 import { QrCode } from "./ui/QrCode.tsx";
 import { ProgressiveImageThumb, VideoPosterThumb } from "./ui/MediaThumb.tsx";
+import { matchAutoFolderName } from "./ui/autoFolders.ts";
 
 const DRAG_FILE_MIME = "application/x-skylocker-file-id";
 
@@ -361,7 +362,14 @@ export default function Drive({
 
     const controller = new AbortController();
     uploadAbortRef.current = controller;
-    const targetFolderId = typeof selectedFolder === "number" ? selectedFolder : null;
+    let targetFolderId = typeof selectedFolder === "number" ? selectedFolder : null;
+    if (targetFolderId === null) {
+      const autoName = matchAutoFolderName(file.name);
+      if (autoName) {
+        const match = folders.find((f) => f.name.toLowerCase() === autoName.toLowerCase());
+        if (match) targetFolderId = match.id;
+      }
+    }
 
     const now = Date.now();
     setUpload({
@@ -622,16 +630,26 @@ export default function Drive({
     setModal({
       mode: "confirm",
       title: `Delete "${folder.name}"?`,
-      description: 'Your files inside it will NOT be deleted — they will move to "No folder".',
+      description:
+        'By default, only the folder is removed and its files move safely to "No folder".',
       confirmLabel: "Delete folder",
       danger: true,
-      onSubmit: async () => {
+      checkbox: {
+        label: "Also move all files inside this folder to Trash",
+        defaultChecked: false,
+      },
+      onSubmit: async (_val, deleteFiles) => {
         setError(null);
         setNotice(null);
         try {
-          await deleteFolder(folder.id);
-          setNotice(`Deleted folder "${folder.name}". Files were moved to "No folder".`);
+          const res = await deleteFolder(folder.id, Boolean(deleteFiles));
+          setNotice(
+            deleteFiles
+              ? `Deleted folder "${folder.name}" and moved ${res.trashedCount ?? 0} ${res.trashedCount === 1 ? "file" : "files"} to Trash.`
+              : `Deleted folder "${folder.name}". Files were moved to "No folder".`,
+          );
           setSelectedFolder("all");
+          await refresh("all");
         } catch (err) {
           setError(err instanceof Error ? err.message : "Could not delete folder.");
         }

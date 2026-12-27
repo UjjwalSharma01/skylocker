@@ -198,5 +198,14 @@ export function openDatabase(dataDir: string): DatabaseSync {
     db.exec("ALTER TABLE reports ADD COLUMN resolved INTEGER NOT NULL DEFAULT 0");
   }
 
+  const userCols = new Set(
+    (
+      db.prepare("PRAGMA table_info(users)").all() as Array<{ name: string }>
+    ).map((col) => col.name),
+  );
+  if (!userCols.has("default_folders_seeded")) {
+    db.exec("ALTER TABLE users ADD COLUMN default_folders_seeded INTEGER NOT NULL DEFAULT 0");
+  }
+
   return db;
 }

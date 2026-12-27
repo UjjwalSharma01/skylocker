@@ -26,6 +26,7 @@ import { RichTextViewer, ZipEntriesViewer, parseZipEntries, type ZipEntryInfo } 
 import { ShortcutsModal } from "./ui/ShortcutsModal.tsx";
 import { SmartVideoPlayer } from "./ui/SmartVideoPlayer.tsx";
 import { captureCanvasThumb, getCachedThumb, setCachedThumb } from "./ui/thumbCache.ts";
+import { DEFAULT_FOLDER_NAMES, matchAutoFolderName } from "./ui/autoFolders.ts";
 import {
   getSavedAutoLockMinutes,
   saveAutoLockMinutes,
@@ -355,6 +356,34 @@ export default function PersonalDrive({
       setSelectedIds([]);
       if (snap.migratedFromLegacy) {
         setNotice("Migrated your existing folders to Telegram so they sync across devices.");
+      }
+      // Seed pre-made default folders once per account (never resurrects deleted folders).
+      const DEFAULT_SEED_KEY = "skylocker_tg_defaults_seeded_v1";
+      if (!snap.manifestCorrupt && localStorage.getItem(DEFAULT_SEED_KEY) !== "1") {
+        try {
+          const existingNames = new Set(
+            snap.manifest.folders.map((f) => (f.name ?? "").toLowerCase()),
+          );
+          let curManifest = snap.manifest;
+          let curRef = snap.manifestRef;
+          let added = false;
+          for (const defName of DEFAULT_FOLDER_NAMES) {
+            if (existingNames.has(defName.toLowerCase())) continue;
+            const saved = await mod.createFolderInManifest(curManifest, curRef, defName, {
+              onFloodWait: (sec) => setFloodWaitSec(sec),
+            });
+            curManifest = saved.manifest;
+            curRef = saved.ref;
+            added = true;
+          }
+          localStorage.setItem(DEFAULT_SEED_KEY, "1");
+          if (added) {
+            setManifest(curManifest);
+            setManifestRef(curRef);
+          }
+        } catch {
+          // Non-fatal: defaults will retry next refresh.
+        }
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Could not read SkyLocker Drive.";
@@ -716,8 +745,15 @@ export default function PersonalDrive({
     const controller = new AbortController();
     transferAbortRef.current = controller;
     const startedAt = Date.now();
-    const targetFolderId =
+    let targetFolderId =
       selectedFolder !== "all" && selectedFolder !== "root" ? selectedFolder : null;
+    if (!targetFolderId) {
+      const autoName = matchAutoFolderName(file.name);
+      if (autoName) {
+        const match = folders.find((f) => f.name.toLowerCase() === autoName.toLowerCase());
+        if (match) targetFolderId = match.id;
+      }
+    }
     const targetFolderView = targetFolderId
       ? folders.find((f) => f.id === targetFolderId) ?? null
       : null;
@@ -982,25 +1018,46 @@ export default function PersonalDrive({
       setError("Folder data in SkyLocker Drive could not be read.");
       return;
     }
+    const insideFiles = files.filter((f) => fileFolderMap[f.id] === folder.id);
     setModal({
       mode: "confirm",
       title: `Delete "${folder.name}"?`,
-      description: 'Your files inside it will NOT be deleted — they will move to "No folder".',
+      description:
+        'By default, only the folder is removed and its files move safely to "No folder".',
       confirmLabel: "Delete folder",
       danger: true,
-      onSubmit: async () => {
+      checkbox:
+        insideFiles.length > 0
+          ? {
+              label: `Also delete ${insideFiles.length} ${insideFiles.length === 1 ? "file" : "files"} inside this folder from Telegram`,
+              defaultChecked: false,
+            }
+          : undefined,
+      onSubmit: async (_val, deleteFiles) => {
         setError(null);
         setNotice(null);
         setBusy(true);
         try {
           const mod = await import("./telegram/files.ts");
+          if (deleteFiles && insideFiles.length > 0) {
+            for (const f of insideFiles) {
+              await mod.deleteSavedFile(f, (sec) => setFloodWaitSec(sec));
+            }
+          }
           const saved = await mod.deleteFolderInManifest(manifest, manifestRef, folder.id, {
             onFloodWait: (sec) => setFloodWaitSec(sec),
           });
           setManifest(saved.manifest);
           setManifestRef(saved.ref);
           setSelectedFolder("all");
-          setNotice(`Deleted folder "${folder.name}". Files were moved to "No folder".`);
+          if (deleteFiles && insideFiles.length > 0) {
+            setNotice(
+              `Deleted folder "${folder.name}" and ${insideFiles.length} ${insideFiles.length === 1 ? "file" : "files"}.`,
+            );
+            await loadFiles();
+          } else {
+            setNotice(`Deleted folder "${folder.name}". Files were moved to "No folder".`);
+          }
         } catch (err) {
           setError(err instanceof Error ? err.message : "Could not delete folder.");
         } finally {

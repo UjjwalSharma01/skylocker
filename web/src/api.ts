@@ -154,8 +154,9 @@ export async function renameFolder(id: number, name: string): Promise<void> {
   });
 }
 
-export async function deleteFolder(id: number): Promise<void> {
-  await requestJson<{ ok: boolean }>(`/api/folders/${id}`, {
+export async function deleteFolder(id: number, deleteFiles = false): Promise<{ trashedCount?: number }> {
+  const qs = deleteFiles ? "?deleteFiles=1" : "";
+  return requestJson<{ ok: boolean; trashedCount?: number }>(`/api/folders/${id}${qs}`, {
     method: "DELETE",
   });
 }
