@@ -12,6 +12,14 @@ import { parseSingleRange, streamTelegramFile } from "./streamDownload.js";
 import { deleteFileSafely } from "./deleteFile.js";
 import { encryptFileChunked, getFileEncryptionMasterKey } from "./cryptoFile.js";
 import { claimTempSpace, releaseTempSpace } from "./diskSpace.js";
+import { FairQueue, QueueFullError } from "./fairQueue.js";
+
+const telegramUploadQueue = new FairQueue<number>({
+  running: Math.max(1, Number(process.env.UPLOAD_QUEUE_CONCURRENCY || 2)),
+  perUser: 1,
+  waiting: 40,
+  waitingPerUser: 10,
+});
 
 const MAX_FILE_SIZE = 2 * 1024 * 1024 * 1024; // 2 GB in v1
 const CHUNK_SIZE = 4 * 1024 * 1024; // 4 MiB per HTTP chunk
@@ -1108,7 +1116,25 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
       row.id,
     );
 
-    void runTelegramSaveJob(db, config, row);
+    const st = telegramUploadQueue.stats();
+    if (st.waiting >= 40) {
+      res.status(503).json({
+        error: "Upload queue is busy right now. Please try again in a minute.",
+      });
+      return;
+    }
+
+    void telegramUploadQueue
+      .run(row.user_id, () => runTelegramSaveJob(db, config, row))
+      .catch((err) => {
+        if (err instanceof QueueFullError) {
+          db.prepare("UPDATE files SET status = 'failed' WHERE id = ?").run(row.file_id);
+          db.prepare("UPDATE uploads SET stage = 'failed', error_message = ? WHERE id = ?").run(
+            err.message,
+            row.id,
+          );
+        }
+      });
 
     res.status(202).json({
       uploadId: row.id,
