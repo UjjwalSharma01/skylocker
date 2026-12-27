@@ -1163,42 +1163,38 @@ export default function Drive({ user, onLogout, onOpenAdmin, loggingOut }: Drive
             </button>
           </section>
 
-          {/* Slim static gradient storage card */}
-          <section className="relative rounded-[20px] border border-[var(--color-border-subtle)] bg-[#161616] overflow-hidden p-5">
+          {/* Slim static cobalt-dominant sandy gradient storage card */}
+          <section className="relative rounded-[20px] border border-[#3B82F6]/30 sl-storage-gradient overflow-hidden p-5">
             <div
               aria-hidden="true"
-              className="absolute inset-0 opacity-20 pointer-events-none"
-              style={{
-                background:
-                  "linear-gradient(120deg, #0A66F5 0%, #CFC6FF 45%, #FF7DA8 100%)",
-              }}
+              className="sl-grain absolute inset-0 pointer-events-none opacity-80"
             />
             <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="space-y-1">
-                <p className="text-xs text-[var(--color-muted)]">Storage used</p>
+                <p className="text-xs text-[#F2F2F2]/75">Storage used</p>
                 <p className="font-display font-semibold text-2xl text-[#F2F2F2] tabular-nums">
                   {formatSize(totalUsed)}{" "}
-                  <span className="text-sm font-sans font-normal text-[#9A9A9A]">
+                  <span className="text-sm font-sans font-normal text-[#F2F2F2]/75">
                     / {formatSize(quotaBytes)}
                   </span>
                 </p>
               </div>
 
               <div className="flex flex-wrap gap-2 text-xs">
-                <span className="rounded-full bg-[#0B0B0B]/60 border border-[#2A2A2A] px-3 py-1 text-[#F2F2F2] tabular-nums">
+                <span className="rounded-full bg-[#0B0B0B]/70 border border-white/15 px-3 py-1 text-[#F2F2F2] tabular-nums">
                   {fileCount} saved ({formatSize(savedBytes)})
                 </span>
                 {trashCount > 0 ? (
-                  <span className="rounded-full bg-[#FF5C5C]/15 border border-[#FF5C5C]/30 px-3 py-1 text-[#FF9B9B] tabular-nums">
+                  <span className="rounded-full bg-[#0B0B0B]/70 border border-[#FF5C5C]/40 px-3 py-1 text-[#FF9B9B] tabular-nums">
                     {trashCount} in Trash
                   </span>
                 ) : null}
                 {pendingBytes > 0 ? (
-                  <span className="rounded-full bg-[#FFB020]/15 border border-[#FFB020]/30 px-3 py-1 text-[#FFD59A] tabular-nums">
+                  <span className="rounded-full bg-[#0B0B0B]/70 border border-[#FFB020]/40 px-3 py-1 text-[#FFD59A] tabular-nums">
                     {formatSize(pendingBytes)} pending
                   </span>
                 ) : null}
-                <span className="rounded-full bg-[#0B0B0B]/60 border border-[#2A2A2A] px-3 py-1 text-[#9A9A9A] tabular-nums">
+                <span className="rounded-full bg-[#0B0B0B]/70 border border-white/15 px-3 py-1 text-[#E5E5E5] tabular-nums">
                   {formatSize(Math.max(0, quotaBytes - totalUsed))} free
                 </span>
               </div>
@@ -1208,7 +1204,7 @@ export default function Drive({ user, onLogout, onOpenAdmin, loggingOut }: Drive
                 {categoryStats.map(([label, bytes]) => (
                   <span
                     key={label}
-                    className="rounded-full bg-[#0B0B0B]/45 border border-[#2A2A2A] px-2.5 py-0.5 text-[11px] text-[#9A9A9A]"
+                    className="rounded-full bg-[#0B0B0B]/65 border border-white/15 px-2.5 py-0.5 text-[11px] text-[#E5E5E5]"
                   >
                     {label}: {formatSize(bytes)}
                   </span>

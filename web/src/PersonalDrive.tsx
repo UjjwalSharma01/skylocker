@@ -1212,28 +1212,24 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
             </button>
           </section>
 
-          {/* Slim static gradient storage card */}
-          <section className="relative rounded-[20px] border border-[var(--color-border-subtle)] bg-[#161616] overflow-hidden p-5">
+          {/* Slim static cobalt-dominant sandy gradient storage card */}
+          <section className="relative rounded-[20px] border border-[#3B82F6]/30 sl-storage-gradient overflow-hidden p-5">
             <div
               aria-hidden="true"
-              className="absolute inset-0 opacity-20 pointer-events-none"
-              style={{
-                background:
-                  "linear-gradient(120deg, #FF7DA8 0%, #FF8A2A 50%, #FFD59A 100%)",
-              }}
+              className="sl-grain absolute inset-0 pointer-events-none opacity-80"
             />
             <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="space-y-1">
-                <p className="text-xs text-[var(--color-muted)]">Saved Messages storage</p>
+                <p className="text-xs text-[#F2F2F2]/75">Saved Messages storage</p>
                 <p className="font-display font-semibold text-2xl text-[#F2F2F2] tabular-nums">
                   {formatSize(totalBytes)}{" "}
-                  <span className="text-sm font-sans font-normal text-[#9A9A9A]">
+                  <span className="text-sm font-sans font-normal text-[#F2F2F2]/75">
                     · {files.length} {files.length === 1 ? "file" : "files"}
                   </span>
                 </p>
               </div>
               <div className="flex flex-wrap gap-2 text-xs">
-                <span className="rounded-full bg-[#0B0B0B]/60 border border-[#2A2A2A] px-3 py-1 text-[#F2F2F2]">
+                <span className="rounded-full bg-[#0B0B0B]/70 border border-white/15 px-3 py-1 text-[#F2F2F2]">
                   Browser only · Zero server storage
                 </span>
                 <button
@@ -1241,8 +1237,8 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
                   onClick={() => setShowSettings(true)}
                   className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-medium transition-all cursor-pointer ${
                     encryptionEnabled && vaultPassphrase
-                      ? "bg-emerald-500/15 border-emerald-500/50 text-emerald-300 shadow-[0_0_14px_rgba(16,185,129,0.28)]"
-                      : "bg-[#0B0B0B]/60 border-[#2A2A2A] text-[#9A9A9A] hover:text-[#F2F2F2]"
+                      ? "bg-emerald-500/20 border-emerald-400/60 text-emerald-200 shadow-[0_0_14px_rgba(16,185,129,0.32)]"
+                      : "bg-[#0B0B0B]/70 border-white/15 text-[#E5E5E5] hover:text-[#FFFFFF]"
                   }`}
                 >
                   {encryptionEnabled && vaultPassphrase ? (
