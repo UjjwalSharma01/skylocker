@@ -218,6 +218,12 @@ export function openDatabase(dataDir: string): DatabaseSync {
   if (!folderCols.has("pinned")) {
     db.exec("ALTER TABLE folders ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0");
   }
+  if (!folderCols.has("encrypted")) {
+    db.exec("ALTER TABLE folders ADD COLUMN encrypted INTEGER NOT NULL DEFAULT 0");
+  }
+  if (!folderCols.has("enc_verify")) {
+    db.exec("ALTER TABLE folders ADD COLUMN enc_verify TEXT");
+  }
 
   return db;
 }

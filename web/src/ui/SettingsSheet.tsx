@@ -65,6 +65,12 @@ interface SettingsSheetProps {
     enabled: boolean;
     onToggle: (next: boolean) => void;
   };
+  cloudEncryptedFolders?: {
+    enabled: boolean;
+    onToggle: (next: boolean) => void;
+    unlockedCount: number;
+    onLockAll: () => void;
+  };
 }
 
 export function SettingsSheet({
@@ -75,6 +81,7 @@ export function SettingsSheet({
   signingOut,
   vault,
   cloudEncryptUpload,
+  cloudEncryptedFolders,
 }: SettingsSheetProps) {
   const [theme, setTheme] = useState<ThemeChoice>(() => getSavedTheme());
   const [showAdvanced, setShowAdvanced] = useState(false);
@@ -543,7 +550,7 @@ export function SettingsSheet({
           </div>
 
           {/* Advanced settings (collapsed by default) */}
-          {cloudEncryptUpload ? (
+          {cloudEncryptUpload || cloudEncryptedFolders ? (
             <div className="rounded-[16px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] overflow-hidden">
               <button
                 type="button"
@@ -571,32 +578,73 @@ export function SettingsSheet({
               </button>
 
               {showAdvanced ? (
-                <div className="border-t border-[var(--color-border-subtle)] px-4 py-3.5 space-y-3">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="space-y-0.5 min-w-0">
-                      <p className="text-xs font-medium text-[var(--color-ink)]">
-                        Encrypt &amp; upload files
-                      </p>
-                      <p className="text-[11px] text-[var(--color-muted)] leading-relaxed">
-                        Shows a small lock button before Upload file to encrypt files with a passphrase in your browser first.
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={cloudEncryptUpload.enabled}
-                      onClick={() => cloudEncryptUpload.onToggle(!cloudEncryptUpload.enabled)}
-                      className={`shrink-0 relative inline-flex h-6 w-11 items-center rounded-full transition-colors cursor-pointer ${
-                        cloudEncryptUpload.enabled ? "bg-[#0A66F5]" : "bg-[#2C2C2C]"
-                      }`}
-                    >
-                      <span
-                        className={`inline-block h-4 w-4 rounded-full bg-white shadow transition-transform ${
-                          cloudEncryptUpload.enabled ? "translate-x-6" : "translate-x-1"
+                <div className="border-t border-[var(--color-border-subtle)] px-4 py-3.5 space-y-4">
+                  {cloudEncryptUpload ? (
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="space-y-0.5 min-w-0">
+                        <p className="text-xs font-medium text-[var(--color-ink)]">
+                          Encrypt &amp; upload files
+                        </p>
+                        <p className="text-[11px] text-[var(--color-muted)] leading-relaxed">
+                          Shows a small lock icon before Upload file to encrypt individual files in your browser first.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={cloudEncryptUpload.enabled}
+                        onClick={() => cloudEncryptUpload.onToggle(!cloudEncryptUpload.enabled)}
+                        className={`shrink-0 relative inline-flex h-6 w-11 items-center rounded-full transition-colors cursor-pointer ${
+                          cloudEncryptUpload.enabled ? "bg-[#0A66F5]" : "bg-[#2C2C2C]"
                         }`}
-                      />
-                    </button>
-                  </div>
+                      >
+                        <span
+                          className={`inline-block h-4 w-4 rounded-full bg-white shadow transition-transform ${
+                            cloudEncryptUpload.enabled ? "translate-x-6" : "translate-x-1"
+                          }`}
+                        />
+                      </button>
+                    </div>
+                  ) : null}
+
+                  {cloudEncryptedFolders ? (
+                    <div className="space-y-2.5 pt-3 border-t border-[var(--color-border-subtle)]">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="space-y-0.5 min-w-0">
+                          <p className="text-xs font-medium text-[var(--color-ink)]">
+                            Encrypted folders
+                          </p>
+                          <p className="text-[11px] text-[var(--color-muted)] leading-relaxed">
+                            Lets you lock new folders with their own passphrase and 12-word recovery kit. Each folder unlocks independently.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={cloudEncryptedFolders.enabled}
+                          onClick={() => cloudEncryptedFolders.onToggle(!cloudEncryptedFolders.enabled)}
+                          className={`shrink-0 relative inline-flex h-6 w-11 items-center rounded-full transition-colors cursor-pointer ${
+                            cloudEncryptedFolders.enabled ? "bg-[#0A66F5]" : "bg-[#2C2C2C]"
+                          }`}
+                        >
+                          <span
+                            className={`inline-block h-4 w-4 rounded-full bg-white shadow transition-transform ${
+                              cloudEncryptedFolders.enabled ? "translate-x-6" : "translate-x-1"
+                            }`}
+                          />
+                        </button>
+                      </div>
+                      {cloudEncryptedFolders.unlockedCount > 0 ? (
+                        <button
+                          type="button"
+                          onClick={cloudEncryptedFolders.onLockAll}
+                          className="w-full rounded-[10px] border border-[#0A66F5]/35 bg-[#0A66F5]/12 px-3 py-2 text-xs font-medium text-[#9CC2FF] hover:bg-[#0A66F5]/22 transition-colors cursor-pointer"
+                        >
+                          Lock all encrypted folders ({cloudEncryptedFolders.unlockedCount} unlocked)
+                        </button>
+                      ) : null}
+                    </div>
+                  ) : null}
                 </div>
               ) : null}
             </div>

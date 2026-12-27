@@ -57,6 +57,7 @@ import { ProgressiveImageThumb, VideoPosterThumb } from "./ui/MediaThumb.tsx";
 import { DEFAULT_FOLDER_NAMES, matchAutoFolderName } from "./ui/autoFolders.ts";
 import { ContextMenu, type ContextMenuState } from "./ui/ContextMenu.tsx";
 import { LoadingDots } from "./ui/LoadingDots.tsx";
+import { CreateFolderModal, UnlockFolderView } from "./ui/EncryptedFolderModals.tsx";
 
 const DRAG_FILE_MIME = "application/x-skylocker-file-id";
 
@@ -222,6 +223,16 @@ export default function Drive({
     }
   });
   const [encUploadFile, setEncUploadFile] = useState<File | null>(null);
+  const [encFoldersEnabled, setEncFoldersEnabled] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("skylocker_cloud_enc_folders_enabled") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const [showCreateFolderModal, setShowCreateFolderModal] = useState(false);
+  // Per-folder in-memory passphrases (never saved to disk/localStorage/server).
+  const [unlockedFolderKeys, setUnlockedFolderKeys] = useState<Record<number, string>>({});
   const [encPassphrase, setEncPassphrase] = useState("");
   const [encShowPass, setEncShowPass] = useState(false);
   const [encBusy, setEncBusy] = useState(false);
@@ -421,26 +432,52 @@ export default function Drive({
       }
     }
 
+    let uploadTargetFile = file;
+    let isClientEncryptedUpload = false;
+    if (selectedFolderObj?.encrypted) {
+      const folderPass = unlockedFolderKeys[selectedFolderObj.id];
+      if (!folderPass) {
+        setError(`Unlock "${selectedFolderObj.name}" before uploading files into it.`);
+        return;
+      }
+      if (file.size > 1900 * 1024 * 1024) {
+        setError("Browser encryption inside encrypted folders supports files up to 1.9 GB.");
+        return;
+      }
+      try {
+        const { encryptFileInBrowser } = await import("./telegram/e2ee.ts");
+        const enc = await encryptFileInBrowser(file, folderPass);
+        uploadTargetFile = new File([enc.blob], enc.opaqueName, {
+          type: "application/octet-stream",
+        });
+        isClientEncryptedUpload = true;
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Could not encrypt file before upload.");
+        return;
+      }
+    }
+
     const now = Date.now();
     setUpload({
-      file,
+      file: uploadTargetFile,
       uploadId: "",
       stage: "uploading",
       uploadedBytes: 0,
       tgUploadedBytes: 0,
-      totalBytes: file.size,
+      totalBytes: uploadTargetFile.size,
       startedAt: now,
       tgStartedAt: null,
     });
 
     try {
-      await uploadFileResumable(file, {
+      await uploadFileResumable(uploadTargetFile, {
         folderId: targetFolderId,
         expiresHours: uploadExpiresHours ? Number(uploadExpiresHours) : null,
+        clientEncrypted: isClientEncryptedUpload,
         signal: controller.signal,
         onProgress: (info) => {
           setUpload((prev) => ({
-            file,
+            file: uploadTargetFile,
             uploadId: info.uploadId,
             stage: info.stage,
             uploadedBytes: info.uploadedBytes,
@@ -729,6 +766,10 @@ export default function Drive({
   }
 
   function handleCreateFolder() {
+    if (encFoldersEnabled) {
+      setShowCreateFolderModal(true);
+      return;
+    }
     setModal({
       mode: "prompt",
       title: "New folder",
@@ -993,6 +1034,58 @@ export default function Drive({
   async function handleDownloadFile(file: FileItem, skipBusyCheck = false) {
     if (!skipBusyCheck && download) return;
     if (file.clientEncrypted) {
+      const folderKey =
+        file.folderId !== null ? unlockedFolderKeys[file.folderId] : undefined;
+      if (folderKey) {
+        setError(null);
+        setNotice(null);
+        const controller = new AbortController();
+        downloadAbortRef.current = controller;
+        setDownload({
+          file,
+          downloadedBytes: 0,
+          totalBytes: file.size,
+          streamedToDisk: false,
+        });
+        try {
+          const cipherFile = await fetchCloudFileAsFile(file, {
+            signal: controller.signal,
+            onProgress: (downloadedBytes, totalBytes) => {
+              setDownload({
+                file,
+                downloadedBytes,
+                totalBytes,
+                streamedToDisk: false,
+              });
+            },
+          });
+          const bytes = new Uint8Array(await cipherFile.arrayBuffer());
+          const { decryptBytesInBrowser } = await import("./telegram/e2ee.ts");
+          const decrypted = await decryptBytesInBrowser(bytes, folderKey);
+          const blob = new Blob([decrypted.bytes as BlobPart], {
+            type: decrypted.meta.type || "application/octet-stream",
+          });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = decrypted.meta.name || file.name;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+          setNotice(`Decrypted & downloaded "${decrypted.meta.name}".`);
+          return;
+        } catch (err) {
+          if (err instanceof DOMException && err.name === "AbortError") {
+            setNotice("Download canceled.");
+            return;
+          }
+          // Fall through to manual passphrase prompt if this file used a different key.
+        } finally {
+          downloadAbortRef.current = null;
+          setDownload(null);
+        }
+      }
       setModal({
         mode: "prompt",
         title: "Unlock encrypted file",
@@ -1719,6 +1812,16 @@ export default function Drive({
                             <path d="M16 3a1 1 0 0 1 .7.3l4 4a1 1 0 0 1-.4 1.65l-3.2.8-3.6 3.6.7 3.7a1 1 0 0 1-1.69.9L9.3 14.7 4.7 19.3a1 1 0 0 1-1.4-1.4l4.6-4.6-3.25-3.21a1 1 0 0 1 .9-1.69l3.7.7 3.6-3.6.8-3.2A1 1 0 0 1 16 3Z" />
                           </svg>
                         ) : null}
+                        {folder.encrypted ? (
+                          <svg
+                            viewBox="0 0 24 24"
+                            fill="currentColor"
+                            className={`h-3 w-3 shrink-0 ${unlockedFolderKeys[folder.id] ? "text-emerald-400" : "text-[#6BA5FF]"}`}
+                            aria-hidden="true"
+                          >
+                            <path d="M12 2a5 5 0 0 0-5 5v3H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-1V7a5 5 0 0 0-5-5Zm-3 8V7a3 3 0 1 1 6 0v3H9Z" />
+                          </svg>
+                        ) : null}
                         <span className="truncate">{folder.name}</span>
                       </span>
                       <span className="text-xs opacity-60 tabular-nums">{folder.fileCount}</span>
@@ -1846,6 +1949,22 @@ export default function Drive({
               </h1>
               {activeFolder ? (
                 <div className="flex flex-wrap items-center gap-2 pt-1.5">
+                  {activeFolder.encrypted && unlockedFolderKeys[activeFolder.id] ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUnlockedFolderKeys((prev) => {
+                          const next = { ...prev };
+                          delete next[activeFolder.id];
+                          return next;
+                        });
+                        setNotice(`Locked "${activeFolder.name}".`);
+                      }}
+                      className="rounded-[10px] border border-emerald-500/35 bg-emerald-500/12 px-3 py-1.5 text-xs font-medium text-emerald-300 hover:bg-emerald-500/20 transition-colors cursor-pointer"
+                    >
+                      Lock folder
+                    </button>
+                  ) : null}
                   <button
                     type="button"
                     onClick={() => void openFolderSharePanel(activeFolder)}
@@ -2406,7 +2525,21 @@ export default function Drive({
           ) : null}
 
           {/* Files */}
-          {loading ? (
+          {activeFolder?.encrypted &&
+          activeFolder.encVerify &&
+          !unlockedFolderKeys[activeFolder.id] ? (
+            <UnlockFolderView
+              folderName={activeFolder.name}
+              encVerify={activeFolder.encVerify}
+              onUnlock={(pass) => {
+                setUnlockedFolderKeys((prev) => ({
+                  ...prev,
+                  [activeFolder.id]: pass,
+                }));
+                setNotice(`Unlocked "${activeFolder.name}".`);
+              }}
+            />
+          ) : loading ? (
             <div className="rounded-[24px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] p-12 text-center text-sm text-[var(--color-muted)]">
               Opening your files...
             </div>
@@ -3067,10 +3200,48 @@ export default function Drive({
               }
             },
           }}
+          cloudEncryptedFolders={{
+            enabled: encFoldersEnabled,
+            onToggle: (next) => {
+              setEncFoldersEnabled(next);
+              try {
+                if (next) localStorage.setItem("skylocker_cloud_enc_folders_enabled", "1");
+                else localStorage.removeItem("skylocker_cloud_enc_folders_enabled");
+              } catch {
+                // ignore
+              }
+            },
+            unlockedCount: Object.keys(unlockedFolderKeys).length,
+            onLockAll: () => {
+              setUnlockedFolderKeys({});
+              setNotice("Locked all encrypted folders.");
+            },
+          }}
         />
       ) : null}
 
       {modal ? <PromptModal state={modal} onClose={() => setModal(null)} /> : null}
+      {showCreateFolderModal ? (
+        <CreateFolderModal
+          existingNames={folders.map((f) => f.name)}
+          onClose={() => setShowCreateFolderModal(false)}
+          onCreate={async ({ name, encrypted, encVerify, passphrase }) => {
+            setError(null);
+            setNotice(null);
+            const created = await createFolder(
+              name,
+              encrypted ? { encrypted: true, encVerify } : undefined,
+            );
+            if (encrypted && passphrase) {
+              setUnlockedFolderKeys((prev) => ({ ...prev, [created.id]: passphrase }));
+              setNotice(`Encrypted folder "${created.name}" created and unlocked.`);
+            } else {
+              setNotice(`Folder "${created.name}" created.`);
+            }
+            setSelectedFolder(created.id);
+          }}
+        />
+      ) : null}
       {encUploadFile ? (
         <div
           className="fixed inset-0 z-50 bg-[#0B0B0B]/80 backdrop-blur-xs flex items-center justify-center p-4"

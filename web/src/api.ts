@@ -138,6 +138,8 @@ export interface FolderItem {
   createdAt: number;
   fileCount: number;
   pinned?: boolean;
+  encrypted?: boolean;
+  encVerify?: string | null;
 }
 
 export async function fetchFolders(): Promise<FolderItem[]> {
@@ -147,10 +149,16 @@ export async function fetchFolders(): Promise<FolderItem[]> {
   return data.folders;
 }
 
-export async function createFolder(name: string): Promise<FolderItem> {
+export async function createFolder(
+  name: string,
+  options?: { encrypted?: boolean; encVerify?: string },
+): Promise<FolderItem> {
   const data = await requestJson<{ folder: FolderItem }>("/api/folders", {
     method: "POST",
-    body: JSON.stringify({ name }),
+    body: JSON.stringify({
+      name,
+      ...(options?.encrypted ? { encrypted: true, encVerify: options.encVerify } : {}),
+    }),
   });
   return data.folder;
 }

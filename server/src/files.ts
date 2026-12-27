@@ -697,6 +697,7 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
     const folders = db
       .prepare(
         `SELECT f.id, f.name, f.created_at AS createdAt, f.pinned AS pinned,
+                f.encrypted AS encrypted, f.enc_verify AS encVerify,
                 (SELECT COUNT(DISTINCT fl.id)
                  FROM files fl
                  JOIN parts p ON p.file_id = fl.id
@@ -710,12 +711,15 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
       name: string;
       createdAt: number;
       pinned: number;
+      encrypted: number;
+      encVerify: string | null;
       fileCount: number;
     }>;
     res.json({
       folders: folders.map((f) => ({
         ...f,
         pinned: Boolean(f.pinned),
+        encrypted: Boolean(f.encrypted),
       })),
     });
   });
@@ -736,10 +740,18 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
       return;
     }
 
+    const encrypted = req.body?.encrypted === true ? 1 : 0;
+    const rawVerify =
+      encrypted && typeof req.body?.encVerify === "string" ? req.body.encVerify.trim() : null;
+    if (encrypted && (!rawVerify || rawVerify.length > 2048)) {
+      res.status(400).json({ error: "Missing folder encryption verifier." });
+      return;
+    }
+
     const now = Date.now();
     const inserted = db
-      .prepare("INSERT INTO folders (user_id, name, created_at) VALUES (?, ?, ?)")
-      .run(user.id, name, now);
+      .prepare("INSERT INTO folders (user_id, name, encrypted, enc_verify, created_at) VALUES (?, ?, ?, ?, ?)")
+      .run(user.id, name, encrypted, rawVerify, now);
     res.status(201).json({
       folder: {
         id: Number(inserted.lastInsertRowid),
@@ -747,6 +759,8 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
         createdAt: now,
         fileCount: 0,
         pinned: false,
+        encrypted: Boolean(encrypted),
+        encVerify: rawVerify,
       },
     });
   });
