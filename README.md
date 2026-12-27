@@ -6,9 +6,9 @@
 
 # Your files. In your locker.
 
-**Upload, preview, and share files — stored on Telegram.**
+**Free cloud storage with shareable links in a Google Drive–style UI, backed by Telegram — no Telegram account needed for Cloud mode.**
 
-Open-source web drive with **two modes**: straight from your browser to your own Saved Messages, or an invite-only Cloud drive backed by dual private channels.
+Open-source web drive with **two modes**: straight from your browser to your own private **SkyLocker Drive** Telegram channel (**live now**), or a self-hosted **SkyLocker Cloud** drive backed by dual private channels (**under development for public hosting; VPS-ready**).
 
 <p>
   <a href="https://skylocker.pages.dev">
@@ -26,7 +26,7 @@ Open-source web drive with **two modes**: straight from your browser to your own
   </a>
   <img src="https://img.shields.io/badge/Node.js-22.5%2B-0A66F5?style=flat-square&labelColor=161616" alt="Node.js 22.5+" />
   <img src="https://img.shields.io/badge/React-19-CFC6FF?style=flat-square&labelColor=161616" alt="React 19" />
-  <img src="https://img.shields.io/badge/Encryption-AES--256--GCM-FF7DA8?style=flat-square&labelColor=161616" alt="AES-256-GCM" />
+  <img src="https://img.shields.io/badge/Encryption-AES--256--GCM-0A66F5?style=flat-square&labelColor=161616" alt="AES-256-GCM" />
   <img src="https://img.shields.io/badge/Storage-Telegram%20API-FF8A2A?style=flat-square&labelColor=161616" alt="Telegram API" />
 </p>
 
@@ -47,44 +47,41 @@ We saw this meme floating around on X. **So we took it literally and built a who
 <div align="center">
   <img src="docs/tg-meme.png" alt="Parody tweet meme joking about Telegram being free storage" width="520" />
   <br />
-  
   <p align="center"><sub><a href="https://x.com/telegram/status/2136470771820093480">Source: the post on X</a></sub></p>
-  
 </div>
 
 <br />
 
 ## Two ways to store
 
-SkyLocker gives you a single clean drive interface with **two completely separate storage modes**.
+SkyLocker gives you **one clean drive interface** with two completely separate storage sources. Use **Switch** anytime to move between them without logging out.
 
-| | **Your own Telegram** | **SkyLocker Cloud** |
+| | **Your own Telegram** *(Live now)* | **SkyLocker Cloud** *(Under development · VPS-ready)* |
 |---|---|---|
-| **Where files live** | Your personal **Saved Messages** | Owner's **two private Telegram channels** (main + backup) |
-| **Login** | Phone → 6-digit OTP → 2FA (if enabled) | Email + password + one-time **invite code** |
+| **Where files live** | A dedicated private **`SkyLocker Drive`** channel inside your Telegram account | Owner's **two private Telegram channels** (main + backup) |
+| **Login** | QR code or Phone → 6-digit OTP → 2FA (if enabled) | Email + password + invite code (`OWNER_EMAIL` sets Admin) |
 | **Server involvement** | **None.** Browser talks straight to Telegram (MTProto) | Express + SQLite backend handles auth, metadata, shares, and backups |
-| **Encryption** | Optional **Vault** — encrypted in your browser with your passphrase (AES-256-GCM) | Chunked **AES-256-GCM** encrypted by the server before reaching Telegram |
-| **File size limit** | **2 GB** per file (**4 GB** with Telegram Premium) | Splits large files across parts in dual channels |
-| **Folders & rename** | Saved in message captions + local fallback (no re-upload) | Stored in SQLite (instant rename/move, Trash & Restore) |
-| **Share links** | Download or forward right inside Telegram | Expiring links, download limits, passwords, Range resume & abuse protection |
+| **Encryption** | Optional **Vault** + per-folder **Encrypted folders** with 12-word & `.json` recovery kits (AES-256-GCM in browser) | Chunked server **AES-256-GCM** + optional per-file/per-folder browser encryption |
+| **Large uploads** | **Up to 8 GB** via automatic multipart splitting | **Up to 8 GB** via rolling 1.9 GB buffer (capped server disk) |
+| **Folders & Notes** | Auto-folders (`Photos`, `Videos`, `Documents`, `Music`), pinned folder cards, Notes (`.md` diary), instant rename/move | Same unified folders & Notes, plus Trash/Restore & activity log |
+| **Share links** | Download, forward, or send to SkyCloud | Customizable **file & folder** links (`Hours`/`Days`/`Date`/`Never`, limits, password, preview/download toggles), **Links** dashboard, encrypted-folder passphrase unlock & report protection |
 
-> **Honest note on encryption:**
-> - In **Your own Telegram** mode with **Vault** turned on, files and names are encrypted in your browser with your passphrase before upload. **If you forget that passphrase, you won't be able to open those files again.**
-> - In **SkyLocker Cloud** mode, files are encrypted before they reach Telegram, and the server holds the encryption key to handle abuse or legal requests.
+> **Honest note on encryption & status:**
+> - **Public hosting:** The live site at [skylocker.pages.dev](https://skylocker.pages.dev) keeps `VITE_CLOUD_ENABLED=false`, so **Your own Telegram** runs 100% in your browser while **SkyLocker Cloud** stays marked **Under development** until we move it to a dedicated VPS.
+> - **Zero-knowledge Vault / Encrypted folders:** Files encrypted in your browser with your passphrase cannot be recovered without that passphrase or your downloaded recovery kit.
 
 <br />
 
 ## What's inside
 
-- **Drop it. Keep it. Share it.** — Drag files from your computer straight into the current folder, or drag files/selections between folders with live drop highlights.
-- **In-browser previews** — View images, videos, audio, PDFs, and text files without downloading first (works in both Cloud and Own Telegram modes).
-- **Unified dark/light UI** — Built with **Bricolage Grotesque** and **Inter**, CSS design tokens, inline SVG grain, a single `FileIcon` type map (with extension badges), Grid/List views, `/` search shortcut, multi-select bar, and Dark / Light / System themes.
-- **Calm inside, expressive outside** — Landing page uses GSAP, SplitText, ScrollTrigger, and Lenis (respects `prefers-reduced-motion` and pauses off-screen loops). Drive and Admin stay snappy with no scroll effects.
-- **Share links that hold up** — Set expiry times, download limits (enforced even on Range requests, with signed resume cookies), and optional passwords.
-- **Abuse-resistant reporting** — Public share pages include a quiet **Report this file** form. Links auto-disable only after **5 unique reporters** (HMAC-hashed IPs, never raw), always return the same neutral reply so nobody learns the threshold, and the owner can review reports in **Admin → Reports** to either **Allow sharing** (resets resolved reports) or **Delete**.
-- **Retry-safe dual-channel delete** — Deletes revoke share links first, mark the file `deleting`, remove both main and backup Telegram messages, and automatically retry any stuck deletes on startup and hourly.
-- **No native browser popups** — Custom dark modals, portal-rendered action menus (never clipped by table scroll), searchable worldwide country code picker, 6-box OTP input with paste/autofill, and smooth `Opening your locker` transition.
-- **Encrypted DB backups** — Take AES-256-GCM encrypted SQLite snapshots straight to your backup Telegram channel and restore/verify them anytime.
+- **Modern Drive UI** — Layered illustrated **Folders** cards (pin your favorites to `My Drive`), compact **5-column preview grid** with crisp extension badges (`JPG`, `MP4`, `PDF`, `MD`, `ENC`), **Storage donut + 7-day Uploads** overview (no storage limit bars), and full **List / Grid** toggle.
+- **Built-in Notes tab** — A distraction-free `Write it down.` notepad with **Write / Preview** Markdown mode, live word & character counts, folder picker, and optional auto-expiry in Cloud mode. Notes save directly as `.md` files in your drive.
+- **Fast previews & Smart Video Player** — Progressive image thumbnails, video poster frames, ZIP entry viewer, Markdown/code viewer, and a browser-side video player with playback speed (`0.75×`–`2×`), local `.srt`/`.vtt` subtitles, Picture-in-Picture, and VLC/Stream URL fallback.
+- **Effortless organization** — Pre-made auto-routed folders (`Photos`, `Videos`, `Documents`, `Music`), right-click & compact `•••` menus, nested **`Move to ▸`**, drag-and-drop moves (including dragging to Trash or Restore), multi-select bulk actions, and `/` search shortcut.
+- **Privacy controls (Advanced settings)** — Subtle muted-grey collapsible **Advanced settings** to toggle **Vault settings**, **Encrypt & upload files**, **Encrypted folders** (with 12-word recovery phrase + `.json` kit), and stealth **Hide encrypted folders**.
+- **Workspace Switcher** — Switch cleanly between **Your own Telegram**, **SkyLocker Cloud**, and **Home** without repeatedly re-entering OTPs.
+- **Customizable Share Links & Links Dashboard** *(Cloud)* — Share individual files or **entire folders** (only saved files inside that folder via HMAC-sealed IDs) with custom titles, **`Hours | Days | Date | Never`** expiry, download limits, optional passwords, and preview/download toggles. Encrypted folder share links prompt recipients for the folder's passphrase directly in the browser. Manage, filter, search, and bulk-revoke links from the **Links** tab (with clear notice if a link is disabled due to persistent reports).
+- **Abuse-resistant & retry-safe** *(Cloud)* — Neutral report form (auto-disables after **5 unique reporters**, HMAC-hashed IPs), owner review in **Admin → Reports**, and retry-safe dual-channel Telegram deletes.
 
 <br />
 
@@ -93,11 +90,12 @@ SkyLocker gives you a single clean drive interface with **two completely separat
 ```text
 Skylocker/
 ├── server/          Node 22.5+ · Express 5 · TypeScript · node:sqlite · teleproto@1.237.1
-│   └── src/         auth, files, shares, admin, dual-channel delete, cryptoFile, backups
+│   └── src/         auth, files, shares (file + folder + Links API), admin, dual-channel delete, cryptoFile, backups
 ├── web/             React 19 · Vite 8 · Tailwind CSS 4 · GSAP 3 · Lenis · teleproto@1.237.1
 │   └── src/
-│       ├── telegram/  Only frontend folder importing teleproto (lazy-loaded)
-│       └── ui/        Shared FileIcon, DriveMenu, PromptModal, SettingsSheet, LockerOpening, etc.
+│       ├── telegram/  Only frontend folder importing teleproto (lazy-loaded, browser-side E2EE + recovery)
+│       └── ui/        FolderCardArt, StorageOverview, NotesView, LinksView, ShareModal, EncryptedFolderModals, SmartVideoPlayer, ContextMenu, DriveMenu, etc.
+├── deploy/          VPS-ready systemd service, update.sh, and step-by-step VPS_SETUP.md
 ├── docs/            README assets (logo, landing screenshot, meme)
 ├── Caddyfile        HTTPS reverse proxy config for production
 └── .env.example     Template for server environment variables
@@ -127,9 +125,9 @@ VITE_API_ID=your_api_id
 VITE_API_HASH=your_api_hash
 ```
 
-### 3. Configure **SkyLocker Cloud** mode (server)
+### 3. Configure **SkyLocker Cloud** mode (local or VPS)
 
-Copy `.env.example` to `.env` in the repo root and fill in all 7 required variables:
+Copy `.env.example` to `.env` in the repo root and fill in the required variables:
 
 | Variable | Where to get it |
 |---|---|
@@ -138,28 +136,23 @@ Copy `.env.example` to `.env` in the repo root and fill in all 7 required variab
 | `MAIN_CHANNEL_ID`, `BACKUP_CHANNEL_ID` | Private Telegram channels where your bot is admin (**Post** + **Delete**) |
 | `SESSION_SECRET` | `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"` |
 | `DB_BACKUP_KEY` | `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"` |
+| `OWNER_EMAIL` *(optional)* | Pins Admin/owner role to this exact email |
 | `FILE_ENC_KEY` *(optional)* | Separate 32-byte hex key for file encryption (falls back to `DB_BACKUP_KEY` via HKDF) |
 
-The server refuses to start if any required secret is missing.
-
-### 4. Create your first invite code
-
-The **first account created** becomes `owner` (everyone after is a normal `user`):
+### 4. Create your first invite code & run locally
 
 ```bash
 cd server && npm run invite:create
 ```
 
-### 5. Run locally
-
-In two terminals:
+Build the Cloud-enabled frontend and start Express on `http://localhost:3000`:
 
 ```bash
-cd server && npm run dev
-cd web && npm run dev
+cd web && VITE_CLOUD_ENABLED=true npm run build
+cd ../server && npm run build && npm start
 ```
 
-Open `http://localhost:5173` (or build `web/` and run `server/` to serve both API + site on `http://localhost:3000`).
+*(Or run `npm run dev` in both `server/` and `web/` for live reload.)*
 
 <br />
 
@@ -177,23 +170,16 @@ Run inside `server/`:
 
 <br />
 
-## Production deploy
+## VPS deployment (ready for later)
 
-> **Use a server with a persistent disk** (VPS + Caddy, or similar). Do **not** deploy Cloud mode to an ephemeral host that wipes disk on restart — SQLite (`data/skylocker.db`) and the bot session (`data/bot-session/`) need persistent storage.
+When you're ready to launch **SkyLocker Cloud** on a persistent VPS (Oracle Cloud Free Tier, Hetzner, DigitalOcean, etc.), follow the full guide in [`deploy/VPS_SETUP.md`](deploy/VPS_SETUP.md).
 
-```bash
-cd server && npm ci && npm run build
-cd ../web && npm ci && npm run build
-cd ../server && NODE_ENV=production npm start
-```
+Includes:
+- [`deploy/skylocker.service`](deploy/skylocker.service) — hardened `systemd` unit with auto-restart
+- [`deploy/update.sh`](deploy/update.sh) — one-command pull, build (`VITE_CLOUD_ENABLED=true`), and restart
+- [`Caddyfile`](Caddyfile) — automatic HTTPS reverse proxy (or use a Cloudflare Tunnel with zero open ports)
 
-When `web/dist` exists, Express serves both the API and frontend on port `3000`. Put **Caddy** in front using the included [`Caddyfile`](Caddyfile) (replace `your-domain.example` with your domain) and store a copy of `DB_BACKUP_KEY` safely outside the server.
-
-### Before inviting people outside your circle
-- **Malware scanning** (e.g., ClamAV) before marking uploads saved or serving public shares
-- **Abuse monitoring** — check **Admin → Reports** regularly and integrate image safety scanning if opening shares publicly
-- **Disk monitoring** — watch free space for `tmp/uploads/` and `data/skylocker.db`
-- **Test restores** — periodically verify `npm run backup:restore` works with a recent backup message ID
+> **Static hosting note:** Keep `VITE_CLOUD_ENABLED` unset (or `false`) on Cloudflare Pages so the public site only runs browser-side **Your own Telegram** mode and shows **Under development** for Cloud until your VPS is live.
 
 <br />
 
@@ -201,7 +187,7 @@ When `web/dist` exists, Express serves both the API and frontend on port `3000`.
 
 SkyLocker is a **solo indie project, built on a small budget**.
 
-- **Help wanted:** share links and affordable Cloud hosting — see [CONTRIBUTING.md](CONTRIBUTING.md).
+- **Help wanted:** affordable Cloud VPS hosting and testing — see [CONTRIBUTING.md](CONTRIBUTING.md).
 - **Optional support via UPI (India):** `xtanmay@fam`
 - **Licence:** Released under the [MIT License](LICENSE) — please keep the copyright credit (`Copyright (c) 2026 Tanmay Verma`).
 
