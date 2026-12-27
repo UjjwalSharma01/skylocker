@@ -23,6 +23,7 @@ import { GitHubLink, GitHubSidebarLink } from "./ui/GitHubLink.tsx";
 import { blobToThumbnailDataUrl } from "./ui/thumbnail.ts";
 import { WorkspaceMenu } from "./ui/WorkspaceMenu.tsx";
 import { RichTextViewer, ZipEntriesViewer, parseZipEntries, type ZipEntryInfo } from "./ui/RichViewer.tsx";
+import { ShortcutsModal } from "./ui/ShortcutsModal.tsx";
 
 interface PersonalDriveProps {
   cloudSignedIn: boolean;
@@ -135,6 +136,7 @@ export default function PersonalDrive({
     }
   });
   const [showSettings, setShowSettings] = useState(false);
+  const [showShortcuts, setShowShortcuts] = useState(false);
   const [encryptionEnabled, setEncryptionEnabled] = useState<boolean>(() => {
     try {
       return sessionStorage.getItem(VAULT_ENABLED_SESSION_KEY) === "1";
@@ -193,6 +195,7 @@ export default function PersonalDrive({
   const searchInputRef = useRef<HTMLInputElement>(null);
   const transferAbortRef = useRef<AbortController | null>(null);
   const dragDepthRef = useRef(0);
+  const startUploadRef = useRef<(file: File) => Promise<void>>(async () => {});
 
   const canStreamToDisk =
     typeof (window as { showSaveFilePicker?: unknown }).showSaveFilePicker === "function";
@@ -221,14 +224,59 @@ export default function PersonalDrive({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      const inField =
+        tag === "INPUT" ||
+        tag === "TEXTAREA" ||
+        tag === "SELECT" ||
+        Boolean((e.target as HTMLElement | null)?.isContentEditable);
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+        return;
+      }
+      if (inField) return;
+      if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      } else if (e.key === "?" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        setShowShortcuts((prev) => !prev);
+      }
+    };
+    const onPaste = (e: ClipboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (
+        tag === "INPUT" ||
+        tag === "TEXTAREA" ||
+        tag === "SELECT" ||
+        Boolean((e.target as HTMLElement | null)?.isContentEditable)
+      ) {
+        return;
+      }
+      const items = e.clipboardData?.files;
+      if (!items || items.length === 0) return;
+      const pasted = items[0];
+      if (!pasted || pasted.size <= 0) return;
       e.preventDefault();
-      searchInputRef.current?.focus();
+      const named =
+        pasted.name && pasted.name !== "image.png"
+          ? pasted
+          : new File(
+              [pasted],
+              `pasted-${new Date().toISOString().replace(/[:.]/g, "-")}.${pasted.type.split("/")[1] || "png"}`,
+              { type: pasted.type || "image/png" },
+            );
+      void startUploadRef.current(named);
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("paste", onPaste);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("paste", onPaste);
+    };
   }, []);
 
   const loadFiles = useCallback(async () => {
@@ -447,6 +495,10 @@ export default function PersonalDrive({
       controller.abort();
     };
   }, [viewMode, visibleFiles, activePassphrase]);
+
+  useEffect(() => {
+    startUploadRef.current = startUpload;
+  });
 
   const totalBytes = useMemo(() => files.reduce((sum, f) => sum + f.size, 0), [files]);
 
@@ -1430,9 +1482,18 @@ export default function PersonalDrive({
                 type="search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search files... (press /)"
-                className="w-full rounded-[14px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] px-4 py-2.5 text-sm text-[var(--color-ink)] placeholder:text-[var(--color-muted)]/70 focus:border-[#0A66F5] focus:outline-none transition-colors"
+                placeholder="Search files... (/ or Ctrl+K)"
+                className="w-full rounded-[14px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] pl-4 pr-10 py-2.5 text-sm text-[var(--color-ink)] placeholder:text-[var(--color-muted)]/70 focus:border-[#0A66F5] focus:outline-none transition-colors"
               />
+              <button
+                type="button"
+                onClick={() => setShowShortcuts(true)}
+                title="Keyboard shortcuts (?)"
+                aria-label="Keyboard shortcuts"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-[7px] border border-[var(--color-border-subtle)] bg-[#0B0B0B] px-1.5 py-0.5 font-mono text-[10px] text-[var(--color-muted)] hover:text-[#F2F2F2] hover:border-[#3A3A3A] cursor-pointer transition-colors"
+              >
+                ?
+              </button>
             </div>
             <select
               aria-label="Sort files"
@@ -1992,6 +2053,7 @@ export default function PersonalDrive({
       ) : null}
 
       {modal ? <PromptModal state={modal} onClose={() => setModal(null)} /> : null}
+      {showShortcuts ? <ShortcutsModal onClose={() => setShowShortcuts(false)} /> : null}
     </div>
   );
 }
