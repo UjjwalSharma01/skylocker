@@ -742,118 +742,25 @@ export default function Drive({
 
   /**
    * Central move guard for SkyLocker Cloud:
-   * - Moving/dragging files OUT of an encrypted folder is blocked (never decrypts or moves out).
-   * - Moving/dragging normal files INTO an encrypted folder encrypts them as NEW files inside it.
+   * - Moving/dragging files OUT of an encrypted folder is blocked.
+   * - Moving/dragging normal files INTO an encrypted folder moves them directly (no duplicate copy).
    */
   async function performMoveFiles(ids: number[], targetFolderId: number | null, targetLabel: string) {
     if (ids.length === 0) return;
-    const targetFolder =
-      targetFolderId !== null ? folders.find((f) => f.id === targetFolderId) ?? null : null;
     const items = ids
       .map((id) => files.find((f) => f.id === id))
       .filter((f): f is FileItem => Boolean(f));
 
-    // Rule 1: Never allow moving encrypted files out of an encrypted folder.
+    // Never allow moving files out of an encrypted folder.
     for (const item of items) {
       const srcFolder =
         item.folderId !== null ? folders.find((f) => f.id === item.folderId) ?? null : null;
       if (srcFolder?.encrypted && targetFolderId !== srcFolder.id) {
-        setError("Encrypted files stay locked inside their encrypted folder and cannot be moved out.");
-        return;
-      }
-      if (item.clientEncrypted && srcFolder?.encrypted) {
-        setError("Encrypted files stay locked inside their encrypted folder and cannot be moved out.");
+        setError("Files inside an encrypted folder stay locked inside it and cannot be moved out.");
         return;
       }
     }
 
-    // Rule 2: Moving normal files INTO an encrypted folder creates encrypted copies inside it.
-    if (targetFolder?.encrypted) {
-      const folderKey = unlockedFolderKeys[targetFolder.id];
-      if (!folderKey) {
-        setError(`Unlock "${targetFolder.name}" before moving files into it.`);
-        return;
-      }
-      if (crossTransfer) return;
-
-      const MAX_ENC_BYTES = 1900 * 1024 * 1024;
-      const toEncrypt = items.filter((f) => f.folderId !== targetFolder.id);
-      if (toEncrypt.length === 0) return;
-      for (const f of toEncrypt) {
-        if (f.clientEncrypted) {
-          setError(`"${f.name}" is already encrypted and cannot be re-encrypted into another folder.`);
-          return;
-        }
-        if (f.size > MAX_ENC_BYTES) {
-          setError(`"${f.name}" is larger than 1.9 GB (browser encryption limit).`);
-          return;
-        }
-      }
-
-      const controller = new AbortController();
-      crossAbortRef.current = controller;
-      setError(null);
-      setNotice(null);
-      setBusyId(-1);
-      try {
-        const { encryptFileInBrowser } = await import("./telegram/e2ee.ts");
-        for (const f of toEncrypt) {
-          setCrossTransfer({
-            name: f.name,
-            label: `Encrypting for "${targetFolder.name}"…`,
-            done: 0,
-            total: Math.max(1, f.size),
-          });
-          const plainFile = await fetchCloudFileAsFile(f, {
-            signal: controller.signal,
-            onProgress: (done, total) => {
-              setCrossTransfer({
-                name: f.name,
-                label: `Reading for encryption…`,
-                done,
-                total: Math.max(1, total),
-              });
-            },
-          });
-          const enc = await encryptFileInBrowser(plainFile, folderKey);
-          const cipherFile = new File([enc.blob], enc.opaqueName, {
-            type: "application/octet-stream",
-          });
-          await uploadFileResumable(cipherFile, {
-            folderId: targetFolder.id,
-            clientEncrypted: true,
-            signal: controller.signal,
-            onProgress: (info) => {
-              setCrossTransfer({
-                name: f.name,
-                label: `Saving encrypted copy…`,
-                done: info.stage === "uploading_main" ? info.tgUploadedBytes : info.uploadedBytes,
-                total: Math.max(1, info.totalBytes),
-              });
-            },
-          });
-        }
-        setNotice(
-          toEncrypt.length === 1
-            ? `Encrypted a new copy of "${toEncrypt[0]!.name}" into "${targetFolder.name}".`
-            : `Encrypted ${toEncrypt.length} new copies into "${targetFolder.name}".`,
-        );
-        await refresh(selectedFolder);
-      } catch (err) {
-        if (err instanceof DOMException && err.name === "AbortError") {
-          setNotice("Encryption canceled.");
-        } else {
-          setError(err instanceof Error ? err.message : "Could not encrypt file into folder.");
-        }
-      } finally {
-        crossAbortRef.current = null;
-        setCrossTransfer(null);
-        setBusyId(null);
-      }
-      return;
-    }
-
-    // Standard move between unencrypted folders.
     setError(null);
     setNotice(null);
     setBusyId(-1);
@@ -1512,14 +1419,29 @@ export default function Drive({
     await refresh(selectedFolder);
   }
 
+  const encryptedFolderIds = useMemo(
+    () => new Set(folders.filter((f) => f.encrypted).map((f) => f.id)),
+    [folders],
+  );
+
+  function isFileMasked(file: FileItem): boolean {
+    if (file.folderId === null || !encryptedFolderIds.has(file.folderId)) return false;
+    return !(selectedFolder === file.folderId && unlockedFolderKeys[file.folderId]);
+  }
+
   const categoryStats = useMemo(() => {
     const map = new Map<string, number>();
     for (const f of files) {
-      const cat = classifyCategory(f);
-      map.set(cat, (map.get(cat) ?? 0) + f.size);
+      if (f.folderId !== null && encryptedFolderIds.has(f.folderId)) {
+        const label = hideEncNow ? "Hidden" : "Encrypted";
+        map.set(label, (map.get(label) ?? 0) + f.size);
+      } else {
+        const cat = classifyCategory(f);
+        map.set(cat, (map.get(cat) ?? 0) + f.size);
+      }
     }
     return [...map.entries()].sort((a, b) => b[1] - a[1]);
-  }, [files]);
+  }, [files, encryptedFolderIds, hideEncNow]);
 
   const activeFolder =
     typeof selectedFolder === "number"
@@ -1744,6 +1666,16 @@ export default function Drive({
   }
 
   function buildFileMenuItems(file: FileItem): DriveMenuItem[] {
+    if (isFileMasked(file)) {
+      return [
+        {
+          label: "Open",
+          onClick: () => {
+            if (file.folderId !== null) setSelectedFolder(file.folderId);
+          },
+        },
+      ];
+    }
     if (isTrashView) {
       return [
         { label: "Restore", onClick: () => void handleRestoreFile(file), disabled: busyId === file.id },
@@ -2700,13 +2632,16 @@ export default function Drive({
           ) : viewMode === "grid" ? (
             <section className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
               {visibleFiles.map((file) => {
-                const previewKind = !isTrashView && !file.clientEncrypted ? getPreviewKind(file) : null;
+                const masked = isFileMasked(file);
+                const previewKind = !isTrashView && !masked && !file.clientEncrypted ? getPreviewKind(file) : null;
                 const isSelected = selectedIds.includes(file.id);
                 return (
                   <div
                     key={file.id}
-                    draggable
-                    onDragStart={(e) => startFileDrag(e, file)}
+                    draggable={!masked}
+                    onDragStart={(e) => {
+                      if (!masked) startFileDrag(e, file);
+                    }}
                     onDragEnd={endFileDrag}
                     onContextMenu={(e) => {
                       e.preventDefault();
@@ -2717,7 +2652,9 @@ export default function Drive({
                         items: buildFileMenuItems(file),
                       });
                     }}
-                    className={`group rounded-[20px] border bg-[var(--color-panel)] overflow-hidden flex flex-col justify-between transition-all duration-200 hover:-translate-y-0.5 cursor-grab active:cursor-grabbing ${
+                    className={`group rounded-[20px] border bg-[var(--color-panel)] overflow-hidden flex flex-col justify-between transition-all duration-200 hover:-translate-y-0.5 ${
+                      masked ? "cursor-pointer" : "cursor-grab active:cursor-grabbing"
+                    } ${
                       draggedFileId === file.id ? "opacity-50 scale-[0.98]" : ""
                     } ${
                       isSelected
@@ -2725,7 +2662,20 @@ export default function Drive({
                         : "border-[var(--color-border-subtle)]"
                     }`}
                   >
-                    {previewKind ? (
+                    {masked ? (
+                      <button
+                        type="button"
+                        onClick={() => file.folderId !== null && setSelectedFolder(file.folderId)}
+                        className="h-40 bg-[#0B0B0B]/70 flex items-center justify-center cursor-pointer"
+                        aria-label="Encrypted file"
+                      >
+                        <span className="inline-flex h-12 w-12 items-center justify-center rounded-[14px] border border-[#0A66F5]/30 bg-[#0A66F5]/12 text-[#6BA5FF]">
+                          <svg viewBox="0 0 24 24" fill="currentColor" className="h-5 w-5" aria-hidden="true">
+                            <path d="M12 2a5 5 0 0 0-5 5v3H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-1V7a5 5 0 0 0-5-5Zm-3 8V7a3 3 0 1 1 6 0v3H9Z" />
+                          </svg>
+                        </span>
+                      </button>
+                    ) : previewKind ? (
                       <button
                         type="button"
                         onClick={() => setPreviewFile(file)}
@@ -2768,7 +2718,15 @@ export default function Drive({
                           className="mt-1 shrink-0 accent-[#0A66F5]"
                         />
                         <div className="min-w-0 flex-1">
-                          {previewKind ? (
+                          {masked ? (
+                            <button
+                              type="button"
+                              onClick={() => file.folderId !== null && setSelectedFolder(file.folderId)}
+                              className="font-medium text-sm text-[#9CC2FF] hover:text-[#F2F2F2] truncate block max-w-full text-left cursor-pointer"
+                            >
+                              Encrypted file
+                            </button>
+                          ) : previewKind ? (
                             <button
                               type="button"
                               onClick={() => setPreviewFile(file)}
@@ -2791,10 +2749,10 @@ export default function Drive({
                             {formatSize(file.size)} · {formatDate(file.createdAt)}
                           </p>
                         </div>
-                        <DriveMenu items={buildFileMenuItems(file)} label={`More actions for ${file.name}`} />
+                        <DriveMenu items={buildFileMenuItems(file)} label={masked ? "More actions for encrypted file" : `More actions for ${file.name}`} />
                       </div>
 
-                      {!isTrashView ? (
+                      {!isTrashView && !masked ? (
                         <div className="flex items-center gap-2">
                           <button
                             type="button"
@@ -2843,13 +2801,16 @@ export default function Drive({
                   </thead>
                   <tbody className="divide-y divide-[var(--color-border-subtle)] text-sm">
                     {visibleFiles.map((file) => {
-                      const previewKind = !isTrashView && !file.clientEncrypted ? getPreviewKind(file) : null;
+                      const masked = isFileMasked(file);
+                      const previewKind = !isTrashView && !masked && !file.clientEncrypted ? getPreviewKind(file) : null;
                       const isSelected = selectedIds.includes(file.id);
                       return (
                         <tr
                           key={file.id}
-                          draggable
-                          onDragStart={(e) => startFileDrag(e, file)}
+                          draggable={!masked}
+                          onDragStart={(e) => {
+                            if (!masked) startFileDrag(e, file);
+                          }}
                           onDragEnd={endFileDrag}
                           onContextMenu={(e) => {
                             e.preventDefault();
@@ -2861,13 +2822,17 @@ export default function Drive({
                             });
                           }}
                           onClick={(e) => {
-                            if (!previewKind) return;
                             const target = e.target as HTMLElement | null;
                             if (target?.closest("button, a, input, [role='menu']")) return;
+                            if (masked) {
+                              if (file.folderId !== null) setSelectedFolder(file.folderId);
+                              return;
+                            }
+                            if (!previewKind) return;
                             setPreviewFile(file);
                           }}
                           className={`transition-colors ${
-                            previewKind
+                            masked || previewKind
                               ? "cursor-pointer"
                               : "cursor-grab active:cursor-grabbing"
                           } ${
@@ -2879,7 +2844,7 @@ export default function Drive({
                           <td className="pl-4 pr-1 py-3 w-9">
                             <input
                               type="checkbox"
-                              aria-label={`Select ${file.name}`}
+                              aria-label={masked ? "Select encrypted file" : `Select ${file.name}`}
                               className="accent-[#0A66F5]"
                               checked={isSelected}
                               onChange={() => toggleSelected(file.id)}
@@ -2887,7 +2852,13 @@ export default function Drive({
                           </td>
                           <td className="px-3 py-2.5 max-w-[220px] sm:max-w-[360px]">
                             <div className="flex items-center gap-3 min-w-0">
-                              {previewKind === "image" ? (
+                              {masked ? (
+                                <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-[10px] border border-[#0A66F5]/30 bg-[#0A66F5]/12 text-[#6BA5FF]">
+                                  <svg viewBox="0 0 24 24" fill="currentColor" className="h-4 w-4" aria-hidden="true">
+                                    <path d="M12 2a5 5 0 0 0-5 5v3H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-1V7a5 5 0 0 0-5-5Zm-3 8V7a3 3 0 1 1 6 0v3H9Z" />
+                                  </svg>
+                                </span>
+                              ) : previewKind === "image" ? (
                                 <ProgressiveImageThumb
                                   cacheKey={`cloud:img:${file.id}:${file.size}`}
                                   src={`/api/files/${file.id}/preview`}
@@ -2905,7 +2876,11 @@ export default function Drive({
                               ) : (
                                 <FileIcon name={file.name} mimeType={file.mimeType} size="sm" showExt />
                               )}
-                              {previewKind ? (
+                              {masked ? (
+                                <span className="font-medium text-[#9CC2FF] truncate">
+                                  Encrypted file
+                                </span>
+                              ) : previewKind ? (
                                 <button
                                   type="button"
                                   onClick={() => setPreviewFile(file)}
@@ -2919,7 +2894,7 @@ export default function Drive({
                                   {file.name}
                                 </span>
                               )}
-                              {file.clientEncrypted ? (
+                              {!masked && file.clientEncrypted ? (
                                 <span className="shrink-0 rounded-full border border-[#0A66F5]/40 bg-[#0A66F5]/15 px-1.5 py-0.5 text-[10px] font-medium text-[#9CC2FF]">
                                   Locked
                                 </span>
@@ -2943,14 +2918,16 @@ export default function Drive({
                           <td className="px-4 py-3 text-right whitespace-nowrap">
                             <div className="inline-flex items-center justify-end gap-1.5">
                               {!isTrashView ? (
-                                <button
-                                  type="button"
-                                  disabled={download !== null}
-                                  onClick={() => void handleDownloadFile(file)}
-                                  className="hidden sm:inline-flex rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-2.5 py-1.5 text-xs font-medium text-[var(--color-ink)] hover:bg-[#242424] disabled:opacity-50 cursor-pointer"
-                                >
-                                  Download
-                                </button>
+                                !masked ? (
+                                  <button
+                                    type="button"
+                                    disabled={download !== null}
+                                    onClick={() => void handleDownloadFile(file)}
+                                    className="hidden sm:inline-flex rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-2.5 py-1.5 text-xs font-medium text-[var(--color-ink)] hover:bg-[#242424] disabled:opacity-50 cursor-pointer"
+                                  >
+                                    Download
+                                  </button>
+                                ) : null
                               ) : (
                                 <button
                                   type="button"
@@ -2961,7 +2938,7 @@ export default function Drive({
                                   Restore
                                 </button>
                               )}
-                              <DriveMenu items={buildFileMenuItems(file)} label={`More actions for ${file.name}`} />
+                              <DriveMenu items={buildFileMenuItems(file)} label={masked ? "More actions for encrypted file" : `More actions for ${file.name}`} />
                             </div>
                           </td>
                         </tr>

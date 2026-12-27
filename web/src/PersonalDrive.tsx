@@ -564,6 +564,26 @@ export default function PersonalDrive({
     }
   }, [vaultPassphrase]);
 
+  const encryptedFolderIds = useMemo(
+    () => new Set(folders.filter((f) => Boolean(f.encVerify)).map((f) => f.id)),
+    [folders],
+  );
+
+  function isItemMasked(item: SavedFileItem): boolean {
+    const fid = fileFolderMap[item.id];
+    if (!fid || !encryptedFolderIds.has(fid)) return false;
+    return !(selectedFolder === fid && unlockedFolderKeys[fid]);
+  }
+
+  const hiddenBytes = useMemo(() => {
+    let sum = 0;
+    for (const f of files) {
+      const fid = fileFolderMap[f.id];
+      if (fid && encryptedFolderIds.has(fid)) sum += f.size;
+    }
+    return sum;
+  }, [files, fileFolderMap, encryptedFolderIds]);
+
   const visibleFolders = useMemo(
     () => (hideEncNow ? folders.filter((f) => !f.encVerify) : folders),
     [folders, hideEncNow],
@@ -985,136 +1005,15 @@ export default function PersonalDrive({
     const items = ids
       .map((id) => files.find((f) => f.id === id))
       .filter((f): f is SavedFileItem => Boolean(f));
-    const targetFolder = targetFolderId
-      ? folders.find((f) => f.id === targetFolderId) ?? null
-      : null;
 
-    // Rule 1: Never allow moving encrypted files out of an encrypted folder.
+    // Never allow moving files out of an encrypted folder.
     for (const item of items) {
       const srcId = fileFolderMap[item.id] ?? null;
       const srcFolder = srcId ? folders.find((f) => f.id === srcId) ?? null : null;
       if (srcFolder?.encVerify && targetFolderId !== srcFolder.id) {
-        setError("Encrypted files stay locked inside their encrypted folder and cannot be moved out.");
+        setError("Files inside an encrypted folder stay locked inside it and cannot be moved out.");
         return;
       }
-      if (item.encrypted && srcFolder?.encVerify) {
-        setError("Encrypted files stay locked inside their encrypted folder and cannot be moved out.");
-        return;
-      }
-    }
-
-    // Rule 2: Moving normal files INTO an encrypted folder encrypts them as NEW files inside it.
-    if (targetFolder?.encVerify) {
-      const folderKey = unlockedFolderKeys[targetFolder.id];
-      if (!folderKey) {
-        setError(`Unlock "${targetFolder.name}" before moving files into it.`);
-        return;
-      }
-      if (crossTransfer) return;
-
-      const toEncrypt = items.filter((f) => (fileFolderMap[f.id] ?? null) !== targetFolder.id);
-      if (toEncrypt.length === 0) return;
-      const MAX_ENC_BYTES = 1900 * 1024 * 1024;
-      for (const item of toEncrypt) {
-        if (item.encrypted) {
-          setError(`"${item.name}" is already encrypted and cannot be re-encrypted into another folder.`);
-          return;
-        }
-        if (item.parts && item.parts.length > 1) {
-          setError(`"${item.name}" is split into multiple parts (> 1.9 GB) and cannot be encrypted in the browser.`);
-          return;
-        }
-        if (item.size > MAX_ENC_BYTES) {
-          setError(`"${item.name}" is larger than 1.9 GB (browser encryption limit).`);
-          return;
-        }
-      }
-
-      const controller = new AbortController();
-      crossAbortRef.current = controller;
-      setError(null);
-      setNotice(null);
-      setBusy(true);
-      try {
-        const mod = await import("./telegram/files.ts");
-        let curManifest = manifest;
-        let curRef = manifestRef;
-        for (const item of toEncrypt) {
-          setCrossTransfer({
-            name: item.name,
-            label: `Reading for encryption…`,
-            done: 0,
-            total: Math.max(1, item.size),
-          });
-          const fetched = await mod.fetchSavedFileBlob(item, {
-            allowAnyMime: true,
-            signal: controller.signal,
-            onFloodWait: (sec) => setFloodWaitSec(sec),
-            onProgress: (done, total) => {
-              setCrossTransfer({
-                name: item.name,
-                label: `Reading for encryption…`,
-                done,
-                total: Math.max(1, total),
-              });
-            },
-          });
-          const fileObj = new File([fetched.blob], fetched.name, {
-            type: fetched.mime || "application/octet-stream",
-          });
-          setCrossTransfer({
-            name: item.name,
-            label: `Encrypting into "${targetFolder.name}"…`,
-            done: 0,
-            total: Math.max(1, fileObj.size),
-          });
-          const uploaded = await mod.uploadSavedFile(fileObj, {
-            signal: controller.signal,
-            passphrase: folderKey,
-            onFloodWait: (sec) => setFloodWaitSec(sec),
-            onProgress: (done, total) => {
-              setCrossTransfer({
-                name: item.name,
-                label: `Encrypting into "${targetFolder.name}"…`,
-                done,
-                total: Math.max(1, total),
-              });
-            },
-          });
-          if (uploaded.messageId !== null) {
-            const saved = await mod.assignFilesToFolderInManifest(
-              curManifest,
-              curRef,
-              [uploaded.messageId],
-              targetFolder.id,
-              { onFloodWait: (sec) => setFloodWaitSec(sec) },
-            );
-            curManifest = saved.manifest;
-            curRef = saved.ref;
-          }
-        }
-        setManifest(curManifest);
-        setManifestRef(curRef);
-        setSelectedIds([]);
-        setNotice(
-          toEncrypt.length === 1
-            ? `Encrypted a new copy of "${toEncrypt[0]!.name}" into "${targetFolder.name}".`
-            : `Encrypted ${toEncrypt.length} new copies into "${targetFolder.name}".`,
-        );
-        await loadFiles();
-      } catch (err) {
-        if (err instanceof DOMException && err.name === "AbortError") {
-          setNotice("Encryption canceled.");
-        } else {
-          setError(err instanceof Error ? err.message : "Could not encrypt file into folder.");
-        }
-      } finally {
-        crossAbortRef.current = null;
-        setCrossTransfer(null);
-        setFloodWaitSec(0);
-        setBusy(false);
-      }
-      return;
     }
 
     setError(null);
@@ -1696,6 +1595,17 @@ export default function PersonalDrive({
   }
 
   function buildMenuItems(item: SavedFileItem): DriveMenuItem[] {
+    if (isItemMasked(item)) {
+      return [
+        {
+          label: "Open",
+          onClick: () => {
+            const fid = fileFolderMap[item.id];
+            if (fid) setSelectedFolder(fid);
+          },
+        },
+      ];
+    }
     const items: DriveMenuItem[] = [];
     const previewKind = item.encrypted ? "encrypted" : getPersonalPreviewKind(item.name);
     if (previewKind) {
@@ -2166,6 +2076,13 @@ export default function PersonalDrive({
                 </button>
               </div>
             </div>
+            {hiddenBytes > 0 ? (
+              <div className="relative z-10 flex flex-wrap gap-1.5 pt-3">
+                <span className="rounded-full bg-[#0B0B0B]/65 border border-white/15 px-2.5 py-0.5 text-[11px] text-[#E5E5E5]">
+                  {hideEncNow ? "Hidden" : "Encrypted"}: {formatSize(hiddenBytes)}
+                </span>
+              </div>
+            ) : null}
           </section>
           ) : null}
 
@@ -2409,15 +2326,20 @@ export default function PersonalDrive({
           ) : viewMode === "grid" ? (
             <section className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
               {visibleFiles.map((item) => {
-                const previewKind = item.encrypted
-                  ? "encrypted"
-                  : getPersonalPreviewKind(item.name);
+                const masked = isItemMasked(item);
+                const previewKind = masked
+                  ? null
+                  : item.encrypted
+                    ? "encrypted"
+                    : getPersonalPreviewKind(item.name);
                 const isSelected = selectedIds.includes(item.id);
                 return (
                   <div
                     key={item.id}
-                    draggable
-                    onDragStart={(e) => startFileDrag(e, item)}
+                    draggable={!masked}
+                    onDragStart={(e) => {
+                      if (!masked) startFileDrag(e, item);
+                    }}
                     onDragEnd={endFileDrag}
                     onContextMenu={(e) => {
                       e.preventDefault();
@@ -2428,7 +2350,9 @@ export default function PersonalDrive({
                         items: buildMenuItems(item),
                       });
                     }}
-                    className={`group rounded-[20px] border bg-[var(--color-panel)] overflow-hidden flex flex-col justify-between transition-all duration-200 hover:-translate-y-0.5 cursor-grab active:cursor-grabbing ${
+                    className={`group rounded-[20px] border bg-[var(--color-panel)] overflow-hidden flex flex-col justify-between transition-all duration-200 hover:-translate-y-0.5 ${
+                      masked ? "cursor-pointer" : "cursor-grab active:cursor-grabbing"
+                    } ${
                       draggedFileId === item.id ? "opacity-50 scale-[0.98]" : ""
                     } ${
                       isSelected
@@ -2436,7 +2360,23 @@ export default function PersonalDrive({
                         : "border-[var(--color-border-subtle)]"
                     }`}
                   >
-                    {previewKind ? (
+                    {masked ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const fid = fileFolderMap[item.id];
+                          if (fid) setSelectedFolder(fid);
+                        }}
+                        className="h-40 bg-[#0B0B0B]/70 flex items-center justify-center cursor-pointer"
+                        aria-label="Encrypted file"
+                      >
+                        <span className="inline-flex h-12 w-12 items-center justify-center rounded-[14px] border border-[#0A66F5]/30 bg-[#0A66F5]/12 text-[#6BA5FF]">
+                          <svg viewBox="0 0 24 24" fill="currentColor" className="h-5 w-5" aria-hidden="true">
+                            <path d="M12 2a5 5 0 0 0-5 5v3H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-1V7a5 5 0 0 0-5-5Zm-3 8V7a3 3 0 1 1 6 0v3H9Z" />
+                          </svg>
+                        </span>
+                      </button>
+                    ) : previewKind ? (
                       <button
                         type="button"
                         onClick={() => void openPreview(item)}
@@ -2486,7 +2426,18 @@ export default function PersonalDrive({
                           className="mt-1 shrink-0 accent-[#0A66F5]"
                         />
                         <div className="min-w-0 flex-1">
-                          {previewKind ? (
+                          {masked ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const fid = fileFolderMap[item.id];
+                                if (fid) setSelectedFolder(fid);
+                              }}
+                              className="font-medium text-sm text-[#9CC2FF] hover:text-[#F2F2F2] truncate block max-w-full text-left cursor-pointer"
+                            >
+                              Encrypted file
+                            </button>
+                          ) : previewKind ? (
                             <button
                               type="button"
                               onClick={() => void openPreview(item)}
@@ -2502,22 +2453,24 @@ export default function PersonalDrive({
                           )}
                           <p className="text-xs text-[var(--color-muted)] tabular-nums mt-0.5">
                             {formatSize(item.size)} · {new Date(item.date).toLocaleDateString()}
-                            {item.parts ? ` · ${item.parts.length} parts` : ""}
-                            {item.encrypted ? " · Vault" : ""}
+                            {!masked && item.parts ? ` · ${item.parts.length} parts` : ""}
+                            {!masked && item.encrypted ? " · Vault" : ""}
                           </p>
                         </div>
-                        <DriveMenu items={buildMenuItems(item)} label={`More actions for ${item.name}`} />
+                        <DriveMenu items={buildMenuItems(item)} label={masked ? "More actions for encrypted file" : `More actions for ${item.name}`} />
                       </div>
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          disabled={uploadState !== null || downloadState !== null}
-                          onClick={() => void handleDownload(item)}
-                          className="w-full rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-3 py-1.5 text-xs font-medium text-[var(--color-ink)] hover:bg-[#242424] disabled:opacity-50 cursor-pointer"
-                        >
-                          Download
-                        </button>
-                      </div>
+                      {!masked ? (
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={uploadState !== null || downloadState !== null}
+                            onClick={() => void handleDownload(item)}
+                            className="w-full rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-3 py-1.5 text-xs font-medium text-[var(--color-ink)] hover:bg-[#242424] disabled:opacity-50 cursor-pointer"
+                          >
+                            Download
+                          </button>
+                        </div>
+                      ) : null}
                     </div>
                   </div>
                 );
@@ -2553,15 +2506,20 @@ export default function PersonalDrive({
                   </thead>
                   <tbody className="divide-y divide-[var(--color-border-subtle)]">
                     {visibleFiles.map((item) => {
-                      const previewKind = item.encrypted
-                        ? "encrypted"
-                        : getPersonalPreviewKind(item.name);
+                      const masked = isItemMasked(item);
+                      const previewKind = masked
+                        ? null
+                        : item.encrypted
+                          ? "encrypted"
+                          : getPersonalPreviewKind(item.name);
                       const isSelected = selectedIds.includes(item.id);
                       return (
                         <tr
                           key={item.id}
-                          draggable
-                          onDragStart={(e) => startFileDrag(e, item)}
+                          draggable={!masked}
+                          onDragStart={(e) => {
+                            if (!masked) startFileDrag(e, item);
+                          }}
                           onDragEnd={endFileDrag}
                           onContextMenu={(e) => {
                             e.preventDefault();
@@ -2573,13 +2531,18 @@ export default function PersonalDrive({
                             });
                           }}
                           onClick={(e) => {
-                            if (!previewKind) return;
                             const target = e.target as HTMLElement | null;
                             if (target?.closest("button, a, input, [role='menu']")) return;
+                            if (masked) {
+                              const fid = fileFolderMap[item.id];
+                              if (fid) setSelectedFolder(fid);
+                              return;
+                            }
+                            if (!previewKind) return;
                             void openPreview(item);
                           }}
                           className={`transition-colors ${
-                            previewKind ? "cursor-pointer" : "cursor-grab active:cursor-grabbing"
+                            masked || previewKind ? "cursor-pointer" : "cursor-grab active:cursor-grabbing"
                           } ${
                             draggedFileId === item.id ? "opacity-45" : ""
                           } ${isSelected ? "bg-[#0A66F5]/12" : "hover:bg-[#1E1E1E]"}`}
@@ -2587,7 +2550,7 @@ export default function PersonalDrive({
                           <td className="pl-4 pr-1 py-3 w-9">
                             <input
                               type="checkbox"
-                              aria-label={`Select ${item.name}`}
+                              aria-label={masked ? "Select encrypted file" : `Select ${item.name}`}
                               className="accent-[#0A66F5]"
                               checked={isSelected}
                               onChange={() => toggleSelected(item.id)}
@@ -2595,7 +2558,13 @@ export default function PersonalDrive({
                           </td>
                           <td className="px-3 py-2.5 max-w-[220px] sm:max-w-[360px]">
                             <div className="flex items-center gap-3 min-w-0">
-                              {thumbs[itemKey(item)] ? (
+                              {masked ? (
+                                <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-[10px] border border-[#0A66F5]/30 bg-[#0A66F5]/12 text-[#6BA5FF]">
+                                  <svg viewBox="0 0 24 24" fill="currentColor" className="h-4 w-4" aria-hidden="true">
+                                    <path d="M12 2a5 5 0 0 0-5 5v3H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-1V7a5 5 0 0 0-5-5Zm-3 8V7a3 3 0 1 1 6 0v3H9Z" />
+                                  </svg>
+                                </span>
+                              ) : thumbs[itemKey(item)] ? (
                                 <div className="relative h-10 w-10 shrink-0 rounded-[10px] overflow-hidden border border-[var(--color-border-subtle)] bg-[#121212]">
                                   <img
                                     src={thumbs[itemKey(item)]}
@@ -2620,7 +2589,11 @@ export default function PersonalDrive({
                                 <FileIcon name={item.name} size="sm" showExt />
                               )}
                               <div className="min-w-0">
-                                {previewKind ? (
+                                {masked ? (
+                                  <span className="font-medium text-[#9CC2FF] truncate block">
+                                    Encrypted file
+                                  </span>
+                                ) : previewKind ? (
                                   <button
                                     type="button"
                                     onClick={() => void openPreview(item)}
@@ -2634,7 +2607,7 @@ export default function PersonalDrive({
                                     {item.name}
                                   </span>
                                 )}
-                                {item.encrypted ? (
+                                {!masked && item.encrypted ? (
                                   <span className="inline-block mt-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
                                     Vault
                                   </span>
@@ -2650,14 +2623,16 @@ export default function PersonalDrive({
                           </td>
                           <td className="px-4 py-3 text-right whitespace-nowrap">
                             <div className="inline-flex items-center justify-end gap-1.5">
-                              <button
-                                type="button"
-                                disabled={uploadState !== null || downloadState !== null}
-                                onClick={() => void handleDownload(item)}
-                                className="hidden sm:inline-flex rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-2.5 py-1.5 text-xs font-medium text-[var(--color-ink)] hover:bg-[#242424] disabled:opacity-50 cursor-pointer"
-                              >
-                                Download
-                              </button>
+                              {!masked ? (
+                                <button
+                                  type="button"
+                                  disabled={uploadState !== null || downloadState !== null}
+                                  onClick={() => void handleDownload(item)}
+                                  className="hidden sm:inline-flex rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-2.5 py-1.5 text-xs font-medium text-[var(--color-ink)] hover:bg-[#242424] disabled:opacity-50 cursor-pointer"
+                                >
+                                  Download
+                                </button>
+                              ) : null}
                               <DriveMenu items={buildMenuItems(item)} label={`More actions for ${item.name}`} />
                             </div>
                           </td>
