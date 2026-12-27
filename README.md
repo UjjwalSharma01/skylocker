@@ -168,8 +168,15 @@ skylocker/
 A solo indie project, built on a small budget.
 
 - **Contribute:** help with Cloud hosting and testing. See [CONTRIBUTING.md](CONTRIBUTING.md).
-- **Optional UPI support (India):** `xtanmay@fam`
 - **Licence:** [MIT](LICENSE) · Copyright (c) 2026 Tanmay Verma
+
+> ### ☕ Support SkyLocker via UPI
+> Enjoying it? Optional support helps with hosting and new features. *(India)*
+>
+> ```text
+> xtanmay@fam
+> ```
+> <a href="https://bookieupi.lovable.app"><img src="https://img.shields.io/badge/Support%20via%20UPI-FF8A2A?style=for-the-badge" alt="Support via UPI" /></a>
 
 <div align="center">
 <br />
