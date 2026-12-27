@@ -1586,7 +1586,7 @@ export default function Drive({
         mode: "confirm",
         title: "Connect Own Telegram?",
         description:
-          "You aren't signed in to Your own Telegram yet. Sign in first, then you can send files straight into a \"From SkyCloud\" folder.",
+          "You aren't signed in to Self Host yet. Sign in first, then you can send files straight into a \"From SkyCloud\" folder.",
         confirmLabel: "Sign in to Telegram",
         onSubmit: () => {
           onSwitchToTelegram();
@@ -1884,7 +1884,7 @@ export default function Drive({
               SkyLocker
             </span>
             <span className="ml-auto rounded-full bg-[#0A66F5]/14 border border-[#0A66F5]/25 px-2 py-0.5 text-[10px] font-medium text-[#7BAEFF]">
-              Cloud
+              Email
             </span>
           </div>
 
@@ -3275,7 +3275,7 @@ export default function Drive({
                         : upload.stage === "hashing"
                           ? "Checking integrity..."
                           : upload.stage === "uploading_main"
-                            ? `Saving to Telegram ${tgUploadPct}%`
+                            ? `Saving to database ${tgUploadPct}%`
                             : upload.stage === "copying_backup"
                               ? "Saving backup copy..."
                               : "Checking status..."}

@@ -442,8 +442,8 @@ export default function Login({
           </h1>
           <p className="text-sm sm:text-base text-[#F2F2F2]/85 max-w-md leading-relaxed">
             {CLOUD_ENABLED
-              ? "Connect your own Telegram straight from this browser, or sign in to SkyLocker Cloud."
-              : "Connect your own Telegram straight from this browser. No server required."}
+              ? "Sign in with Email to use SkyLocker Cloud, or connect Self Host directly from this browser."
+              : "Connect Self Host straight from this browser. No server required."}
           </p>
         </div>
 
@@ -469,7 +469,7 @@ export default function Login({
       {/* Right split: dark form panel */}
       <main className="flex flex-col justify-center items-center px-5 py-10 sm:px-10 lg:px-14">
         <div className="w-full max-w-[440px] space-y-6">
-          {/* Storage mode sliding pill switch — Your own Telegram first (default) */}
+          {/* Storage mode sliding pill switch — Email first (default), Self Host second */}
           <div
             role="tablist"
             aria-label="Storage mode"
@@ -479,22 +479,9 @@ export default function Login({
               aria-hidden="true"
               className="absolute top-1 bottom-1 left-1 w-[calc(50%-0.25rem)] rounded-[12px] bg-[#0A66F5] transition-transform duration-300 ease-out"
               style={{
-                transform: storageMode === "cloud" ? "translateX(100%)" : "translateX(0%)",
+                transform: storageMode === "telegram" ? "translateX(100%)" : "translateX(0%)",
               }}
             />
-            <button
-              type="button"
-              role="tab"
-              aria-selected={storageMode === "telegram"}
-              onClick={() => switchStorageMode("telegram")}
-              className={`relative z-10 rounded-[12px] py-2.5 text-sm font-medium transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#CFC6FF]/70 ${
-                storageMode === "telegram"
-                  ? "text-[#F2F2F2]"
-                  : "text-[var(--color-muted)] hover:text-[var(--color-ink)]"
-              }`}
-            >
-              Your own Telegram
-            </button>
             <button
               type="button"
               role="tab"
@@ -506,7 +493,20 @@ export default function Login({
                   : "text-[var(--color-muted)] hover:text-[var(--color-ink)]"
               }`}
             >
-              {CLOUD_ENABLED ? "SkyLocker Cloud" : "Email"}
+              Email
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={storageMode === "telegram"}
+              onClick={() => switchStorageMode("telegram")}
+              className={`relative z-10 rounded-[12px] py-2.5 text-sm font-medium transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#CFC6FF]/70 ${
+                storageMode === "telegram"
+                  ? "text-[#F2F2F2]"
+                  : "text-[var(--color-muted)] hover:text-[var(--color-ink)]"
+              }`}
+            >
+              Self Host
             </button>
           </div>
 
@@ -940,7 +940,7 @@ export default function Login({
                   onClick={() => switchStorageMode("telegram")}
                   className="relative z-10 w-full rounded-[12px] bg-[#F2F2F2] text-[#0B0B0B] px-4 py-2.5 text-sm font-medium hover:bg-[#CFC6FF] transition-colors cursor-pointer"
                 >
-                  <RollText>Use Your own Telegram now</RollText>
+                  <RollText>Use Self Host now</RollText>
                 </button>
               </div>
             </section>

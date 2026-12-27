@@ -133,24 +133,28 @@ export function WorkspaceMenu({
               <button
                 type="button"
                 role="menuitem"
-                onClick={() => run(onSelectTelegram)}
+                onClick={() => run(onSelectCloud)}
                 className={`w-full flex items-center justify-between gap-2 rounded-[10px] px-3 py-2 text-left transition-colors cursor-pointer ${
-                  current === "telegram"
+                  current === "cloud"
                     ? "bg-[#0A66F5]/18 text-[#F2F2F2]"
                     : "text-[#F2F2F2] hover:bg-[#242424]"
                 }`}
               >
                 <span className="inline-flex items-center gap-2 font-medium">
-                  <svg viewBox="0 0 24 24" fill="currentColor" className="h-3.5 w-3.5 text-[#58A6FF]" aria-hidden="true">
-                    <path d="M11.944 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0h-.056Zm4.962 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.48.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635Z" />
+                  <svg viewBox="0 0 24 24" fill="currentColor" className="h-3.5 w-3.5 text-[#6BA5FF]" aria-hidden="true">
+                    <path d="M12 2a5 5 0 0 0-5 5v3H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-1V7a5 5 0 0 0-5-5Zm-3 8V7a3 3 0 1 1 6 0v3H9Z" />
                   </svg>
-                  <span>Telegram</span>
+                  <span>Email</span>
                 </span>
-                {current === "telegram" ? (
+                {current === "cloud" ? (
                   <span className="rounded-full bg-[#0A66F5]/25 px-2 py-0.5 text-[10px] font-medium text-[#8EC5FF]">
                     Active
                   </span>
-                ) : telegramSignedIn ? (
+                ) : !CLOUD_ENABLED ? (
+                  <span className="rounded-full bg-[#FFB020]/15 px-2 py-0.5 text-[10px] font-medium text-[#FFD59A]">
+                    Soon
+                  </span>
+                ) : cloudSignedIn ? (
                   <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
                     Saved
                   </span>
@@ -162,28 +166,24 @@ export function WorkspaceMenu({
               <button
                 type="button"
                 role="menuitem"
-                onClick={() => run(onSelectCloud)}
+                onClick={() => run(onSelectTelegram)}
                 className={`w-full flex items-center justify-between gap-2 rounded-[10px] px-3 py-2 text-left transition-colors cursor-pointer ${
-                  current === "cloud"
+                  current === "telegram"
                     ? "bg-[#0A66F5]/18 text-[#F2F2F2]"
                     : "text-[#F2F2F2] hover:bg-[#242424]"
                 }`}
               >
                 <span className="inline-flex items-center gap-2 font-medium">
-                  <svg viewBox="0 0 24 24" fill="currentColor" className="h-3.5 w-3.5 text-[#CFC6FF]" aria-hidden="true">
-                    <path d="M12 2a5 5 0 0 0-5 5v3H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-1V7a5 5 0 0 0-5-5Zm-3 8V7a3 3 0 1 1 6 0v3H9Z" />
+                  <svg viewBox="0 0 24 24" fill="currentColor" className="h-3.5 w-3.5 text-[#58A6FF]" aria-hidden="true">
+                    <path d="M11.944 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0h-.056Zm4.962 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.48.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635Z" />
                   </svg>
-                  <span>SkyLocker</span>
+                  <span>Self Host</span>
                 </span>
-                {current === "cloud" ? (
+                {current === "telegram" ? (
                   <span className="rounded-full bg-[#0A66F5]/25 px-2 py-0.5 text-[10px] font-medium text-[#8EC5FF]">
                     Active
                   </span>
-                ) : !CLOUD_ENABLED ? (
-                  <span className="rounded-full bg-[#FFB020]/15 px-2 py-0.5 text-[10px] font-medium text-[#FFD59A]">
-                    Soon
-                  </span>
-                ) : cloudSignedIn ? (
+                ) : telegramSignedIn ? (
                   <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
                     Saved
                   </span>

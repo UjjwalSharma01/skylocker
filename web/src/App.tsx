@@ -73,7 +73,7 @@ export default function App() {
 
 function MainApp({ onNavigate }: { onNavigate: (path: "/" | "/privacy" | "/terms") => void }) {
   const [view, setView] = useState<View>("landing");
-  const [loginTab, setLoginTab] = useState<LoginTab>("telegram");
+  const [loginTab, setLoginTab] = useState<LoginTab>("cloud");
   const [user, setUser] = useState<UserProfile | null>(null);
   const [telegramSignedIn, setTelegramSignedIn] = useState(false);
   const [showWorkspacePicker, setShowWorkspacePicker] = useState(false);
@@ -222,7 +222,7 @@ function MainApp({ onNavigate }: { onNavigate: (path: "/" | "/privacy" | "/terms
       setShowWorkspacePicker(true);
       return;
     }
-    setLoginTab("telegram");
+    setLoginTab("cloud");
     setView("login");
   }
 
@@ -361,35 +361,11 @@ function MainApp({ onNavigate }: { onNavigate: (path: "/" | "/privacy" | "/terms
               <div className="space-y-2.5">
                 <button
                   type="button"
-                  onClick={() => void handleSelectTelegram()}
-                  className="w-full rounded-[16px] border border-[var(--color-border-subtle)] bg-[#0B0B0B] hover:border-[#3B82F6]/60 px-4 py-3.5 text-left flex items-center justify-between gap-3 transition-colors cursor-pointer"
-                >
-                  <div className="space-y-0.5">
-                    <p className="text-sm font-semibold text-[#F2F2F2]">Your own Telegram</p>
-                    <p className="text-xs text-[#9A9A9A]">
-                      {telegramSignedIn ? "Saved session ready" : "Sign in with phone & OTP"}
-                    </p>
-                  </div>
-                  <span
-                    className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-medium ${
-                      telegramSignedIn
-                        ? "bg-emerald-500/15 text-emerald-300"
-                        : "bg-[#242424] text-[#9A9A9A]"
-                    }`}
-                  >
-                    {telegramSignedIn ? "Open" : "Sign in"}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
                   onClick={handleSelectCloud}
-                  className="w-full rounded-[16px] border border-[var(--color-border-subtle)] bg-[#0B0B0B] hover:border-[#CFC6FF]/60 px-4 py-3.5 text-left flex items-center justify-between gap-3 transition-colors cursor-pointer"
+                  className="w-full rounded-[16px] border border-[var(--color-border-subtle)] bg-[#0B0B0B] hover:border-[#0A66F5]/60 px-4 py-3.5 text-left flex items-center justify-between gap-3 transition-colors cursor-pointer"
                 >
                   <div className="space-y-0.5">
-                    <p className="text-sm font-semibold text-[#F2F2F2]">
-                      {CLOUD_ENABLED ? "SkyLocker Cloud" : "Email / SkyLocker"}
-                    </p>
+                    <p className="text-sm font-semibold text-[#F2F2F2]">Email</p>
                     <p className="text-xs text-[#9A9A9A]">
                       {!CLOUD_ENABLED
                         ? "Under development"
@@ -408,6 +384,28 @@ function MainApp({ onNavigate }: { onNavigate: (path: "/" | "/privacy" | "/terms
                     }`}
                   >
                     {!CLOUD_ENABLED ? "Soon" : user ? "Open" : "Sign in"}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void handleSelectTelegram()}
+                  className="w-full rounded-[16px] border border-[var(--color-border-subtle)] bg-[#0B0B0B] hover:border-[#3B82F6]/60 px-4 py-3.5 text-left flex items-center justify-between gap-3 transition-colors cursor-pointer"
+                >
+                  <div className="space-y-0.5">
+                    <p className="text-sm font-semibold text-[#F2F2F2]">Self Host</p>
+                    <p className="text-xs text-[#9A9A9A]">
+                      {telegramSignedIn ? "Saved session ready" : "Connect your own Telegram"}
+                    </p>
+                  </div>
+                  <span
+                    className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-medium ${
+                      telegramSignedIn
+                        ? "bg-emerald-500/15 text-emerald-300"
+                        : "bg-[#242424] text-[#9A9A9A]"
+                    }`}
+                  >
+                    {telegramSignedIn ? "Open" : "Sign in"}
                   </span>
                 </button>
               </div>

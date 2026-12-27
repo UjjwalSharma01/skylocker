@@ -1443,7 +1443,7 @@ export default function PersonalDrive({
         mode: "confirm",
         title: "Sign up for SkyCloud?",
         description:
-          "You aren't signed in to SkyLocker Cloud yet. Sign up or log in first, then you can send files straight into a \"From Telegram\" folder.",
+          "You aren't signed in to Email yet. Sign up or log in first, then you can send files straight into a \"From Telegram\" folder.",
         confirmLabel: "Sign in / Sign up",
         onSubmit: () => {
           onSwitchToCloud();
@@ -1720,7 +1720,7 @@ export default function PersonalDrive({
               SkyLocker
             </span>
             <span className="ml-auto rounded-full bg-[#0A66F5]/14 border border-[#0A66F5]/25 px-2 py-0.5 text-[10px] font-medium text-[#7BAEFF]">
-              Telegram
+              Self Host
             </span>
           </div>
 
