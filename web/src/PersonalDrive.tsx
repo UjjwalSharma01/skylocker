@@ -31,6 +31,7 @@ import { CLOUD_ENABLED } from "./config.ts";
 import { ContextMenu, type ContextMenuState } from "./ui/ContextMenu.tsx";
 import { CreateFolderModal, UnlockFolderView } from "./ui/EncryptedFolderModals.tsx";
 import { FolderCardArt, formatRelativeTime, getExtBadge } from "./ui/FolderCardArt.tsx";
+import { StorageOverview } from "./ui/StorageOverview.tsx";
 import {
   getSavedAutoLockMinutes,
   saveAutoLockMinutes,
@@ -576,14 +577,27 @@ export default function PersonalDrive({
     return !(selectedFolder === fid && unlockedFolderKeys[fid]);
   }
 
-  const hiddenBytes = useMemo(() => {
-    let sum = 0;
+  const personalCategoryStats = useMemo(() => {
+    const totals = new Map<string, number>();
     for (const f of files) {
       const fid = fileFolderMap[f.id];
-      if (fid && encryptedFolderIds.has(fid)) sum += f.size;
+      let cat = "Other";
+      if (fid && encryptedFolderIds.has(fid)) {
+        cat = hideEncNow ? "Hidden" : "Encrypted";
+      } else {
+        const ext = f.name.includes(".") ? f.name.split(".").pop()!.toLowerCase() : "";
+        if (["jpg", "jpeg", "png", "gif", "webp", "heic", "svg"].includes(ext)) cat = "Images";
+        else if (["mp4", "webm", "mkv", "mov", "avi", "m4v"].includes(ext)) cat = "Videos";
+        else if (["mp3", "wav", "ogg", "m4a", "flac"].includes(ext)) cat = "Audio";
+        else if (["pdf", "doc", "docx", "txt", "md", "csv", "json", "xls", "xlsx", "ppt", "pptx"].includes(ext)) cat = "Documents";
+        else if (["zip", "rar", "7z", "tar", "gz"].includes(ext)) cat = "Archives";
+      }
+      totals.set(cat, (totals.get(cat) ?? 0) + (f.size || 0));
     }
-    return sum;
-  }, [files, fileFolderMap, encryptedFolderIds]);
+    return [...totals.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .map(([label, bytes]) => ({ label, bytes }));
+  }, [files, fileFolderMap, encryptedFolderIds, hideEncNow]);
 
   const visibleFolders = useMemo(
     () => (hideEncNow ? folders.filter((f) => !f.encVerify) : folders),
@@ -2018,54 +2032,16 @@ export default function PersonalDrive({
             </button>
           </section>
 
-          {/* Slim static cobalt-dominant sandy gradient storage card (hidden in All files) */}
-          {selectedFolder !== "root" ? (
-          <section className="relative rounded-[20px] border border-[#3B82F6]/30 sl-storage-gradient overflow-hidden p-5">
-            <div
-              aria-hidden="true"
-              className="sl-grain absolute inset-0 pointer-events-none opacity-80"
+          {/* Storage donut + 7-day uploads overview (shown in My Drive only; no limits shown) */}
+          {selectedFolder === "all" ? (
+            <StorageOverview
+              totalBytes={totalBytes}
+              fileCount={files.length}
+              categories={personalCategoryStats}
+              uploads={files.map((f) => ({ timestamp: f.date, bytes: f.size }))}
+              formatSize={formatSize}
+              subtitle="Browser only"
             />
-            <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="space-y-1">
-                <p className="text-xs text-[#F2F2F2]/75">SkyLocker Drive storage</p>
-                <p className="font-display font-semibold text-2xl text-[#F2F2F2] tabular-nums">
-                  {formatSize(totalBytes)}{" "}
-                  <span className="text-sm font-sans font-normal text-[#F2F2F2]/75">
-                    · {files.length} {files.length === 1 ? "file" : "files"}
-                  </span>
-                </p>
-              </div>
-              <div className="flex flex-wrap gap-2 text-xs">
-                <span className="rounded-full bg-[#0B0B0B]/70 border border-white/15 px-3 py-1 text-[#F2F2F2]">
-                  Browser only · Zero server storage
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setShowSettings(true)}
-                  className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-medium transition-all cursor-pointer ${
-                    encryptionEnabled && vaultPassphrase
-                      ? "bg-emerald-500/20 border-emerald-400/60 text-emerald-200 shadow-[0_0_14px_rgba(16,185,129,0.32)]"
-                      : "bg-[#0B0B0B]/70 border-white/15 text-[#E5E5E5] hover:text-[#FFFFFF]"
-                  }`}
-                >
-                  {encryptionEnabled && vaultPassphrase ? (
-                    <span
-                      aria-hidden="true"
-                      className="h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.9)]"
-                    />
-                  ) : null}
-                  <span>Vault: {encryptionEnabled && vaultPassphrase ? "ON" : "OFF"}</span>
-                </button>
-              </div>
-            </div>
-            {hiddenBytes > 0 ? (
-              <div className="relative z-10 flex flex-wrap gap-1.5 pt-3">
-                <span className="rounded-full bg-[#0B0B0B]/65 border border-white/15 px-2.5 py-0.5 text-[11px] text-[#E5E5E5]">
-                  {hideEncNow ? "Hidden" : "Encrypted"}: {formatSize(hiddenBytes)}
-                </span>
-              </div>
-            ) : null}
-          </section>
           ) : null}
 
           {(() => {

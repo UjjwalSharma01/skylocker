@@ -64,6 +64,7 @@ import { LoadingDots } from "./ui/LoadingDots.tsx";
 import { CreateFolderModal, UnlockFolderView } from "./ui/EncryptedFolderModals.tsx";
 import { FolderCardArt, formatRelativeTime, getExtBadge } from "./ui/FolderCardArt.tsx";
 import { LinksView } from "./ui/LinksView.tsx";
+import { StorageOverview } from "./ui/StorageOverview.tsx";
 
 const DRAG_FILE_MIME = "application/x-skylocker-file-id";
 
@@ -157,7 +158,6 @@ export default function Drive({
   const [pendingBytes, setPendingBytes] = useState(0);
   const [fileCount, setFileCount] = useState(0);
   const [trashCount, setTrashCount] = useState(0);
-  const [quotaBytes, setQuotaBytes] = useState(user.quotaBytes);
   const [maxFileSize, setMaxFileSize] = useState(2 * 1024 * 1024 * 1024);
 
   const [searchQuery, setSearchQuery] = useState("");
@@ -362,9 +362,6 @@ export default function Drive({
       setPendingBytes(Number.isFinite(fileData.pendingBytes) ? fileData.pendingBytes : 0);
       setFileCount(Number.isFinite(fileData.fileCount) ? fileData.fileCount : 0);
       setTrashCount(Number.isFinite(fileData.trashCount) ? fileData.trashCount : 0);
-      setQuotaBytes(
-        Number.isFinite(fileData.quotaBytes) ? fileData.quotaBytes : user.quotaBytes,
-      );
       setMaxFileSize(
         Number.isFinite(fileData.maxFileSize)
           ? fileData.maxFileSize
@@ -376,7 +373,7 @@ export default function Drive({
     } finally {
       setLoading(false);
     }
-  }, [user.quotaBytes]);
+  }, []);
 
   useEffect(() => {
     void refresh(selectedFolder);
@@ -1527,13 +1524,6 @@ export default function Drive({
     [myLinks],
   );
   const totalUsed = savedBytes + trashBytes + pendingBytes;
-  const savedPct = quotaBytes > 0 ? Math.min(100, (savedBytes / quotaBytes) * 100) : 0;
-  const trashPct =
-    quotaBytes > 0 ? Math.min(100 - savedPct, (trashBytes / quotaBytes) * 100) : 0;
-  const pendingPct =
-    quotaBytes > 0
-      ? Math.min(100 - savedPct - trashPct, (pendingBytes / quotaBytes) * 100)
-      : 0;
 
   const serverUploadPct =
     upload && upload.totalBytes > 0
@@ -1890,16 +1880,13 @@ export default function Drive({
             <button
               type="button"
               onClick={() => setSelectedFolder("links")}
-              className={`w-full flex items-center justify-between rounded-[12px] px-3 py-2 font-medium transition-colors cursor-pointer ${
+              className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-medium border ${
                 isLinksView
-                  ? "bg-[#0A66F5]/18 text-[#F2F2F2]"
-                  : "text-[var(--color-muted)] hover:bg-[#222222] hover:text-[var(--color-ink)]"
+                  ? "bg-[#F2F2F2] text-[#0B0B0B] border-[#F2F2F2]"
+                  : "bg-[var(--color-panel)] text-[var(--color-muted)] border-[var(--color-border-subtle)]"
               }`}
             >
-              <span>Links</span>
-              {activeLinkCount > 0 ? (
-                <span className="text-xs opacity-70 tabular-nums">{activeLinkCount}</span>
-              ) : null}
+              Links{activeLinkCount > 0 ? ` (${activeLinkCount})` : ""}
             </button>
             <button
               type="button"
@@ -2013,22 +2000,20 @@ export default function Drive({
         <div className="shrink-0 pt-3 space-y-3">
           <GitHubSidebarLink />
           <div className="space-y-4 pt-4 border-t border-[var(--color-border-subtle)]">
-            <div className="space-y-2 px-1">
+            <div className="space-y-1 px-1">
               <div className="flex justify-between text-xs">
                 <span className="text-[var(--color-muted)]">Storage</span>
-                <span className="text-[var(--color-ink)] tabular-nums">
-                  {formatSize(totalUsed)} / {formatSize(quotaBytes)}
+                <span className="text-[var(--color-ink)] tabular-nums font-medium">
+                  {formatSize(totalUsed)} used
                 </span>
               </div>
-              <div className="h-1.5 w-full rounded-full bg-[#2A2A2A] overflow-hidden flex">
-                <div className="h-full bg-[#0A66F5]" style={{ width: `${savedPct}%` }} />
-                {trashBytes > 0 ? (
-                  <div className="h-full bg-[#FF5C5C]" style={{ width: `${trashPct}%` }} />
-                ) : null}
-                {pendingBytes > 0 ? (
-                  <div className="h-full bg-[#FFB020]" style={{ width: `${pendingPct}%` }} />
-                ) : null}
-              </div>
+              {trashBytes > 0 || pendingBytes > 0 ? (
+                <p className="text-[11px] text-[var(--color-muted)] tabular-nums">
+                  {trashBytes > 0 ? `${formatSize(trashBytes)} in Trash` : ""}
+                  {trashBytes > 0 && pendingBytes > 0 ? " · " : ""}
+                  {pendingBytes > 0 ? `${formatSize(pendingBytes)} pending` : ""}
+                </p>
+              ) : null}
             </div>
 
             <div className="space-y-2">
@@ -2279,16 +2264,13 @@ export default function Drive({
             <button
               type="button"
               onClick={() => setSelectedFolder("links")}
-              className={`w-full flex items-center justify-between rounded-[12px] px-3 py-2 font-medium transition-colors cursor-pointer ${
+              className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-medium border ${
                 isLinksView
-                  ? "bg-[#0A66F5]/18 text-[#F2F2F2]"
-                  : "text-[var(--color-muted)] hover:bg-[#222222] hover:text-[var(--color-ink)]"
+                  ? "bg-[#F2F2F2] text-[#0B0B0B] border-[#F2F2F2]"
+                  : "bg-[var(--color-panel)] text-[var(--color-muted)] border-[var(--color-border-subtle)]"
               }`}
             >
-              <span>Links</span>
-              {activeLinkCount > 0 ? (
-                <span className="text-xs opacity-70 tabular-nums">{activeLinkCount}</span>
-              ) : null}
+              Links{activeLinkCount > 0 ? ` (${activeLinkCount})` : ""}
             </button>
             <button
               type="button"
@@ -2303,56 +2285,16 @@ export default function Drive({
             </button>
           </section>
 
-          {/* Slim static cobalt-dominant sandy gradient storage card (hidden in All files) */}
-          {selectedFolder !== "root" ? (
-          <section className="relative rounded-[20px] border border-[#3B82F6]/30 sl-storage-gradient overflow-hidden p-5">
-            <div
-              aria-hidden="true"
-              className="sl-grain absolute inset-0 pointer-events-none opacity-80"
+          {/* Storage donut + 7-day uploads overview (shown in My Drive only; no limits shown) */}
+          {selectedFolder === "all" ? (
+            <StorageOverview
+              totalBytes={totalUsed}
+              fileCount={fileCount}
+              categories={categoryStats.map(([label, bytes]) => ({ label, bytes }))}
+              uploads={files.map((f) => ({ timestamp: f.createdAt, bytes: f.size }))}
+              formatSize={formatSize}
+              subtitle="Used"
             />
-            <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="space-y-1">
-                <p className="text-xs text-[#F2F2F2]/75">Storage used</p>
-                <p className="font-display font-semibold text-2xl text-[#F2F2F2] tabular-nums">
-                  {formatSize(totalUsed)}{" "}
-                  <span className="text-sm font-sans font-normal text-[#F2F2F2]/75">
-                    / {formatSize(quotaBytes)}
-                  </span>
-                </p>
-              </div>
-
-              <div className="flex flex-wrap gap-2 text-xs">
-                <span className="rounded-full bg-[#0B0B0B]/70 border border-white/15 px-3 py-1 text-[#F2F2F2] tabular-nums">
-                  {fileCount} saved ({formatSize(savedBytes)})
-                </span>
-                {trashCount > 0 ? (
-                  <span className="rounded-full bg-[#0B0B0B]/70 border border-[#FF5C5C]/40 px-3 py-1 text-[#FF9B9B] tabular-nums">
-                    {trashCount} in Trash
-                  </span>
-                ) : null}
-                {pendingBytes > 0 ? (
-                  <span className="rounded-full bg-[#0B0B0B]/70 border border-[#FFB020]/40 px-3 py-1 text-[#FFD59A] tabular-nums">
-                    {formatSize(pendingBytes)} pending
-                  </span>
-                ) : null}
-                <span className="rounded-full bg-[#0B0B0B]/70 border border-white/15 px-3 py-1 text-[#E5E5E5] tabular-nums">
-                  {formatSize(Math.max(0, quotaBytes - totalUsed))} free
-                </span>
-              </div>
-            </div>
-            {!isTrashView && categoryStats.length > 0 ? (
-              <div className="relative z-10 flex flex-wrap gap-1.5 pt-3">
-                {categoryStats.map(([label, bytes]) => (
-                  <span
-                    key={label}
-                    className="rounded-full bg-[#0B0B0B]/65 border border-white/15 px-2.5 py-0.5 text-[11px] text-[#E5E5E5]"
-                  >
-                    {label}: {formatSize(bytes)}
-                  </span>
-                ))}
-              </div>
-            ) : null}
-          </section>
           ) : null}
 
           {/* Search, sort, view mode */}
@@ -3335,7 +3277,7 @@ export default function Drive({
       {showSettings ? (
         <SettingsSheet
           onClose={() => setShowSettings(false)}
-          storageLabel={`${formatSize(totalUsed)} / ${formatSize(quotaBytes)}`}
+          storageLabel={`${formatSize(totalUsed)} used`}
           storageDetail={`${fileCount} saved file(s)${trashCount > 0 ? ` · ${trashCount} in Trash` : ""}`}
           onSignOut={() => void onLogout()}
           signingOut={loggingOut}
