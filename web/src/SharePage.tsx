@@ -32,6 +32,10 @@ export default function SharePage({ token }: SharePageProps) {
   const [unlocking, setUnlocking] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [e2eePass, setE2eePass] = useState("");
+  const [e2eeShow, setE2eeShow] = useState(false);
+  const [e2eeBusy, setE2eeBusy] = useState(false);
+  const [e2eeProgress, setE2eeProgress] = useState<number>(0);
 
   const [showReport, setShowReport] = useState(false);
   const [reason, setReason] = useState("");
@@ -100,6 +104,77 @@ export default function SharePage({ token }: SharePageProps) {
       setError(err instanceof Error ? err.message : "Could not send report.");
     } finally {
       setReporting(false);
+    }
+  }
+
+  async function handleE2eeDownload(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!info || e2eeBusy) return;
+    if (e2eePass.length < 4) {
+      setError("Enter the passphrase (at least 4 characters).");
+      return;
+    }
+    setE2eeBusy(true);
+    setE2eeProgress(0);
+    setError(null);
+    try {
+      const response = await fetch(`/api/shares/${encodeURIComponent(token)}/download`, {
+        method: "GET",
+        credentials: "same-origin",
+      });
+      if (!response.ok) {
+        const data = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new Error(data.error || "Could not download encrypted file.");
+      }
+      const total = Number(response.headers.get("content-length") || 0) || info.size;
+      const chunks: Uint8Array[] = [];
+      let loaded = 0;
+      if (response.body) {
+        const reader = response.body.getReader();
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value) {
+            chunks.push(value);
+            loaded += value.byteLength;
+            setE2eeProgress(Math.min(100, Math.round((loaded / Math.max(1, total)) * 100)));
+          }
+        }
+      } else {
+        chunks.push(new Uint8Array(await response.arrayBuffer()));
+        setE2eeProgress(100);
+      }
+
+      const fullLen = chunks.reduce((s, c) => s + c.byteLength, 0);
+      const joined = new Uint8Array(fullLen);
+      let pos = 0;
+      for (const c of chunks) {
+        joined.set(c, pos);
+        pos += c.byteLength;
+      }
+
+      const { decryptBytesInBrowser } = await import("./telegram/e2ee.ts");
+      const decrypted = await decryptBytesInBrowser(joined, e2eePass);
+      const blob = new Blob([decrypted.bytes as BlobPart], {
+        type: decrypted.meta.type || "application/octet-stream",
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = decrypted.meta.name || "unlocked-file";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setE2eePass("");
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Wrong passphrase — please try again.",
+      );
+    } finally {
+      setE2eeBusy(false);
     }
   }
 
@@ -286,12 +361,50 @@ export default function SharePage({ token }: SharePageProps) {
                   </div>
                 </div>
 
-                <a
-                  href={`/api/shares/${encodeURIComponent(token)}/download`}
-                  className="flex w-full items-center justify-center rounded-[14px] bg-[#F2F2F2] text-[#0B0B0B] px-5 py-3.5 text-base font-medium hover:bg-[#CFC6FF] transition-colors"
-                >
-                  <RollText>Download</RollText>
-                </a>
+                {info.clientEncrypted ? (
+                  <form onSubmit={(e) => void handleE2eeDownload(e)} className="space-y-3">
+                    <div className="rounded-[12px] border border-[#FFB020]/35 bg-[#FFB020]/10 px-3.5 py-2.5 text-xs text-[#FFD59A] text-center">
+                      End-to-end encrypted — enter the sender&apos;s passphrase to decrypt &amp; download the real file. Preview is unavailable.
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type={e2eeShow ? "text" : "password"}
+                        value={e2eePass}
+                        onChange={(e) => {
+                          setE2eePass(e.target.value);
+                          setError(null);
+                        }}
+                        placeholder="Passphrase (min 4 chars)"
+                        minLength={4}
+                        required
+                        className="flex-1 min-w-0 rounded-[12px] border border-[#2A2A2A] bg-[#0B0B0B]/80 px-3.5 py-3 text-sm text-[#F2F2F2] placeholder:text-[#777] focus:border-[#FFB020] focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setE2eeShow((v) => !v)}
+                        className="shrink-0 rounded-[12px] border border-[#2A2A2A] bg-[#0B0B0B]/80 px-3 py-3 text-xs font-medium text-[#D4D4D4] hover:bg-[#222222] cursor-pointer"
+                      >
+                        {e2eeShow ? "Hide" : "Show"}
+                      </button>
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={e2eeBusy || e2eePass.length < 4}
+                      className="flex w-full items-center justify-center rounded-[14px] bg-[#FFB020] text-[#0B0B0B] px-5 py-3.5 text-base font-semibold hover:bg-[#FFC457] disabled:opacity-50 transition-colors cursor-pointer"
+                    >
+                      <RollText>
+                        {e2eeBusy ? `Decrypting… ${e2eeProgress}%` : "Decrypt & download"}
+                      </RollText>
+                    </button>
+                  </form>
+                ) : (
+                  <a
+                    href={`/api/shares/${encodeURIComponent(token)}/download`}
+                    className="flex w-full items-center justify-center rounded-[14px] bg-[#F2F2F2] text-[#0B0B0B] px-5 py-3.5 text-base font-medium hover:bg-[#CFC6FF] transition-colors"
+                  >
+                    <RollText>Download</RollText>
+                  </a>
+                )}
 
                 {error ? (
                   <div

@@ -96,6 +96,7 @@ export interface FileItem {
   createdAt: number;
   deletedAt?: number | null;
   expiresAt?: number | null;
+  clientEncrypted?: boolean;
 }
 
 export interface ActivityItem {
@@ -269,6 +270,7 @@ export async function uploadFileResumable(
   options: {
     folderId?: number | null;
     expiresHours?: number | null;
+    clientEncrypted?: boolean;
     signal: AbortSignal;
     onProgress: (info: {
       stage: UploadStage;
@@ -319,6 +321,7 @@ export async function uploadFileResumable(
         size: file.size,
         folderId: options.folderId ?? null,
         expiresHours: options.expiresHours ?? null,
+        clientEncrypted: Boolean(options.clientEncrypted),
       }),
     });
     uploadId = init.uploadId;
@@ -770,6 +773,7 @@ export interface PublicShareInfo {
   expiresAt: number;
   maxDownloads: number | null;
   downloadCount: number;
+  clientEncrypted?: boolean;
 }
 
 export interface PublicFolderItem {

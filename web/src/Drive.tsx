@@ -212,6 +212,12 @@ export default function Drive({
   const visibleIdsRef = useRef<number[]>([]);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const encFileInputRef = useRef<HTMLInputElement>(null);
+  const [encUploadFile, setEncUploadFile] = useState<File | null>(null);
+  const [encPassphrase, setEncPassphrase] = useState("");
+  const [encShowPass, setEncShowPass] = useState(false);
+  const [encBusy, setEncBusy] = useState(false);
+  const [encError, setEncError] = useState<string | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const uploadAbortRef = useRef<AbortController | null>(null);
   const downloadAbortRef = useRef<AbortController | null>(null);
@@ -883,8 +889,169 @@ export default function Drive({
     });
   }
 
+  async function handleEncryptedUploadSubmit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!encUploadFile || encBusy || upload) return;
+    if (encPassphrase.length < 4) {
+      setEncError("Passphrase must be at least 4 characters.");
+      return;
+    }
+    const MAX_ENC_BYTES = 1900 * 1024 * 1024;
+    if (encUploadFile.size > MAX_ENC_BYTES) {
+      setEncError("Encrypted browser uploads support files up to 1.9 GB.");
+      return;
+    }
+    setEncBusy(true);
+    setEncError(null);
+    setError(null);
+    setNotice(null);
+
+    const originalFile = encUploadFile;
+    const pass = encPassphrase;
+    const controller = new AbortController();
+    uploadAbortRef.current = controller;
+
+    try {
+      const { encryptFileInBrowser } = await import("./telegram/e2ee.ts");
+      const encrypted = await encryptFileInBrowser(originalFile, pass);
+      const cipherFile = new File([encrypted.blob], encrypted.opaqueName, {
+        type: "application/octet-stream",
+      });
+
+      // Ensure dedicated "Encrypted files" folder exists so encrypted files stay organized.
+      const ENC_FOLDER_NAME = "Encrypted files";
+      let destFolder = folders.find(
+        (f) => f.name.toLowerCase() === ENC_FOLDER_NAME.toLowerCase(),
+      );
+      if (!destFolder) {
+        destFolder = await createFolder(ENC_FOLDER_NAME);
+      }
+
+      setEncUploadFile(null);
+      setEncPassphrase("");
+      setEncShowPass(false);
+
+      const now = Date.now();
+      setUpload({
+        file: cipherFile,
+        uploadId: "",
+        stage: "uploading",
+        uploadedBytes: 0,
+        tgUploadedBytes: 0,
+        totalBytes: cipherFile.size,
+        startedAt: now,
+        tgStartedAt: null,
+      });
+
+      await uploadFileResumable(cipherFile, {
+        folderId: destFolder.id,
+        expiresHours: uploadExpiresHours ? Number(uploadExpiresHours) : null,
+        clientEncrypted: true,
+        signal: controller.signal,
+        onProgress: (info) => {
+          setUpload((prev) => ({
+            file: cipherFile,
+            uploadId: info.uploadId,
+            stage: info.stage,
+            uploadedBytes: info.uploadedBytes,
+            tgUploadedBytes: info.tgUploadedBytes,
+            totalBytes: info.totalBytes,
+            startedAt: prev?.startedAt ?? now,
+            tgStartedAt:
+              info.stage === "uploading_main"
+                ? (prev?.tgStartedAt ?? Date.now())
+                : (prev?.tgStartedAt ?? null),
+          }));
+        },
+      });
+
+      setNotice(`Encrypted & saved "${originalFile.name}" inside "${ENC_FOLDER_NAME}".`);
+      await refresh(selectedFolder);
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        setNotice("Encrypted upload canceled.");
+      } else {
+        const msg = err instanceof Error ? err.message : "Encrypted upload failed.";
+        setEncError(msg);
+        setError(msg);
+      }
+    } finally {
+      uploadAbortRef.current = null;
+      setUpload(null);
+      setEncBusy(false);
+    }
+  }
+
   async function handleDownloadFile(file: FileItem, skipBusyCheck = false) {
     if (!skipBusyCheck && download) return;
+    if (file.clientEncrypted) {
+      setModal({
+        mode: "prompt",
+        title: "Unlock encrypted file",
+        description:
+          "Enter the passphrase you used when uploading this file. It decrypts right inside your browser.",
+        placeholder: "Enter passphrase (min 4 chars)",
+        confirmLabel: "Decrypt & download",
+        onSubmit: async (pass) => {
+          if (!pass || pass.length < 4) {
+            setError("Passphrase must be at least 4 characters.");
+            return;
+          }
+          setError(null);
+          setNotice(null);
+          const controller = new AbortController();
+          downloadAbortRef.current = controller;
+          setDownload({
+            file,
+            downloadedBytes: 0,
+            totalBytes: file.size,
+            streamedToDisk: false,
+          });
+          try {
+            const cipherFile = await fetchCloudFileAsFile(file, {
+              signal: controller.signal,
+              onProgress: (downloadedBytes, totalBytes) => {
+                setDownload({
+                  file,
+                  downloadedBytes,
+                  totalBytes,
+                  streamedToDisk: false,
+                });
+              },
+            });
+            const bytes = new Uint8Array(await cipherFile.arrayBuffer());
+            const { decryptBytesInBrowser } = await import("./telegram/e2ee.ts");
+            const decrypted = await decryptBytesInBrowser(bytes, pass);
+            const blob = new Blob([decrypted.bytes as BlobPart], {
+              type: decrypted.meta.type || "application/octet-stream",
+            });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.href = url;
+            a.download = decrypted.meta.name || file.name;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+            setNotice(`Decrypted & downloaded "${decrypted.meta.name}".`);
+          } catch (err) {
+            if (err instanceof DOMException && err.name === "AbortError") {
+              setNotice("Download canceled.");
+            } else {
+              setError(
+                err instanceof Error
+                  ? err.message
+                  : "Wrong passphrase or corrupted encrypted file.",
+              );
+            }
+          } finally {
+            downloadAbortRef.current = null;
+            setDownload(null);
+          }
+        },
+      });
+      return;
+    }
     setError(null);
     setNotice(null);
     const controller = new AbortController();
@@ -1351,7 +1518,7 @@ export default function Drive({
       ];
     }
     const items: DriveMenuItem[] = [];
-    if (getPreviewKind(file)) {
+    if (!file.clientEncrypted && getPreviewKind(file)) {
       items.push({ label: "Preview", onClick: () => setPreviewFile(file) });
     }
     items.push({
@@ -1696,13 +1863,32 @@ export default function Drive({
               ) : null}
             </div>
 
-            <div className="shrink-0">
+            <div className="shrink-0 flex items-center gap-2">
               <input
                 ref={fileInputRef}
                 type="file"
                 multiple
                 className="sr-only"
                 onChange={handleFileSelect}
+                disabled={upload !== null || isTrashView}
+              />
+              <input
+                ref={encFileInputRef}
+                type="file"
+                className="sr-only"
+                onChange={(e) => {
+                  const picked = e.target.files?.[0] ?? null;
+                  e.target.value = "";
+                  if (!picked) return;
+                  if (picked.size <= 0) {
+                    setError("Empty files cannot be uploaded.");
+                    return;
+                  }
+                  setEncError(null);
+                  setEncPassphrase("");
+                  setEncShowPass(false);
+                  setEncUploadFile(picked);
+                }}
                 disabled={upload !== null || isTrashView}
               />
               <button
@@ -1712,6 +1898,18 @@ export default function Drive({
                 className="w-full sm:w-auto rounded-[14px] bg-[#0A66F5] px-5 py-2.5 text-sm font-medium text-[#F2F2F2] hover:bg-[#0A66F5]/90 disabled:opacity-50 transition-colors cursor-pointer"
               >
                 <RollText>Upload file</RollText>
+              </button>
+              <button
+                type="button"
+                onClick={() => encFileInputRef.current?.click()}
+                disabled={upload !== null || isTrashView}
+                title="Encrypt in your browser with a passphrase before uploading to Encrypted files"
+                className="shrink-0 inline-flex items-center gap-1.5 rounded-[14px] border border-[#FFB020]/40 bg-[#FFB020]/10 px-3.5 py-2.5 text-sm font-medium text-[#FFD59A] hover:bg-[#FFB020]/20 disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <svg viewBox="0 0 24 24" fill="currentColor" className="h-3.5 w-3.5" aria-hidden="true">
+                  <path d="M12 2a5 5 0 0 0-5 5v3H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-1V7a5 5 0 0 0-5-5Zm-3 8V7a3 3 0 1 1 6 0v3H9Z" />
+                </svg>
+                <span className="hidden sm:inline">Lock &amp; upload</span>
               </button>
             </div>
           </section>
@@ -2217,7 +2415,7 @@ export default function Drive({
           ) : viewMode === "grid" ? (
             <section className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
               {visibleFiles.map((file) => {
-                const previewKind = !isTrashView ? getPreviewKind(file) : null;
+                const previewKind = !isTrashView && !file.clientEncrypted ? getPreviewKind(file) : null;
                 const isSelected = selectedIds.includes(file.id);
                 return (
                   <div
@@ -2295,8 +2493,13 @@ export default function Drive({
                               {file.name}
                             </button>
                           ) : (
-                            <p className="font-medium text-sm text-[var(--color-ink)] truncate" title={file.name}>
-                              {file.name}
+                            <p className="font-medium text-sm text-[var(--color-ink)] truncate flex items-center gap-1.5" title={file.name}>
+                              <span className="truncate">{file.name}</span>
+                              {file.clientEncrypted ? (
+                                <span className="shrink-0 rounded-full border border-[#FFB020]/35 bg-[#FFB020]/15 px-1.5 py-0.5 text-[10px] font-medium text-[#FFD59A]">
+                                  Locked
+                                </span>
+                              ) : null}
                             </p>
                           )}
                           <p className="text-xs text-[var(--color-muted)] tabular-nums mt-0.5">
@@ -2355,7 +2558,7 @@ export default function Drive({
                   </thead>
                   <tbody className="divide-y divide-[var(--color-border-subtle)] text-sm">
                     {visibleFiles.map((file) => {
-                      const previewKind = !isTrashView ? getPreviewKind(file) : null;
+                      const previewKind = !isTrashView && !file.clientEncrypted ? getPreviewKind(file) : null;
                       const isSelected = selectedIds.includes(file.id);
                       return (
                         <tr
@@ -2431,6 +2634,11 @@ export default function Drive({
                                   {file.name}
                                 </span>
                               )}
+                              {file.clientEncrypted ? (
+                                <span className="shrink-0 rounded-full border border-[#FFB020]/35 bg-[#FFB020]/15 px-1.5 py-0.5 text-[10px] font-medium text-[#FFD59A]">
+                                  Locked
+                                </span>
+                              ) : null}
                               {file.expiresAt ? (
                                 <span
                                   className="shrink-0 rounded-full border border-[#FFB020]/35 bg-[#FFB020]/10 px-2 py-0.5 text-[10px] font-medium text-[#FFD59A]"
@@ -2831,6 +3039,92 @@ export default function Drive({
       ) : null}
 
       {modal ? <PromptModal state={modal} onClose={() => setModal(null)} /> : null}
+      {encUploadFile ? (
+        <div
+          className="fixed inset-0 z-50 bg-[#0B0B0B]/80 backdrop-blur-xs flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Dual-encrypted upload"
+          onClick={() => !encBusy && setEncUploadFile(null)}
+        >
+          <form
+            onSubmit={(e) => void handleEncryptedUploadSubmit(e)}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-[24px] border border-[var(--color-border-subtle)] bg-[#161616] p-6 space-y-4 shadow-2xl sl-slide-in"
+          >
+            <div className="space-y-1">
+              <h2 className="font-display font-semibold text-xl text-[#F2F2F2]">
+                Lock &amp; upload
+              </h2>
+              <p className="text-xs text-[#9A9A9A] leading-relaxed">
+                Encrypted in your browser (AES-256-GCM) before reaching SkyLocker or Telegram. Saved inside{" "}
+                <span className="text-[#F2F2F2] font-medium">Encrypted files</span>. Preview is disabled.
+              </p>
+            </div>
+
+            <div className="rounded-[12px] border border-[var(--color-border-subtle)] bg-[#0B0B0B] px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
+              <span className="text-[#F2F2F2] font-medium truncate">{encUploadFile.name}</span>
+              <span className="text-[#9A9A9A] tabular-nums shrink-0">{formatSize(encUploadFile.size)}</span>
+            </div>
+
+            <div className="space-y-1.5">
+              <label htmlFor="enc-passphrase" className="block text-xs font-medium text-[#D4D4D4]">
+                File passphrase (min 4 characters)
+              </label>
+              <div className="flex items-center gap-2">
+                <input
+                  id="enc-passphrase"
+                  type={encShowPass ? "text" : "password"}
+                  value={encPassphrase}
+                  onChange={(e) => {
+                    setEncPassphrase(e.target.value);
+                    setEncError(null);
+                  }}
+                  placeholder="Enter a unique passphrase"
+                  autoFocus
+                  minLength={4}
+                  required
+                  className="flex-1 min-w-0 rounded-[12px] border border-[var(--color-border-subtle)] bg-[#0B0B0B] px-3.5 py-2.5 text-sm text-[#F2F2F2] placeholder:text-[#666] focus:border-[#FFB020] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setEncShowPass((v) => !v)}
+                  className="shrink-0 rounded-[12px] border border-[var(--color-border-subtle)] bg-[#0B0B0B] px-3 py-2.5 text-xs font-medium text-[#D4D4D4] hover:bg-[#222222] cursor-pointer"
+                >
+                  {encShowPass ? "Hide" : "Show"}
+                </button>
+              </div>
+              <p className="text-[11px] text-[#FFD59A]/90">
+                Share this passphrase separately with anyone you send the share link to. Without it, nobody can open the file.
+              </p>
+            </div>
+
+            {encError ? (
+              <div role="alert" className="rounded-[12px] border border-[#FF5C5C]/40 bg-[#FF5C5C]/10 px-3.5 py-2 text-xs text-[#FF9B9B]">
+                {encError}
+              </div>
+            ) : null}
+
+            <div className="flex items-center justify-end gap-2.5 pt-1">
+              <button
+                type="button"
+                disabled={encBusy}
+                onClick={() => setEncUploadFile(null)}
+                className="rounded-[12px] border border-[var(--color-border-subtle)] px-4 py-2 text-xs font-medium text-[#9A9A9A] hover:text-[#F2F2F2] cursor-pointer disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={encBusy || encPassphrase.length < 4}
+                className="rounded-[12px] bg-[#FFB020] px-4 py-2 text-xs font-semibold text-[#0B0B0B] hover:bg-[#FFC457] cursor-pointer disabled:opacity-50"
+              >
+                {encBusy ? "Encrypting…" : "Encrypt & upload"}
+              </button>
+            </div>
+          </form>
+        </div>
+      ) : null}
       <ContextMenu menu={contextMenu} onClose={() => setContextMenu(null)} />
       {showShortcuts ? <ShortcutsModal onClose={() => setShowShortcuts(false)} /> : null}
 

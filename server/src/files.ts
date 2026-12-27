@@ -877,7 +877,8 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
         .prepare(
           `SELECT f.id, f.folder_id AS folderId, f.name,
                   SUM(p.size) AS size, f.sha256, f.mime_type AS mimeType, f.status,
-                  f.created_at AS createdAt, f.deleted_at AS deletedAt, f.expires_at AS expiresAt
+                  f.created_at AS createdAt, f.deleted_at AS deletedAt, f.expires_at AS expiresAt,
+                  f.client_encrypted AS clientEncrypted
            FROM files f
            JOIN parts p ON p.file_id = f.id
            WHERE f.user_id = ? AND f.status = 'trash'
@@ -890,7 +891,8 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
         .prepare(
           `SELECT f.id, f.folder_id AS folderId, f.name,
                   SUM(p.size) AS size, f.sha256, f.mime_type AS mimeType, f.status,
-                  f.created_at AS createdAt, f.expires_at AS expiresAt
+                  f.created_at AS createdAt, f.expires_at AS expiresAt,
+                  f.client_encrypted AS clientEncrypted
            FROM files f
            JOIN parts p ON p.file_id = f.id
            WHERE f.user_id = ? AND f.status = 'saved' AND f.folder_id IS NULL
@@ -903,7 +905,8 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
         .prepare(
           `SELECT f.id, f.folder_id AS folderId, f.name,
                   SUM(p.size) AS size, f.sha256, f.mime_type AS mimeType, f.status,
-                  f.created_at AS createdAt, f.expires_at AS expiresAt
+                  f.created_at AS createdAt, f.expires_at AS expiresAt,
+                  f.client_encrypted AS clientEncrypted
            FROM files f
            JOIN parts p ON p.file_id = f.id
            WHERE f.user_id = ? AND f.status = 'saved' AND f.folder_id = ?
@@ -916,7 +919,8 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
         .prepare(
           `SELECT f.id, f.folder_id AS folderId, f.name,
                   SUM(p.size) AS size, f.sha256, f.mime_type AS mimeType, f.status,
-                  f.created_at AS createdAt, f.expires_at AS expiresAt
+                  f.created_at AS createdAt, f.expires_at AS expiresAt,
+                  f.client_encrypted AS clientEncrypted
            FROM files f
            JOIN parts p ON p.file_id = f.id
            WHERE f.user_id = ? AND f.status = 'saved'
@@ -925,6 +929,11 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
         )
         .all(user.id);
     }
+
+    files = (files as Array<Record<string, unknown>>).map((f) => ({
+      ...f,
+      clientEncrypted: Boolean(f.clientEncrypted),
+    }));
 
     const stats = getUserStorageStats(db, user.id, user.quota_bytes);
     res.json({
@@ -1198,12 +1207,13 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
         return;
       }
 
+      const clientEncrypted = req.body?.clientEncrypted === true ? 1 : 0;
       const fileInsert = db
         .prepare(
-          `INSERT INTO files (user_id, folder_id, name, size, sha256, status, expires_at, created_at)
-           VALUES (?, ?, ?, ?, NULL, 'uploading', ?, ?)`,
+          `INSERT INTO files (user_id, folder_id, name, size, sha256, status, expires_at, client_encrypted, created_at)
+           VALUES (?, ?, ?, ?, NULL, 'uploading', ?, ?, ?)`,
         )
-        .run(user.id, folderId, name, size, fileExpiresAt, now);
+        .run(user.id, folderId, name, size, fileExpiresAt, clientEncrypted, now);
       const fileId = Number(fileInsert.lastInsertRowid);
 
       db.prepare(
@@ -1592,18 +1602,22 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
 
     const fileRow = db
       .prepare(
-        `SELECT f.id, f.name, f.mime_type AS mimeType, f.encrypted, SUM(p.size) AS size
+        `SELECT f.id, f.name, f.mime_type AS mimeType, f.encrypted, f.client_encrypted AS clientEncrypted, SUM(p.size) AS size
          FROM files f
          JOIN parts p ON p.file_id = f.id
          WHERE f.id = ? AND f.user_id = ? AND f.status = 'saved'
          GROUP BY f.id`,
       )
       .get(fileId, user.id) as
-      | { id: number; name: string; mimeType: string | null; encrypted: number; size: number }
+      | { id: number; name: string; mimeType: string | null; encrypted: number; clientEncrypted: number; size: number }
       | undefined;
 
     if (!fileRow) {
       res.status(404).json({ error: "File not found." });
+      return;
+    }
+    if (fileRow.clientEncrypted) {
+      res.status(415).json({ error: "Preview is disabled for end-to-end encrypted files." });
       return;
     }
 
