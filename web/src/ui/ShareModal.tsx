@@ -163,11 +163,11 @@ export function ShareModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[500px] max-h-[90vh] overflow-y-auto rounded-[20px] border border-[#262626] bg-[#141414] shadow-2xl"
+        className="w-full max-w-[500px] max-h-[90vh] flex flex-col rounded-[20px] border border-[#262626] bg-[#141414] overflow-hidden shadow-2xl"
       >
-        <div className="h-[2px] w-full bg-[#0A66F5]" aria-hidden="true" />
+        <div className="h-[2px] w-full shrink-0 bg-[#0A66F5]" aria-hidden="true" />
 
-        <div className="p-6 space-y-5">
+        <div className="p-6 space-y-5 overflow-y-auto">
           {/* Header */}
           <div className="flex items-start justify-between gap-3">
             <div className="space-y-1 min-w-0">

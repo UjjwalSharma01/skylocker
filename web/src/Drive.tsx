@@ -1859,7 +1859,7 @@ export default function Drive({
                         setDropTargetKey((k) => (k === `sidebar-${folder.id}` ? null : k))
                       }
                       onDrop={(e) => void handleFolderDrop(e, folder.id, folder.name)}
-                      className={`group w-full flex items-center justify-between gap-1 rounded-[12px] px-3 py-2 transition-all ${
+                      className={`group w-full flex items-center gap-1 rounded-[12px] pl-3 pr-2 py-1.5 transition-colors ${
                         isDropTarget
                           ? "bg-[#0A66F5]/25 text-[#F2F2F2] ring-2 ring-[#0A66F5]"
                           : selectedFolder === folder.id
@@ -1870,38 +1870,39 @@ export default function Drive({
                       <button
                         type="button"
                         onClick={() => setSelectedFolder(folder.id)}
-                        className="flex-1 flex items-center justify-between gap-2 min-w-0 text-left cursor-pointer"
+                        className="flex-1 flex items-center gap-1.5 min-w-0 text-left cursor-pointer h-6"
                       >
-                        <span className="inline-flex items-center gap-1.5 min-w-0">
-                          {folder.pinned ? (
-                            <svg viewBox="0 0 24 24" fill="currentColor" className="h-3 w-3 shrink-0 text-[#6BA5FF]" aria-hidden="true">
-                              <path d="M16 3a1 1 0 0 1 .7.3l4 4a1 1 0 0 1-.4 1.65l-3.2.8-3.6 3.6.7 3.7a1 1 0 0 1-1.69.9L9.3 14.7 4.7 19.3a1 1 0 0 1-1.4-1.4l4.6-4.6-3.25-3.21a1 1 0 0 1 .9-1.69l3.7.7 3.6-3.6.8-3.2A1 1 0 0 1 16 3Z" />
-                            </svg>
-                          ) : null}
-                          {folder.encrypted ? (
-                            <svg
-                              viewBox="0 0 24 24"
-                              fill="currentColor"
-                              className={`h-3 w-3 shrink-0 ${unlockedFolderKeys[folder.id] ? "text-emerald-400" : "text-[#6BA5FF]"}`}
-                              aria-hidden="true"
-                            >
-                              <path d="M12 2a5 5 0 0 0-5 5v3H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-1V7a5 5 0 0 0-5-5Zm-3 8V7a3 3 0 1 1 6 0v3H9Z" />
-                            </svg>
-                          ) : null}
-                          <span className="truncate">{folder.name}</span>
-                        </span>
-                        <span className="text-xs opacity-60 tabular-nums group-hover:hidden">
-                          {folder.fileCount}
-                        </span>
+                        {folder.pinned ? (
+                          <svg viewBox="0 0 24 24" fill="currentColor" className="h-3 w-3 shrink-0 text-[#6BA5FF]" aria-hidden="true">
+                            <path d="M16 3a1 1 0 0 1 .7.3l4 4a1 1 0 0 1-.4 1.65l-3.2.8-3.6 3.6.7 3.7a1 1 0 0 1-1.69.9L9.3 14.7 4.7 19.3a1 1 0 0 1-1.4-1.4l4.6-4.6-3.25-3.21a1 1 0 0 1 .9-1.69l3.7.7 3.6-3.6.8-3.2A1 1 0 0 1 16 3Z" />
+                          </svg>
+                        ) : null}
+                        {folder.encrypted ? (
+                          <svg
+                            viewBox="0 0 24 24"
+                            fill="currentColor"
+                            className={`h-3 w-3 shrink-0 ${unlockedFolderKeys[folder.id] ? "text-emerald-400" : "text-[#6BA5FF]"}`}
+                            aria-hidden="true"
+                          >
+                            <path d="M12 2a5 5 0 0 0-5 5v3H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-1V7a5 5 0 0 0-5-5Zm-3 8V7a3 3 0 1 1 6 0v3H9Z" />
+                          </svg>
+                        ) : null}
+                        <span className="truncate">{folder.name}</span>
                       </button>
                       <div
-                        className="hidden group-hover:flex shrink-0"
+                        className="relative h-6 w-6 shrink-0 flex items-center justify-center"
                         onClick={(e) => e.stopPropagation()}
                       >
-                        <DriveMenu
-                          label={`Actions for ${folder.name}`}
-                          items={buildFolderMenuItems(folder)}
-                        />
+                        <span className="text-xs opacity-60 tabular-nums transition-opacity group-hover:opacity-0 group-focus-within:opacity-0 pointer-events-none">
+                          {folder.fileCount}
+                        </span>
+                        <div className="absolute inset-0 flex items-center justify-center opacity-0 pointer-events-none transition-opacity group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto">
+                          <DriveMenu
+                            compact
+                            label={`Actions for ${folder.name}`}
+                            items={buildFolderMenuItems(folder)}
+                          />
+                        </div>
                       </div>
                     </div>
                   );

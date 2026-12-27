@@ -340,9 +340,10 @@ export function MenuItemsList({ items, onCloseAll, registerSubmenuEl }: MenuItem
 interface DriveMenuProps {
   items: DriveMenuItem[];
   label?: string;
+  compact?: boolean;
 }
 
-export function DriveMenu({ items, label = "More actions" }: DriveMenuProps) {
+export function DriveMenu({ items, label = "More actions", compact = false }: DriveMenuProps) {
   const [open, setOpen] = useState(false);
   const [coords, setCoords] = useState<{ top: number; right: number; openUp: boolean }>({
     top: 0,
@@ -413,9 +414,18 @@ export function DriveMenu({ items, label = "More actions" }: DriveMenuProps) {
           e.stopPropagation();
           setOpen((v) => !v);
         }}
-        className="inline-flex h-8 w-8 items-center justify-center rounded-[10px] border border-transparent text-[var(--color-muted)] hover:border-[var(--color-border-subtle)] hover:bg-[#242424] hover:text-[var(--color-ink)] transition-colors cursor-pointer"
+        className={
+          compact
+            ? "inline-flex h-6 w-6 items-center justify-center rounded-[7px] text-[var(--color-muted)] hover:bg-[#2C2C2C] hover:text-[var(--color-ink)] transition-colors cursor-pointer"
+            : "inline-flex h-8 w-8 items-center justify-center rounded-[10px] border border-transparent text-[var(--color-muted)] hover:border-[var(--color-border-subtle)] hover:bg-[#242424] hover:text-[var(--color-ink)] transition-colors cursor-pointer"
+        }
       >
-        <svg viewBox="0 0 24 24" fill="currentColor" className="h-4 w-4" aria-hidden="true">
+        <svg
+          viewBox="0 0 24 24"
+          fill="currentColor"
+          className={compact ? "h-3.5 w-3.5" : "h-4 w-4"}
+          aria-hidden="true"
+        >
           <circle cx="5" cy="12" r="2" />
           <circle cx="12" cy="12" r="2" />
           <circle cx="19" cy="12" r="2" />
