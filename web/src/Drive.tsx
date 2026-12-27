@@ -8,6 +8,7 @@ import {
   type DragEvent,
 } from "react";
 import {
+  bulkRevokeShares,
   cancelUpload,
   checkDuplicateSha256,
   clearActivity,
@@ -18,6 +19,7 @@ import {
   deleteFolder,
   downloadFileWithProgress,
   fetchActivity,
+  fetchAllMyShares,
   fetchCloudFileAsFile,
   fetchFiles,
   fetchFileShares,
@@ -37,6 +39,7 @@ import {
   type CreatedShare,
   type FileItem,
   type FolderItem,
+  type ManagedShareLink,
   type PendingUploadItem,
   type ShareExpiryPayload,
   type ShareSummary,
@@ -60,6 +63,7 @@ import { ContextMenu, type ContextMenuState } from "./ui/ContextMenu.tsx";
 import { LoadingDots } from "./ui/LoadingDots.tsx";
 import { CreateFolderModal, UnlockFolderView } from "./ui/EncryptedFolderModals.tsx";
 import { FolderCardArt, formatRelativeTime, getExtBadge } from "./ui/FolderCardArt.tsx";
+import { LinksView } from "./ui/LinksView.tsx";
 
 const DRAG_FILE_MIME = "application/x-skylocker-file-id";
 
@@ -73,7 +77,7 @@ interface DriveProps {
   loggingOut: boolean;
 }
 
-type FolderFilter = "all" | "root" | "trash" | number;
+type FolderFilter = "all" | "root" | "trash" | "links" | number;
 type SortMode = "newest" | "oldest" | "name" | "largest";
 type ViewMode = "list" | "grid";
 
@@ -212,6 +216,9 @@ export default function Drive({
   const [createdShare, setCreatedShare] = useState<CreatedShare | null>(null);
   const [fileShares, setFileShares] = useState<ShareSummary[]>([]);
   const [shareBusy, setShareBusy] = useState(false);
+  const [myLinks, setMyLinks] = useState<ManagedShareLink[]>([]);
+  const [linksLoading, setLinksLoading] = useState(false);
+  const [linksBusy, setLinksBusy] = useState(false);
   const [bulkShares, setBulkShares] = useState<Array<{ name: string; url: string }> | null>(null);
   const visibleIdsRef = useRef<number[]>([]);
 
@@ -318,18 +325,32 @@ export default function Drive({
     };
   }, []);
 
+  const refreshLinks = useCallback(async () => {
+    setLinksLoading(true);
+    try {
+      const list = await fetchAllMyShares();
+      setMyLinks(list);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load share links.");
+    } finally {
+      setLinksLoading(false);
+    }
+  }, []);
+
   const refresh = useCallback(async (filter: FolderFilter) => {
     try {
-      const [fileData, folderData, pendingData, activityData] = await Promise.all([
-        fetchFiles(filter === "root" ? "all" : filter),
+      const [fileData, folderData, pendingData, activityData, linksData] = await Promise.all([
+        fetchFiles(filter === "root" || filter === "links" ? "all" : filter),
         fetchFolders(),
         fetchPendingUploads().catch(() => [] as PendingUploadItem[]),
         fetchActivity().catch(() => [] as ActivityItem[]),
+        fetchAllMyShares().catch(() => [] as ManagedShareLink[]),
       ]);
       setFiles(fileData.files);
       setSelectedIds([]);
       setPendingUploads(pendingData);
       setActivity(activityData);
+      setMyLinks(linksData);
       setSavedBytes(
         Number.isFinite(fileData.savedBytes)
           ? fileData.savedBytes
@@ -1296,6 +1317,7 @@ export default function Drive({
           ? await fetchFolderShares(shareTarget.item.id)
           : await fetchFileShares(shareTarget.item.id);
       setFileShares(list);
+      void refreshLinks();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not create share link.");
     } finally {
@@ -1316,10 +1338,64 @@ export default function Drive({
         setFileShares(await fetchFileShares(shareTarget.item.id));
       }
       setNotice("Share link revoked.");
+      void refreshLinks();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not revoke share link.");
     } finally {
       setShareBusy(false);
+    }
+  }
+
+  async function handleRevokeManagedLink(link: ManagedShareLink) {
+    setLinksBusy(true);
+    setError(null);
+    try {
+      if (link.kind === "folder") {
+        await revokeFolderShareLink(link.targetId, link.id);
+      } else {
+        await revokeShareLink(link.targetId, link.id);
+      }
+      setNotice("Share link revoked.");
+      await refreshLinks();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not revoke share link.");
+    } finally {
+      setLinksBusy(false);
+    }
+  }
+
+  async function handleBulkRevokeLinks(linksToRevoke: ManagedShareLink[]) {
+    if (linksToRevoke.length === 0) return;
+    setLinksBusy(true);
+    setError(null);
+    try {
+      const res = await bulkRevokeShares(
+        linksToRevoke.map((l) => ({ kind: l.kind, targetId: l.targetId, prefix: l.id })),
+      );
+      setNotice(`Revoked ${res.revokedCount} ${res.revokedCount === 1 ? "link" : "links"}.`);
+      await refreshLinks();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not revoke selected links.");
+    } finally {
+      setLinksBusy(false);
+    }
+  }
+
+  function handleOpenLinkTarget(link: ManagedShareLink) {
+    if (link.kind === "folder") {
+      setSelectedFolder(link.targetId);
+      return;
+    }
+    if (link.targetStatus === "trash") {
+      setSelectedFolder("trash");
+      return;
+    }
+    const found = files.find((f) => f.id === link.targetId);
+    if (found && found.folderId !== null) {
+      setSelectedFolder(found.folderId);
+    } else {
+      setSelectedFolder("all");
+      setSearchQuery(link.targetName);
     }
   }
 
@@ -1444,6 +1520,12 @@ export default function Drive({
       : null;
 
   const isTrashView = selectedFolder === "trash";
+  const isLinksView = selectedFolder === "links";
+  const activeLinkCount = useMemo(
+    () =>
+      myLinks.filter((l) => !l.revoked && !l.expired && !l.limitReached && !l.restricted).length,
+    [myLinks],
+  );
   const totalUsed = savedBytes + trashBytes + pendingBytes;
   const savedPct = quotaBytes > 0 ? Math.min(100, (savedBytes / quotaBytes) * 100) : 0;
   const trashPct =
@@ -1807,6 +1889,20 @@ export default function Drive({
             </button>
             <button
               type="button"
+              onClick={() => setSelectedFolder("links")}
+              className={`w-full flex items-center justify-between rounded-[12px] px-3 py-2 font-medium transition-colors cursor-pointer ${
+                isLinksView
+                  ? "bg-[#0A66F5]/18 text-[#F2F2F2]"
+                  : "text-[var(--color-muted)] hover:bg-[#222222] hover:text-[var(--color-ink)]"
+              }`}
+            >
+              <span>Links</span>
+              {activeLinkCount > 0 ? (
+                <span className="text-xs opacity-70 tabular-nums">{activeLinkCount}</span>
+              ) : null}
+            </button>
+            <button
+              type="button"
               onClick={() => setSelectedFolder("trash")}
               className={`w-full flex items-center justify-between rounded-[12px] px-3 py-2 font-medium transition-colors cursor-pointer ${
                 isTrashView
@@ -2021,6 +2117,18 @@ export default function Drive({
         </header>
 
         <main className="flex-1 max-w-[1160px] w-full mx-auto px-4 sm:px-8 py-6 sm:py-8 space-y-6 pb-28">
+          {isLinksView ? (
+            <LinksView
+              links={myLinks}
+              loading={linksLoading}
+              busy={linksBusy}
+              onRefresh={() => void refreshLinks()}
+              onRevoke={(link) => void handleRevokeManagedLink(link)}
+              onBulkRevoke={(linksToRevoke) => void handleBulkRevokeLinks(linksToRevoke)}
+              onOpenTarget={handleOpenLinkTarget}
+            />
+          ) : (
+            <>
           {/* Top greeting + actions bar */}
           <section className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
             <div className="space-y-1 min-w-0">
@@ -2167,6 +2275,20 @@ export default function Drive({
               className="shrink-0 rounded-full px-3.5 py-1.5 text-xs font-medium border border-dashed border-[var(--color-border-subtle)] text-[#CFC6FF]"
             >
               + Folder
+            </button>
+            <button
+              type="button"
+              onClick={() => setSelectedFolder("links")}
+              className={`w-full flex items-center justify-between rounded-[12px] px-3 py-2 font-medium transition-colors cursor-pointer ${
+                isLinksView
+                  ? "bg-[#0A66F5]/18 text-[#F2F2F2]"
+                  : "text-[var(--color-muted)] hover:bg-[#222222] hover:text-[var(--color-ink)]"
+              }`}
+            >
+              <span>Links</span>
+              {activeLinkCount > 0 ? (
+                <span className="text-xs opacity-70 tabular-nums">{activeLinkCount}</span>
+              ) : null}
             </button>
             <button
               type="button"
@@ -2935,6 +3057,8 @@ export default function Drive({
               iconClassName="h-3.5 w-3.5"
             />
           </div>
+            </>
+          )}
         </main>
       </div>
 

@@ -180,6 +180,177 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
     message: "Too many reports from this address. Please wait a few minutes.",
   });
 
+  // List ALL share links (files + folders) created by the logged-in user.
+  router.get("/shares", auth, (req, res) => {
+    const user = req.user!;
+    const now = Date.now();
+
+    const fileRows = db
+      .prepare(
+        `SELECT s.token_hash AS tokenHash, s.file_id AS targetId, f.name AS targetName,
+                f.status AS targetStatus, f.share_blocked AS shareBlocked,
+                f.client_encrypted AS encrypted,
+                s.expires_at AS expiresAt, s.max_downloads AS maxDownloads,
+                s.download_count AS downloadCount, s.revoked,
+                s.password_hash AS passwordHash, s.created_at AS createdAt
+         FROM shares s
+         JOIN files f ON f.id = s.file_id
+         WHERE f.user_id = ?
+         ORDER BY s.created_at DESC`,
+      )
+      .all(user.id) as Array<{
+      tokenHash: string;
+      targetId: number;
+      targetName: string;
+      targetStatus: string;
+      shareBlocked: number;
+      encrypted: number;
+      expiresAt: number;
+      maxDownloads: number | null;
+      downloadCount: number;
+      revoked: number;
+      passwordHash: string | null;
+      createdAt: number;
+    }>;
+
+    const folderRows = db
+      .prepare(
+        `SELECT fs.token_hash AS tokenHash, fs.folder_id AS targetId, fo.name AS targetName,
+                fo.encrypted, fs.label, fs.allow_preview AS allowPreview,
+                fs.allow_download AS allowDownload,
+                fs.expires_at AS expiresAt, fs.max_downloads AS maxDownloads,
+                fs.download_count AS downloadCount, fs.revoked,
+                fs.password_hash AS passwordHash, fs.created_at AS createdAt
+         FROM folder_shares fs
+         JOIN folders fo ON fo.id = fs.folder_id
+         WHERE fo.user_id = ?
+         ORDER BY fs.created_at DESC`,
+      )
+      .all(user.id) as Array<{
+      tokenHash: string;
+      targetId: number;
+      targetName: string;
+      encrypted: number;
+      label: string | null;
+      allowPreview: number;
+      allowDownload: number;
+      expiresAt: number;
+      maxDownloads: number | null;
+      downloadCount: number;
+      revoked: number;
+      passwordHash: string | null;
+      createdAt: number;
+    }>;
+
+    const mappedFiles = fileRows.map((r) => {
+      const restricted = Boolean(r.shareBlocked);
+      const revoked = Boolean(r.revoked) || restricted;
+      const expired = r.expiresAt <= now;
+      const limitReached = r.maxDownloads !== null && r.downloadCount >= r.maxDownloads;
+      return {
+        kind: "file" as const,
+        id: r.tokenHash.slice(0, 16),
+        targetId: r.targetId,
+        targetName: r.targetName,
+        targetStatus: r.targetStatus,
+        encrypted: Boolean(r.encrypted),
+        label: null as string | null,
+        expiresAt: r.expiresAt,
+        neverExpires: r.expiresAt >= NEVER_EXPIRES_AT,
+        maxDownloads: r.maxDownloads,
+        downloadCount: r.downloadCount,
+        revoked,
+        expired,
+        limitReached,
+        restricted,
+        revokedReason: restricted ? ("reports" as const) : r.revoked ? ("manual" as const) : null,
+        hasPassword: Boolean(r.passwordHash),
+        allowPreview: true,
+        allowDownload: true,
+        createdAt: r.createdAt,
+      };
+    });
+
+    const mappedFolders = folderRows.map((r) => {
+      const revoked = Boolean(r.revoked);
+      const expired = r.expiresAt <= now;
+      const limitReached = r.maxDownloads !== null && r.downloadCount >= r.maxDownloads;
+      return {
+        kind: "folder" as const,
+        id: r.tokenHash.slice(0, 16),
+        targetId: r.targetId,
+        targetName: r.targetName,
+        targetStatus: "active",
+        encrypted: Boolean(r.encrypted),
+        label: r.label,
+        expiresAt: r.expiresAt,
+        neverExpires: r.expiresAt >= NEVER_EXPIRES_AT,
+        maxDownloads: r.maxDownloads,
+        downloadCount: r.downloadCount,
+        revoked,
+        expired,
+        limitReached,
+        restricted: false,
+        revokedReason: revoked ? ("manual" as const) : null,
+        hasPassword: Boolean(r.passwordHash),
+        allowPreview: Boolean(r.allowPreview),
+        allowDownload: Boolean(r.allowDownload),
+        createdAt: r.createdAt,
+      };
+    });
+
+    const links = [...mappedFiles, ...mappedFolders].sort((a, b) => b.createdAt - a.createdAt);
+    res.json({ links });
+  });
+
+  // Bulk-revoke multiple share links owned by the logged-in user.
+  router.post("/shares/bulk-revoke", auth, (req, res) => {
+    const user = req.user!;
+    const rawItems = Array.isArray(req.body?.items) ? req.body.items : [];
+    if (rawItems.length === 0 || rawItems.length > 200) {
+      res.status(400).json({ error: "Select between 1 and 200 links to revoke." });
+      return;
+    }
+
+    let revokedCount = 0;
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      for (const item of rawItems) {
+        const kind = item?.kind;
+        const targetId = Number(item?.targetId);
+        const prefix = String(item?.prefix ?? "");
+        if (!Number.isInteger(targetId) || targetId <= 0 || !/^[a-f0-9]{16}$/.test(prefix)) {
+          continue;
+        }
+        if (kind === "file") {
+          const own = db
+            .prepare("SELECT id FROM files WHERE id = ? AND user_id = ?")
+            .get(targetId, user.id) as { id: number } | undefined;
+          if (!own) continue;
+          const info = db
+            .prepare("UPDATE shares SET revoked = 1 WHERE file_id = ? AND token_hash LIKE ? AND revoked = 0")
+            .run(targetId, `${prefix}%`);
+          revokedCount += Number(info.changes ?? 0);
+        } else if (kind === "folder") {
+          const own = db
+            .prepare("SELECT id FROM folders WHERE id = ? AND user_id = ?")
+            .get(targetId, user.id) as { id: number } | undefined;
+          if (!own) continue;
+          const info = db
+            .prepare("UPDATE folder_shares SET revoked = 1 WHERE folder_id = ? AND token_hash LIKE ? AND revoked = 0")
+            .run(targetId, `${prefix}%`);
+          revokedCount += Number(info.changes ?? 0);
+        }
+      }
+      db.exec("COMMIT");
+    } catch (err) {
+      db.exec("ROLLBACK");
+      throw err;
+    }
+
+    res.json({ ok: true, revokedCount });
+  });
+
   router.post("/files/:id/shares", auth, shareCreateLimiter, async (req, res) => {
     const user = req.user!;
     const fileId = Number(req.params.id);

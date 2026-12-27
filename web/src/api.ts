@@ -796,6 +796,45 @@ export async function revokeFolderShareLink(folderId: number, prefix: string): P
   );
 }
 
+export interface ManagedShareLink {
+  kind: "file" | "folder";
+  id: string;
+  targetId: number;
+  targetName: string;
+  targetStatus: string;
+  encrypted: boolean;
+  label: string | null;
+  expiresAt: number;
+  neverExpires: boolean;
+  maxDownloads: number | null;
+  downloadCount: number;
+  revoked: boolean;
+  expired: boolean;
+  limitReached: boolean;
+  restricted: boolean;
+  revokedReason: "reports" | "manual" | null;
+  hasPassword: boolean;
+  allowPreview: boolean;
+  allowDownload: boolean;
+  createdAt: number;
+}
+
+export async function fetchAllMyShares(): Promise<ManagedShareLink[]> {
+  const data = await requestJson<{ links: ManagedShareLink[] }>("/api/shares", {
+    method: "GET",
+  });
+  return data.links;
+}
+
+export async function bulkRevokeShares(
+  items: Array<{ kind: "file" | "folder"; targetId: number; prefix: string }>,
+): Promise<{ revokedCount: number }> {
+  return requestJson<{ ok: boolean; revokedCount: number }>("/api/shares/bulk-revoke", {
+    method: "POST",
+    body: JSON.stringify({ items }),
+  });
+}
+
 export interface PublicShareInfo {
   name: string;
   size: number;
