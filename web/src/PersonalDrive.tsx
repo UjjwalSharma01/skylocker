@@ -1705,37 +1705,45 @@ export default function PersonalDrive({
       ) : null}
 
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex lg:w-[248px] lg:shrink-0 lg:sticky lg:top-0 lg:h-screen flex-col justify-between border-r border-[var(--color-border-subtle)] bg-[var(--color-panel)]/70 p-4">
-        <div className="space-y-6 overflow-y-auto pr-1">
+      <aside className="hidden lg:flex lg:w-[248px] lg:shrink-0 lg:sticky lg:top-0 lg:h-screen flex-col justify-between border-r border-[#1F1F23] bg-[#0D0D0F] p-3.5">
+        <div className="space-y-6 overflow-y-auto pr-0.5">
           <div className="flex items-center gap-2.5 px-2 pt-1">
             <span
-              className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-[#0A66F5] text-[#F2F2F2]"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-[#0A66F5] text-[#F2F2F2] shrink-0"
               aria-hidden="true"
             >
               <svg viewBox="0 0 24 24" fill="currentColor" className="h-3.5 w-3.5">
                 <path d="M12 2a5 5 0 0 0-5 5v3H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-1V7a5 5 0 0 0-5-5Zm-3 8V7a3 3 0 1 1 6 0v3H9Z" />
               </svg>
             </span>
-            <span className="font-display font-semibold text-base tracking-tight text-[var(--color-ink)]">
+            <span className="font-display font-semibold text-base tracking-tight text-[#F4F4F5]">
               SkyLocker
             </span>
-            <span className="ml-auto rounded-full bg-[#FFD59A]/15 px-2 py-0.5 text-[10px] font-medium text-[#FFD59A]">
+            <span className="ml-auto rounded-full bg-[#0A66F5]/14 border border-[#0A66F5]/25 px-2 py-0.5 text-[10px] font-medium text-[#7BAEFF]">
               Telegram
             </span>
           </div>
 
-          <nav className="space-y-1 text-sm" aria-label="Personal Drive navigation">
+          <nav className="space-y-0.5 text-[13px]" aria-label="Personal Drive navigation">
             <button
               type="button"
               onClick={() => setSelectedFolder("all")}
-              className={`w-full flex items-center justify-between rounded-[12px] px-3 py-2 font-medium transition-colors cursor-pointer ${
+              className={`w-full flex items-center justify-between gap-2 rounded-[10px] px-2.5 py-2 font-medium transition-colors cursor-pointer ${
                 selectedFolder === "all"
-                  ? "bg-[#0A66F5]/18 text-[#F2F2F2]"
-                  : "text-[var(--color-muted)] hover:bg-[#222222] hover:text-[var(--color-ink)]"
+                  ? "bg-[#0A66F5]/14 text-[#F4F4F5] ring-1 ring-inset ring-[#0A66F5]/25"
+                  : "text-[#9A9AA2] hover:bg-[#17171B] hover:text-[#F4F4F5]"
               }`}
             >
-              <span>My Drive</span>
-              <span className="text-xs opacity-70 tabular-nums">{files.length}</span>
+              <span className="inline-flex items-center gap-2.5 min-w-0">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className={`h-[15px] w-[15px] shrink-0 ${selectedFolder === "all" ? "text-[#6BA5FF]" : "text-[#6E6E77]"}`} aria-hidden="true">
+                  <rect x="3" y="3" width="7" height="7" rx="1.5" />
+                  <rect x="14" y="3" width="7" height="7" rx="1.5" />
+                  <rect x="3" y="14" width="7" height="7" rx="1.5" />
+                  <rect x="14" y="14" width="7" height="7" rx="1.5" />
+                </svg>
+                <span>My Drive</span>
+              </span>
+              <span className="text-[11px] opacity-60 tabular-nums">{files.length}</span>
             </button>
             <button
               type="button"
@@ -1743,59 +1751,71 @@ export default function PersonalDrive({
               onDragOver={(e) => handleFolderDragOver(e, "sidebar-root")}
               onDragLeave={() => setDropTargetKey((k) => (k === "sidebar-root" ? null : k))}
               onDrop={(e) => void handleFolderDrop(e, null)}
-              className={`w-full flex items-center justify-between rounded-[12px] px-3 py-2 font-medium transition-all cursor-pointer ${
+              className={`w-full flex items-center justify-between gap-2 rounded-[10px] px-2.5 py-2 font-medium transition-colors cursor-pointer ${
                 dropTargetKey === "sidebar-root"
-                  ? "bg-[#0A66F5]/25 text-[#F2F2F2] ring-2 ring-[#0A66F5]"
+                  ? "bg-[#0A66F5]/25 text-[#F4F4F5] ring-2 ring-[#0A66F5]"
                   : selectedFolder === "root"
-                    ? "bg-[#0A66F5]/18 text-[#F2F2F2]"
-                    : "text-[var(--color-muted)] hover:bg-[#222222] hover:text-[var(--color-ink)]"
+                    ? "bg-[#0A66F5]/14 text-[#F4F4F5] ring-1 ring-inset ring-[#0A66F5]/25"
+                    : "text-[#9A9AA2] hover:bg-[#17171B] hover:text-[#F4F4F5]"
               }`}
             >
-              <span>All files</span>
+              <span className="inline-flex items-center gap-2.5 min-w-0">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className={`h-[15px] w-[15px] shrink-0 ${selectedFolder === "root" ? "text-[#6BA5FF]" : "text-[#6E6E77]"}`} aria-hidden="true">
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z" />
+                  <path d="M14 2v6h6" />
+                </svg>
+                <span>All files</span>
+              </span>
             </button>
             <button
               type="button"
               onClick={() => setSelectedFolder("notes")}
-              className={`w-full flex items-center justify-between rounded-[12px] px-3 py-2 font-medium transition-colors cursor-pointer ${
+              className={`w-full flex items-center justify-between gap-2 rounded-[10px] px-2.5 py-2 font-medium transition-colors cursor-pointer ${
                 isNotesView
-                  ? "bg-[#0A66F5]/18 text-[#F2F2F2]"
-                  : "text-[var(--color-muted)] hover:bg-[#222222] hover:text-[var(--color-ink)]"
+                  ? "bg-[#0A66F5]/14 text-[#F4F4F5] ring-1 ring-inset ring-[#0A66F5]/25"
+                  : "text-[#9A9AA2] hover:bg-[#17171B] hover:text-[#F4F4F5]"
               }`}
             >
-              <span>Notes</span>
+              <span className="inline-flex items-center gap-2.5 min-w-0">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className={`h-[15px] w-[15px] shrink-0 ${isNotesView ? "text-[#6BA5FF]" : "text-[#6E6E77]"}`} aria-hidden="true">
+                  <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+                  <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2Z" />
+                  <path d="M8 7h8M8 11h6" />
+                </svg>
+                <span>Notes</span>
+              </span>
               {savedNotes.length > 0 ? (
-                <span className="text-xs opacity-70 tabular-nums">{savedNotes.length}</span>
+                <span className="text-[11px] opacity-60 tabular-nums">{savedNotes.length}</span>
               ) : null}
             </button>
           </nav>
 
           {/* Folders */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between px-2">
-              <span className="text-[11px] font-medium uppercase tracking-wider text-[var(--color-muted)]">
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between px-2.5">
+              <span className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[#686872]">
                 Folders
               </span>
               <button
                 type="button"
                 onClick={handleCreateFolder}
-                className="rounded-lg px-2 py-0.5 text-xs font-medium text-[#CFC6FF] hover:bg-[#222222] transition-colors cursor-pointer"
+                className="rounded-md px-1.5 py-0.5 text-[11px] font-medium text-[#6BA5FF] hover:bg-[#1A1A20] transition-colors cursor-pointer"
               >
                 + New
               </button>
             </div>
-            <div className="space-y-0.5 text-sm">
+            <div className="space-y-0.5 text-[13px]">
               {visibleFolders.length === 0 ? (
-                <p className="px-2 py-1 text-xs text-[var(--color-muted)]/70">
+                <p className="px-2.5 py-1 text-xs text-[#666670]">
                   No folders yet
                 </p>
               ) : (
                 visibleFolders.map((folder) => {
                   const isDropTarget = dropTargetKey === `sidebar-${folder.id}`;
+                  const isActive = selectedFolder === folder.id;
                   return (
-                    <button
+                    <div
                       key={folder.id}
-                      type="button"
-                      onClick={() => setSelectedFolder(folder.id)}
                       onContextMenu={(e) => {
                         e.preventDefault();
                         e.stopPropagation();
@@ -1810,23 +1830,22 @@ export default function PersonalDrive({
                         setDropTargetKey((k) => (k === `sidebar-${folder.id}` ? null : k))
                       }
                       onDrop={(e) => void handleFolderDrop(e, folder.id)}
-                      className={`w-full flex items-center justify-between gap-2 rounded-[12px] px-3 py-2 text-left transition-all cursor-pointer ${
+                      className={`group w-full flex items-center gap-1 rounded-[10px] pl-2.5 pr-1.5 py-1.5 transition-colors ${
                         isDropTarget
-                          ? "bg-[#0A66F5]/25 text-[#F2F2F2] ring-2 ring-[#0A66F5]"
-                          : selectedFolder === folder.id
-                            ? "bg-[#242424] text-[#F2F2F2] font-medium"
-                            : "text-[var(--color-muted)] hover:bg-[#202020] hover:text-[var(--color-ink)]"
+                          ? "bg-[#0A66F5]/25 text-[#F4F4F5] ring-2 ring-[#0A66F5]"
+                          : isActive
+                            ? "bg-[#0A66F5]/14 text-[#F4F4F5] font-medium ring-1 ring-inset ring-[#0A66F5]/25"
+                            : "text-[#9A9AA2] hover:bg-[#17171B] hover:text-[#F4F4F5]"
                       }`}
                     >
-                      <span className="inline-flex items-center gap-1.5 min-w-0">
-                        {folder.pinned ? (
-                          <svg viewBox="0 0 24 24" fill="currentColor" className="h-3 w-3 shrink-0 text-[#6BA5FF]" aria-hidden="true">
-                            <path d="M16 3a1 1 0 0 1 .7.3l4 4a1 1 0 0 1-.4 1.65l-3.2.8-3.6 3.6.7 3.7a1 1 0 0 1-1.69.9L9.3 14.7 4.7 19.3a1 1 0 0 1-1.4-1.4l4.6-4.6-3.25-3.21a1 1 0 0 1 .9-1.69l3.7.7 3.6-3.6.8-3.2A1 1 0 0 1 16 3Z" />
-                          </svg>
-                        ) : null}
+                      <button
+                        type="button"
+                        onClick={() => setSelectedFolder(folder.id)}
+                        className="flex-1 flex items-center gap-2 min-w-0 text-left cursor-pointer h-6"
+                      >
                         {folder.encrypted || folder.encVerify ? (
                           <FolderLockIcon
-                            className={`h-3 w-3 shrink-0 ${
+                            className={`h-[14px] w-[14px] shrink-0 ${
                               folder.encVerify
                                 ? unlockedFolderKeys[folder.id]
                                   ? "text-emerald-400"
@@ -1836,11 +1855,34 @@ export default function PersonalDrive({
                                   : "text-emerald-400"
                             }`}
                           />
-                        ) : null}
+                        ) : (
+                          <svg viewBox="0 0 24 24" fill="currentColor" className={`h-[14px] w-[14px] shrink-0 ${isActive ? "text-[#6BA5FF]" : "text-[#5C5C66] group-hover:text-[#8E8E99]"}`} aria-hidden="true">
+                            <path d="M3 7a2 2 0 0 1 2-2h4.2a2 2 0 0 1 1.4.6l1.4 1.4H19a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" />
+                          </svg>
+                        )}
                         <span className="truncate">{folder.name}</span>
-                      </span>
-                      <span className="text-xs opacity-60 tabular-nums">{folder.fileCount}</span>
-                    </button>
+                        {folder.pinned ? (
+                          <svg viewBox="0 0 24 24" fill="currentColor" className="h-2.5 w-2.5 shrink-0 text-[#6BA5FF]/80 ml-auto" aria-hidden="true">
+                            <path d="M16 3a1 1 0 0 1 .7.3l4 4a1 1 0 0 1-.4 1.65l-3.2.8-3.6 3.6.7 3.7a1 1 0 0 1-1.69.9L9.3 14.7 4.7 19.3a1 1 0 0 1-1.4-1.4l4.6-4.6-3.25-3.21a1 1 0 0 1 .9-1.69l3.7.7 3.6-3.6.8-3.2A1 1 0 0 1 16 3Z" />
+                          </svg>
+                        ) : null}
+                      </button>
+                      <div
+                        className="relative h-6 w-6 shrink-0 flex items-center justify-center"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <span className="text-[11px] opacity-55 tabular-nums transition-opacity group-hover:opacity-0 group-focus-within:opacity-0 pointer-events-none">
+                          {folder.fileCount}
+                        </span>
+                        <div className="absolute inset-0 flex items-center justify-center opacity-0 pointer-events-none transition-opacity group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto">
+                          <DriveMenu
+                            compact
+                            label={`Actions for ${folder.name}`}
+                            items={buildFolderMenuItems(folder)}
+                          />
+                        </div>
+                      </div>
+                    </div>
                   );
                 })
               )}
@@ -1851,13 +1893,13 @@ export default function PersonalDrive({
         {/* Bottom storage + actions */}
         <div className="shrink-0 pt-3 space-y-3">
           <GitHubSidebarLink />
-          <div className="space-y-4 pt-4 border-t border-[var(--color-border-subtle)]">
+          <div className="space-y-3.5 pt-3.5 border-t border-[#1F1F23]">
             <div className="space-y-1 px-1">
               <div className="flex justify-between text-xs">
-                <span className="text-[var(--color-muted)]">Saved</span>
-                <span className="text-[var(--color-ink)] tabular-nums">{formatSize(totalBytes)}</span>
+                <span className="text-[#8A8A93]">Storage</span>
+                <span className="text-[#F4F4F5] tabular-nums font-medium">{formatSize(totalBytes)} used</span>
               </div>
-              <p className="text-[11px] text-[var(--color-muted)]/75">
+              <p className="text-[11px] text-[#666670]">
                 Synced in your SkyLocker Drive channel
               </p>
             </div>
@@ -1865,7 +1907,7 @@ export default function PersonalDrive({
               <button
                 type="button"
                 onClick={() => setShowSettings(true)}
-                className="flex-1 rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-3 py-1.5 text-xs font-medium text-[var(--color-ink)] hover:bg-[#222222] transition-colors whitespace-nowrap cursor-pointer"
+                className="flex-1 h-8 rounded-[10px] border border-[#26262C] bg-[#131317] px-3 text-xs font-medium text-[#E4E4E7] hover:bg-[#1E1E24] transition-colors whitespace-nowrap cursor-pointer"
               >
                 Settings
               </button>

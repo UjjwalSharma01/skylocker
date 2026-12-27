@@ -11,22 +11,16 @@
 Open-source web drive with **two modes**: straight from your browser to your own private **SkyLocker Drive** Telegram channel (**live now**), or a self-hosted **SkyLocker Cloud** drive backed by dual private channels (**under development for public hosting; VPS-ready**).
 
 <p>
-  <a href="https://skylocker.pages.dev">
-    <img src="https://img.shields.io/badge/Open%20SkyLocker%20%E2%86%92-0A66F5?style=for-the-badge&logo=cloudflare&logoColor=F2F2F2" alt="Open SkyLocker" />
-  </a>
+  <a href="https://skylocker.pages.dev"><img src="https://img.shields.io/badge/Open%20SkyLocker%20%E2%86%92-0A66F5?style=for-the-badge&logo=cloudflare&logoColor=F2F2F2" alt="Open SkyLocker" /></a>
   &nbsp;
-  <a href="https://github.com/tanmayxverma/skylocker">
-    <img src="https://img.shields.io/badge/Star%20on%20GitHub-161616?style=for-the-badge&logo=github&logoColor=F2F2F2" alt="Star on GitHub" />
-  </a>
+  <a href="https://github.com/tanmayxverma/skylocker"><img src="https://img.shields.io/badge/Star%20on%20GitHub-161616?style=for-the-badge&logo=github&logoColor=F2F2F2" alt="Star on GitHub" /></a>
 </p>
 
 <p>
-  <a href="https://github.com/tanmayxverma/skylocker/stargazers">
-    <img src="https://img.shields.io/github/stars/tanmayxverma/skylocker?style=flat-square&color=0A66F5&labelColor=161616" alt="GitHub stars" />
-  </a>
+  <a href="https://github.com/tanmayxverma/skylocker/stargazers"><img src="https://img.shields.io/badge/GitHub-Star%20Repo-0A66F5?style=flat-square&logo=github&labelColor=161616" alt="GitHub stars" /></a>
   <img src="https://img.shields.io/badge/Node.js-22.5%2B-0A66F5?style=flat-square&labelColor=161616" alt="Node.js 22.5+" />
   <img src="https://img.shields.io/badge/React-19-CFC6FF?style=flat-square&labelColor=161616" alt="React 19" />
-  <img src="https://img.shields.io/badge/Encryption-AES--256--GCM-0A66F5?style=flat-square&labelColor=161616" alt="AES-256-GCM" />
+  <img src="https://img.shields.io/badge/Encryption-AES--256--GCM-2563EB?style=flat-square&labelColor=161616" alt="AES-256-GCM" />
   <img src="https://img.shields.io/badge/Storage-Telegram%20API-FF8A2A?style=flat-square&labelColor=161616" alt="Telegram API" />
 </p>
 
