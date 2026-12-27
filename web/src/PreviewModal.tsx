@@ -1,5 +1,6 @@
 import { useEffect, useState, type ChangeEvent } from "react";
 import type { FileItem } from "./api.ts";
+import { RichTextViewer, ZipEntriesViewer, parseZipEntries, type ZipEntryInfo } from "./ui/RichViewer.tsx";
 
 interface PreviewModalProps {
   file: FileItem;
@@ -11,7 +12,7 @@ interface PreviewModalProps {
 
 export function getPreviewKind(
   file: FileItem,
-): "image" | "video" | "audio" | "pdf" | "text" | null {
+): "image" | "video" | "audio" | "pdf" | "text" | "zip" | null {
   const mime = (file.mimeType || "").toLowerCase();
   const ext = file.name.includes(".") ? file.name.split(".").pop()!.toLowerCase() : "";
 
@@ -39,6 +40,9 @@ export function getPreviewKind(
   if (["txt", "md", "csv", "json", "log"].includes(ext)) {
     return "text";
   }
+  if (ext === "zip" || mime === "application/zip") {
+    return "zip";
+  }
   return null;
 }
 
@@ -63,6 +67,8 @@ export default function PreviewModal({
 
   const [textContent, setTextContent] = useState<string | null>(null);
   const [textError, setTextError] = useState<string | null>(null);
+  const [zipEntries, setZipEntries] = useState<ZipEntryInfo[] | null>(null);
+  const [zipError, setZipError] = useState<string | null>(null);
   const [subtitleUrl, setSubtitleUrl] = useState<string | null>(null);
   const [subtitleName, setSubtitleName] = useState<string | null>(null);
 
@@ -98,6 +104,31 @@ export default function PreviewModal({
       active = false;
     };
   }, [kind, previewUrl]);
+
+  useEffect(() => {
+    setZipEntries(null);
+    setZipError(null);
+    if (kind !== "zip") return;
+    if (file.size > 25 * 1024 * 1024) {
+      setZipError("Archive is larger than 25 MB. Use Download to inspect it.");
+      return;
+    }
+    let active = true;
+    fetch(previewUrl, { credentials: "same-origin" })
+      .then(async (res) => {
+        if (!res.ok) throw new Error("Could not read ZIP archive.");
+        return new Uint8Array(await res.arrayBuffer());
+      })
+      .then((bytes) => {
+        if (active) setZipEntries(parseZipEntries(bytes));
+      })
+      .catch((err) => {
+        if (active) setZipError(err instanceof Error ? err.message : "Could not read ZIP.");
+      });
+    return () => {
+      active = false;
+    };
+  }, [kind, previewUrl, file.size]);
 
   useEffect(() => {
     return () => {
@@ -217,9 +248,21 @@ export default function PreviewModal({
               className="w-full h-[72vh] bg-white rounded-[12px]"
             />
           ) : kind === "text" ? (
-            <div className="w-full h-[70vh] overflow-auto rounded-[12px] bg-[#161616] border border-[#2A2A2A] p-4 text-xs font-mono text-[#F2F2F2] whitespace-pre-wrap">
-              {textError ? textError : textContent === null ? "Loading text..." : textContent}
-            </div>
+            textError ? (
+              <p className="text-sm text-[#FF9B9B]">{textError}</p>
+            ) : textContent === null ? (
+              <p className="text-sm text-[#9A9A9A]">Loading preview...</p>
+            ) : (
+              <RichTextViewer name={file.name} text={textContent} />
+            )
+          ) : kind === "zip" ? (
+            zipError ? (
+              <p className="text-sm text-[#FF9B9B]">{zipError}</p>
+            ) : zipEntries === null ? (
+              <p className="text-sm text-[#9A9A9A]">Reading archive contents...</p>
+            ) : (
+              <ZipEntriesViewer entries={zipEntries} />
+            )
           ) : (
             <p className="text-sm text-[#9A9A9A]">
               Preview is not available for this file type. Use Download to open it.

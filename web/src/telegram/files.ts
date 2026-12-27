@@ -1152,6 +1152,7 @@ export function getSavedFileMime(name: string): string | null {
     json: "text/plain; charset=utf-8",
     csv: "text/plain; charset=utf-8",
     log: "text/plain; charset=utf-8",
+    zip: "application/zip",
   };
   return map[ext] ?? null;
 }

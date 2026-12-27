@@ -22,6 +22,7 @@ import { SettingsSheet } from "./ui/SettingsSheet.tsx";
 import { GitHubLink, GitHubSidebarLink } from "./ui/GitHubLink.tsx";
 import { blobToThumbnailDataUrl } from "./ui/thumbnail.ts";
 import { WorkspaceMenu } from "./ui/WorkspaceMenu.tsx";
+import { RichTextViewer, ZipEntriesViewer, parseZipEntries, type ZipEntryInfo } from "./ui/RichViewer.tsx";
 
 interface PersonalDriveProps {
   cloudSignedIn: boolean;
@@ -84,13 +85,14 @@ function formatSpeedEta(bytesDone: number, totalBytes: number, startedAt: number
 
 function getPersonalPreviewKind(
   name: string,
-): "image" | "video" | "audio" | "pdf" | "text" | null {
+): "image" | "video" | "audio" | "pdf" | "text" | "zip" | null {
   const ext = name.includes(".") ? name.split(".").pop()!.toLowerCase() : "";
   if (["jpg", "jpeg", "png", "gif", "webp"].includes(ext)) return "image";
   if (["mp4", "webm", "mov"].includes(ext)) return "video";
   if (["mp3", "wav", "ogg", "m4a", "flac"].includes(ext)) return "audio";
   if (ext === "pdf") return "pdf";
   if (["txt", "md", "json", "csv", "log"].includes(ext)) return "text";
+  if (ext === "zip") return "zip";
   return null;
 }
 
@@ -164,9 +166,10 @@ export default function PersonalDrive({
 
   const [preview, setPreview] = useState<{
     item: SavedFileItem;
-    kind: "image" | "video" | "audio" | "pdf" | "text";
+    kind: "image" | "video" | "audio" | "pdf" | "text" | "zip";
     url: string | null;
     text: string | null;
+    zipEntries?: ZipEntryInfo[] | null;
     loading: boolean;
     error: string | null;
   } | null>(null);
@@ -314,6 +317,12 @@ export default function PersonalDrive({
       if (resolvedKind === "text") {
         const text = (await blob.text()).slice(0, 100_000);
         setPreview({ item: displayItem, kind: resolvedKind, url: null, text, loading: false, error: null });
+      } else if (resolvedKind === "zip") {
+        if (blob.size > 25 * 1024 * 1024) {
+          throw new Error("Archive is larger than 25 MB. Use Download to inspect it.");
+        }
+        const zipEntries = parseZipEntries(new Uint8Array(await blob.arrayBuffer()));
+        setPreview({ item: displayItem, kind: resolvedKind, url: null, text: null, zipEntries, loading: false, error: null });
       } else {
         const url = URL.createObjectURL(blob);
         setPreview({ item: displayItem, kind: resolvedKind, url, text: null, loading: false, error: null });
@@ -1973,9 +1982,9 @@ export default function PersonalDrive({
                   className="w-full h-[72vh] bg-white rounded-[12px]"
                 />
               ) : preview.kind === "text" && preview.text !== null ? (
-                <div className="w-full h-[70vh] overflow-auto rounded-[12px] bg-[#161616] border border-[#2A2A2A] p-4 text-xs font-mono text-[#F2F2F2] whitespace-pre-wrap">
-                  {preview.text}
-                </div>
+                <RichTextViewer name={preview.item.name} text={preview.text} />
+              ) : preview.kind === "zip" && preview.zipEntries ? (
+                <ZipEntriesViewer entries={preview.zipEntries} />
               ) : null}
             </div>
           </div>
