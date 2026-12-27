@@ -42,23 +42,44 @@ export function GitHubLink({
   );
 }
 
+export const SUPPORT_PAGE_URL = "https://bookieupi.lovable.app";
+
 export function GitHubSidebarLink() {
   return (
-    <a
-      href={GITHUB_REPO_URL}
-      target="_blank"
-      rel="noopener noreferrer"
-      aria-label="SkyLocker is open source on GitHub — star the repository"
-      className="group flex items-center justify-between gap-2 rounded-[12px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-3 py-2 text-xs text-[var(--color-muted)] hover:border-[#3A3A3A] hover:text-[var(--color-ink)] transition-colors"
-    >
-      <span className="inline-flex items-center gap-2 min-w-0">
-        <GitHubIcon className="h-3.5 w-3.5 shrink-0" />
-        <span className="truncate font-medium">Open source</span>
-      </span>
-      <span className="shrink-0 inline-flex items-center gap-1 text-[11px] text-[var(--color-muted)] group-hover:text-[var(--color-ink)] transition-colors">
-        <span>Star</span>
-        <span aria-hidden="true">↗</span>
-      </span>
-    </a>
+    <div className="space-y-1.5">
+      <a
+        href={GITHUB_REPO_URL}
+        target="_blank"
+        rel="noopener noreferrer"
+        aria-label="SkyLocker is open source on GitHub — star the repository"
+        className="group flex items-center justify-between gap-2 rounded-[10px] border border-[#222228] bg-[#121216] px-3 py-2 text-xs text-[#9A9AA2] hover:border-[#34343D] hover:text-[#F4F4F5] transition-colors"
+      >
+        <span className="inline-flex items-center gap-2 min-w-0">
+          <GitHubIcon className="h-3.5 w-3.5 shrink-0" />
+          <span className="truncate font-medium">Open source</span>
+        </span>
+        <span className="shrink-0 inline-flex items-center gap-1 text-[11px] text-[#7A7A84] group-hover:text-[#F4F4F5] transition-colors">
+          <span>Star</span>
+          <span aria-hidden="true">↗</span>
+        </span>
+      </a>
+      <a
+        href={SUPPORT_PAGE_URL}
+        target="_blank"
+        rel="noopener noreferrer"
+        aria-label="Support SkyLocker via UPI"
+        className="group flex items-center justify-between gap-2 rounded-[10px] border border-[#0A66F5]/20 bg-[#0A66F5]/[0.07] px-3 py-1.5 text-xs text-[#8BB6FF] hover:border-[#0A66F5]/40 hover:bg-[#0A66F5]/[0.12] transition-colors"
+      >
+        <span className="inline-flex items-center gap-2 min-w-0">
+          <svg viewBox="0 0 24 24" fill="currentColor" className="h-3 w-3 shrink-0" aria-hidden="true">
+            <path d="M12 21.35 10.55 20.03C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35Z" />
+          </svg>
+          <span className="truncate font-medium">Support via UPI</span>
+        </span>
+        <span className="shrink-0 text-[11px] opacity-75 group-hover:opacity-100" aria-hidden="true">
+          ↗
+        </span>
+      </a>
+    </div>
   );
 }
