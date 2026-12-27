@@ -34,6 +34,18 @@ export default function Admin({ onBack, onLogout, loggingOut }: AdminProps) {
   const [modal, setModal] = useState<PromptModalState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!notice) return;
+    const t = window.setTimeout(() => setNotice(null), 4000);
+    return () => window.clearTimeout(t);
+  }, [notice]);
+
+  useEffect(() => {
+    if (!error) return;
+    const t = window.setTimeout(() => setError(null), 7000);
+    return () => window.clearTimeout(t);
+  }, [error]);
   const [newInviteCode, setNewInviteCode] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -191,17 +203,33 @@ export default function Admin({ onBack, onLogout, loggingOut }: AdminProps) {
 
       <main className="flex-1 max-w-5xl w-full mx-auto px-5 py-6 space-y-5">
         {notice ? (
-          <div className="rounded-[12px] border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-300">
-            {notice}
+          <div className="flex items-center justify-between gap-3 rounded-[12px] border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-300">
+            <span>{notice}</span>
+            <button
+              type="button"
+              onClick={() => setNotice(null)}
+              aria-label="Dismiss notification"
+              className="shrink-0 text-emerald-300/70 hover:text-emerald-200 cursor-pointer leading-none text-base"
+            >
+              ×
+            </button>
           </div>
         ) : null}
 
         {error ? (
           <div
             role="alert"
-            className="rounded-[12px] border border-[#FF5C5C]/40 bg-[#FF5C5C]/10 px-4 py-2.5 text-xs text-[#FF9B9B]"
+            className="flex items-center justify-between gap-3 rounded-[12px] border border-[#FF5C5C]/40 bg-[#FF5C5C]/10 px-4 py-2.5 text-xs text-[#FF9B9B]"
           >
-            {error}
+            <span>{error}</span>
+            <button
+              type="button"
+              onClick={() => setError(null)}
+              aria-label="Dismiss error"
+              className="shrink-0 text-[#FF9B9B]/70 hover:text-[#FFD2D2] cursor-pointer leading-none text-base"
+            >
+              ×
+            </button>
           </div>
         ) : null}
 

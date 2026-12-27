@@ -171,6 +171,18 @@ export default function Drive({
   const [busyId, setBusyId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!notice) return;
+    const t = window.setTimeout(() => setNotice(null), 4000);
+    return () => window.clearTimeout(t);
+  }, [notice]);
+
+  useEffect(() => {
+    if (!error) return;
+    const t = window.setTimeout(() => setError(null), 7000);
+    return () => window.clearTimeout(t);
+  }, [error]);
   const [upload, setUpload] = useState<UploadState | null>(null);
   const [download, setDownload] = useState<DownloadState | null>(null);
   const [crossTransfer, setCrossTransfer] = useState<{
@@ -1799,8 +1811,16 @@ export default function Drive({
           </section>
 
           {notice ? (
-            <div className="rounded-[14px] border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-300">
-              {notice}
+            <div className="flex items-center justify-between gap-3 rounded-[14px] border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-300">
+              <span>{notice}</span>
+              <button
+                type="button"
+                onClick={() => setNotice(null)}
+                aria-label="Dismiss notification"
+                className="shrink-0 text-emerald-300/70 hover:text-emerald-200 cursor-pointer leading-none text-base"
+              >
+                ×
+              </button>
             </div>
           ) : null}
 
@@ -1839,9 +1859,17 @@ export default function Drive({
           {error ? (
             <div
               role="alert"
-              className="rounded-[14px] border border-[#FF5C5C]/40 bg-[#FF5C5C]/10 px-4 py-3 text-sm text-[#FF9B9B]"
+              className="flex items-center justify-between gap-3 rounded-[14px] border border-[#FF5C5C]/40 bg-[#FF5C5C]/10 px-4 py-3 text-sm text-[#FF9B9B]"
             >
-              {error}
+              <span>{error}</span>
+              <button
+                type="button"
+                onClick={() => setError(null)}
+                aria-label="Dismiss error"
+                className="shrink-0 text-[#FF9B9B]/70 hover:text-[#FFD2D2] cursor-pointer leading-none text-base"
+              >
+                ×
+              </button>
             </div>
           ) : null}
 
