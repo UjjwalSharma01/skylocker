@@ -60,6 +60,8 @@ interface SettingsSheetProps {
     autoLockMinutes: AutoLockMinutes;
     onAutoLockChange: (next: AutoLockMinutes) => void;
   };
+  /** Only provided in Email (Cloud) mode */
+  onChangePassword?: (currentPassword: string, newPassword: string) => Promise<void>;
   /** Only provided in SkyLocker Cloud mode */
   cloudEncryptUpload?: {
     enabled: boolean;
@@ -82,11 +84,19 @@ export function SettingsSheet({
   onSignOut,
   signingOut,
   vault,
+  onChangePassword,
   cloudEncryptUpload,
   cloudEncryptedFolders,
 }: SettingsSheetProps) {
   const [theme, setTheme] = useState<ThemeChoice>(() => getSavedTheme());
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const [showPwForm, setShowPwForm] = useState(false);
+  const [curPw, setCurPw] = useState("");
+  const [newPw, setNewPw] = useState("");
+  const [confirmPw, setConfirmPw] = useState("");
+  const [pwBusy, setPwBusy] = useState(false);
+  const [pwError, setPwError] = useState<string | null>(null);
+  const [pwNotice, setPwNotice] = useState<string | null>(null);
   const [vaultSettingsVisible, setVaultSettingsVisible] = useState<boolean>(() => {
     if (vault?.enabled) return true;
     try {
@@ -729,6 +739,100 @@ export function SettingsSheet({
 
         {/* Sign out + Open source */}
         <div className="pt-6 mt-6 border-t border-[var(--color-border-subtle)] space-y-3">
+          {onChangePassword ? (
+            <div className="rounded-[14px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] p-3.5 space-y-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowPwForm((v) => !v);
+                  setPwError(null);
+                  setPwNotice(null);
+                }}
+                aria-expanded={showPwForm}
+                className="w-full flex items-center justify-between gap-2 text-left text-xs font-medium text-[var(--color-ink)] hover:text-white cursor-pointer"
+              >
+                <span>Change password</span>
+                <span className="text-[var(--color-muted)]">{showPwForm ? "−" : "+"}</span>
+              </button>
+              {showPwForm ? (
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    setPwError(null);
+                    setPwNotice(null);
+                    if (newPw.length < 10) {
+                      setPwError("New password must be at least 10 characters long.");
+                      return;
+                    }
+                    if (newPw !== confirmPw) {
+                      setPwError("New passwords do not match.");
+                      return;
+                    }
+                    setPwBusy(true);
+                    try {
+                      await onChangePassword(curPw, newPw);
+                      setCurPw("");
+                      setNewPw("");
+                      setConfirmPw("");
+                      setPwNotice("Password updated. Other devices were signed out.");
+                    } catch (err) {
+                      setPwError(
+                        err instanceof Error ? err.message : "Could not change password.",
+                      );
+                    } finally {
+                      setPwBusy(false);
+                    }
+                  }}
+                  className="space-y-2.5 pt-1"
+                >
+                  <input
+                    type="password"
+                    required
+                    autoComplete="current-password"
+                    value={curPw}
+                    onChange={(e) => setCurPw(e.target.value)}
+                    placeholder="Current password"
+                    className="w-full rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] px-3 py-2 text-xs text-[var(--color-ink)] placeholder:text-[var(--color-muted)]/70 focus:border-[#0A66F5] focus:outline-none"
+                  />
+                  <input
+                    type="password"
+                    required
+                    minLength={10}
+                    autoComplete="new-password"
+                    value={newPw}
+                    onChange={(e) => setNewPw(e.target.value)}
+                    placeholder="New password (min 10 chars)"
+                    className="w-full rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] px-3 py-2 text-xs text-[var(--color-ink)] placeholder:text-[var(--color-muted)]/70 focus:border-[#0A66F5] focus:outline-none"
+                  />
+                  <input
+                    type="password"
+                    required
+                    minLength={10}
+                    autoComplete="new-password"
+                    value={confirmPw}
+                    onChange={(e) => setConfirmPw(e.target.value)}
+                    placeholder="Confirm new password"
+                    className="w-full rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] px-3 py-2 text-xs text-[var(--color-ink)] placeholder:text-[var(--color-muted)]/70 focus:border-[#0A66F5] focus:outline-none"
+                  />
+                  {pwError ? (
+                    <p role="alert" className="text-[11px] text-[#FF9B9B]">
+                      {pwError}
+                    </p>
+                  ) : null}
+                  {pwNotice ? (
+                    <p className="text-[11px] text-emerald-300">{pwNotice}</p>
+                  ) : null}
+                  <button
+                    type="submit"
+                    disabled={pwBusy}
+                    className="w-full rounded-[10px] bg-[#0A66F5] px-3 py-2 text-xs font-medium text-[#F2F2F2] hover:bg-[#2577F7] disabled:opacity-50 transition-colors cursor-pointer"
+                  >
+                    {pwBusy ? "Updating..." : "Update password"}
+                  </button>
+                </form>
+              ) : null}
+            </div>
+          ) : null}
           <a
             href={GITHUB_REPO_URL}
             target="_blank"

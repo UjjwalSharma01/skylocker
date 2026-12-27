@@ -111,6 +111,16 @@ export async function resendEmailOtp(email: string): Promise<void> {
   });
 }
 
+export async function changePassword(
+  currentPassword: string,
+  newPassword: string,
+): Promise<void> {
+  await requestJson<{ ok: boolean }>("/api/auth/change-password", {
+    method: "POST",
+    body: JSON.stringify({ currentPassword, newPassword }),
+  });
+}
+
 export async function logOut(): Promise<void> {
   await requestJson<{ ok: boolean }>("/api/auth/logout", {
     method: "POST",

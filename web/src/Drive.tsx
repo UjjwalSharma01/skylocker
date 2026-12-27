@@ -10,6 +10,7 @@ import {
 import {
   bulkRevokeShares,
   cancelUpload,
+  changePassword,
   checkDuplicateSha256,
   clearActivity,
   createFolder,
@@ -3400,6 +3401,7 @@ export default function Drive({
           storageDetail={`${fileCount} saved file(s)${trashCount > 0 ? ` · ${trashCount} in Trash` : ""}`}
           onSignOut={() => void onLogout()}
           signingOut={loggingOut}
+          onChangePassword={changePassword}
           cloudEncryptUpload={{
             enabled: encUploadEnabled,
             onToggle: (next) => {

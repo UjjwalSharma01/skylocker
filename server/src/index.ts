@@ -337,6 +337,57 @@ app.post("/api/auth/resend-otp", authLimiter, async (req, res) => {
   }
 });
 
+app.post("/api/auth/change-password", authLimiter, async (req, res) => {
+  const found = getSessionUser(db, req);
+  if (!found) {
+    res.status(401).json({ error: "Not signed in." });
+    return;
+  }
+
+  const currentPassword =
+    typeof req.body?.currentPassword === "string" ? req.body.currentPassword : "";
+  const newPassword =
+    typeof req.body?.newPassword === "string" ? req.body.newPassword : "";
+
+  if (!currentPassword || !newPassword) {
+    res.status(400).json({ error: "Enter both your current and new password." });
+    return;
+  }
+  if (newPassword.length < 10) {
+    res.status(400).json({ error: "New password must be at least 10 characters long." });
+    return;
+  }
+  if (currentPassword === newPassword) {
+    res.status(400).json({ error: "New password must be different from your current password." });
+    return;
+  }
+
+  const row = db
+    .prepare("SELECT password_hash FROM users WHERE id = ?")
+    .get(found.user.id) as { password_hash: string } | undefined;
+
+  if (!row) {
+    res.status(404).json({ error: "Account not found." });
+    return;
+  }
+
+  const valid = await verifyPassword(currentPassword, row.password_hash);
+  if (!valid) {
+    res.status(401).json({ error: "Current password is incorrect." });
+    return;
+  }
+
+  const newHash = await hashPassword(newPassword);
+  db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(newHash, found.user.id);
+  // Sign out other devices/sessions while keeping this current session active.
+  db.prepare("DELETE FROM sessions WHERE user_id = ? AND token_hash != ?").run(
+    found.user.id,
+    found.tokenHash,
+  );
+
+  res.json({ ok: true });
+});
+
 app.post("/api/auth/logout", (req, res) => {
   const found = getSessionUser(db, req);
   if (found) {
