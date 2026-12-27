@@ -1134,6 +1134,67 @@ export default function PersonalDrive({
     const ids = selectedIds.includes(item.id) ? selectedIds : [item.id];
     event.dataTransfer.setData(DRAG_FILE_MIME, JSON.stringify(ids));
     event.dataTransfer.effectAllowed = "move";
+    if (ids.length > 1) {
+      const badge = document.createElement("div");
+      badge.textContent = `${ids.length} files`;
+      badge.style.cssText =
+        "position:fixed;top:-999px;left:-999px;padding:6px 12px;border-radius:999px;background:#0A66F5;color:#fff;font:600 12px system-ui,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,0.45);";
+      document.body.appendChild(badge);
+      event.dataTransfer.setDragImage(badge, 24, 16);
+      setTimeout(() => badge.remove(), 0);
+    }
+  }
+
+  function handleDeleteDrop(event: DragEvent<HTMLElement>) {
+    if (!event.dataTransfer.types.includes(DRAG_FILE_MIME)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const fallbackId = draggedFileId;
+    setDropTargetKey(null);
+    setDraggedFileId(null);
+
+    let ids: number[] = [];
+    try {
+      const parsed = JSON.parse(event.dataTransfer.getData(DRAG_FILE_MIME));
+      if (Array.isArray(parsed)) ids = parsed.filter((x): x is number => typeof x === "number");
+    } catch {
+      if (fallbackId !== null) ids = [fallbackId];
+    }
+    const targets = files.filter((f) => ids.includes(f.id));
+    if (targets.length === 0) return;
+
+    setModal({
+      mode: "confirm",
+      title:
+        targets.length === 1
+          ? `Delete "${targets[0]!.name}"?`
+          : `Delete ${targets.length} files?`,
+      description: "This removes those messages from your Telegram storage.",
+      confirmLabel: targets.length === 1 ? "Delete" : `Delete ${targets.length}`,
+      danger: true,
+      onSubmit: async () => {
+        setBusy(true);
+        setError(null);
+        try {
+          const mod = await import("./telegram/files.ts");
+          for (const target of targets) {
+            await mod.deleteSavedFile(target, (sec) => setFloodWaitSec(sec));
+          }
+          setSelectedIds([]);
+          setNotice(
+            targets.length === 1
+              ? `Deleted "${targets[0]!.name}".`
+              : `Deleted ${targets.length} files.`,
+          );
+          await loadFiles();
+        } catch (err) {
+          setError(err instanceof Error ? err.message : "Could not delete dropped files.");
+        } finally {
+          setBusy(false);
+          setFloodWaitSec(0);
+        }
+      },
+    });
   }
 
   function endFileDrag() {
@@ -2042,8 +2103,29 @@ export default function PersonalDrive({
         </main>
       </div>
 
-      {/* Bottom selection bar */}
-      {selectedIds.length > 0 ? (
+      {/* Floating bottom Delete drop zone while dragging files */}
+      {draggedFileId !== null ? (
+        <div
+          onDragOver={(e) => handleFolderDragOver(e, "__delete__")}
+          onDragLeave={() => setDropTargetKey((prev) => (prev === "__delete__" ? null : prev))}
+          onDrop={handleDeleteDrop}
+          className={`fixed bottom-5 left-1/2 -translate-x-1/2 z-50 rounded-full border-2 border-dashed px-6 py-3 text-sm font-medium flex items-center gap-2.5 shadow-2xl backdrop-blur-md transition-all sl-slide-in ${
+            dropTargetKey === "__delete__"
+              ? "border-[#FF5C5C] bg-[#FF5C5C]/25 text-[#FFD2D2] scale-105 shadow-[0_0_28px_rgba(255,92,92,0.4)]"
+              : "border-[#FF5C5C]/55 bg-[#161616]/95 text-[#FF9B9B]"
+          }`}
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-4 w-4" aria-hidden="true">
+            <path d="M3 6h18M8 6V4h8v2m-9 0 1 14h8l1-14" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+          <span>
+            Drop here to delete{" "}
+            {selectedIds.includes(draggedFileId) && selectedIds.length > 1
+              ? `${selectedIds.length} files`
+              : "file"}
+          </span>
+        </div>
+      ) : selectedIds.length > 0 ? (
         <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 rounded-full border border-[var(--color-border-subtle)] bg-[#161616]/95 backdrop-blur-md px-4 py-2.5 shadow-2xl flex items-center gap-3 text-xs sl-slide-in">
           <span className="font-medium text-[#F2F2F2] whitespace-nowrap">
             {selectedIds.length} selected
