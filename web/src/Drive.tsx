@@ -184,6 +184,11 @@ export default function Drive({
     return () => window.clearTimeout(t);
   }, [error]);
   const [upload, setUpload] = useState<UploadState | null>(null);
+  const [uploadQueue, setUploadQueue] = useState<{
+    index: number;
+    total: number;
+    upcoming: string[];
+  } | null>(null);
   const [download, setDownload] = useState<DownloadState | null>(null);
   const [crossTransfer, setCrossTransfer] = useState<{
     name: string;
@@ -459,11 +464,19 @@ export default function Drive({
       return;
     }
     setNotice(`Queued ${valid.length} files for upload.`);
-    for (let i = 0; i < valid.length; i++) {
-      setNotice(`Uploading file ${i + 1} of ${valid.length}: "${valid[i]!.name}"...`);
-      await startUploadFile(valid[i]!, true, true);
+    try {
+      for (let i = 0; i < valid.length; i++) {
+        setUploadQueue({
+          index: i + 1,
+          total: valid.length,
+          upcoming: valid.slice(i + 1).map((f) => f.name),
+        });
+        await startUploadFile(valid[i]!, true, true);
+      }
+      setNotice(`Finished uploading ${valid.length} files.`);
+    } finally {
+      setUploadQueue(null);
     }
-    setNotice(`Finished uploading ${valid.length} files.`);
   }
 
   function handleFileSelect(event: ChangeEvent<HTMLInputElement>) {
@@ -2524,7 +2537,14 @@ export default function Drive({
                 <div className="flex items-center gap-2.5 min-w-0">
                   <FileIcon name={upload.file.name} mimeType={upload.file.type} size="sm" />
                   <div className="min-w-0">
-                    <p className="text-xs font-medium text-[#F2F2F2] truncate">{upload.file.name}</p>
+                    <div className="flex items-center gap-2 min-w-0">
+                      <p className="text-xs font-medium text-[#F2F2F2] truncate">{upload.file.name}</p>
+                      {uploadQueue && uploadQueue.total > 1 ? (
+                        <span className="shrink-0 rounded-full bg-[#242424] px-2 py-0.5 text-[10px] font-medium text-[#CFC6FF] tabular-nums">
+                          {uploadQueue.index}/{uploadQueue.total}
+                        </span>
+                      ) : null}
+                    </div>
                     <p className="text-[11px] text-[#9A9A9A] truncate">
                       {upload.stage === "uploading"
                         ? `Uploading ${serverUploadPct}%${formatSpeedEta(upload.uploadedBytes, upload.totalBytes, upload.startedAt)}`
@@ -2557,6 +2577,25 @@ export default function Drive({
                   <div className="h-full w-1/3 bg-[#CFC6FF] animate-pulse" />
                 )}
               </div>
+              {uploadQueue && uploadQueue.upcoming.length > 0 ? (
+                <div className="border-t border-[var(--color-border-subtle)] pt-2 space-y-1">
+                  <p className="text-[10px] font-medium uppercase tracking-wider text-[var(--color-muted)]">
+                    Up next ({uploadQueue.upcoming.length})
+                  </p>
+                  <div className="space-y-0.5 text-[11px] text-[#B8B8B8]">
+                    {uploadQueue.upcoming.slice(0, 2).map((name, idx) => (
+                      <p key={`${name}-${idx}`} className="truncate">
+                        · {name}
+                      </p>
+                    ))}
+                    {uploadQueue.upcoming.length > 2 ? (
+                      <p className="text-[11px] text-[#CFC6FF]/85 font-medium">
+                        … +{uploadQueue.upcoming.length - 2} more
+                      </p>
+                    ) : null}
+                  </div>
+                </div>
+              ) : null}
             </section>
           ) : null}
 

@@ -253,6 +253,11 @@ export default function PersonalDrive({
     streamedToDisk: boolean;
     startedAt: number;
   } | null>(null);
+  const [uploadQueue, setUploadQueue] = useState<{
+    index: number;
+    total: number;
+    upcoming: string[];
+  } | null>(null);
   const [crossTransfer, setCrossTransfer] = useState<{
     name: string;
     label: string;
@@ -836,11 +841,19 @@ export default function PersonalDrive({
       await startUpload(valid[0]!);
       return;
     }
-    for (let i = 0; i < valid.length; i++) {
-      setNotice(`Uploading file ${i + 1} of ${valid.length}: "${valid[i]!.name}"...`);
-      await startUpload(valid[i]!, true, true);
+    try {
+      for (let i = 0; i < valid.length; i++) {
+        setUploadQueue({
+          index: i + 1,
+          total: valid.length,
+          upcoming: valid.slice(i + 1).map((f) => f.name),
+        });
+        await startUpload(valid[i]!, true, true);
+      }
+      setNotice(`Finished uploading ${valid.length} files.`);
+    } finally {
+      setUploadQueue(null);
     }
-    setNotice(`Finished uploading ${valid.length} files.`);
   }
 
   function handleFilePick(event: ChangeEvent<HTMLInputElement>) {
@@ -2509,7 +2522,14 @@ export default function PersonalDrive({
                 <div className="flex items-center gap-2.5 min-w-0">
                   <FileIcon name={uploadState.name} size="sm" />
                   <div className="min-w-0">
-                    <p className="text-xs font-medium text-[#F2F2F2] truncate">{uploadState.name}</p>
+                    <div className="flex items-center gap-2 min-w-0">
+                      <p className="text-xs font-medium text-[#F2F2F2] truncate">{uploadState.name}</p>
+                      {uploadQueue && uploadQueue.total > 1 ? (
+                        <span className="shrink-0 rounded-full bg-[#242424] px-2 py-0.5 text-[10px] font-medium text-[#CFC6FF] tabular-nums">
+                          {uploadQueue.index}/{uploadQueue.total}
+                        </span>
+                      ) : null}
+                    </div>
                     <p className="text-[11px] text-[#9A9A9A] truncate">
                       Uploading {uploadPct}%{formatSpeedEta(uploadState.done, uploadState.total, uploadState.startedAt)}
                     </p>
@@ -2526,6 +2546,25 @@ export default function PersonalDrive({
               <div className="h-1.5 w-full rounded-full bg-[#2A2A2A] overflow-hidden">
                 <div className="h-full bg-[#0A66F5] transition-all" style={{ width: `${uploadPct}%` }} />
               </div>
+              {uploadQueue && uploadQueue.upcoming.length > 0 ? (
+                <div className="border-t border-[var(--color-border-subtle)] pt-2 space-y-1">
+                  <p className="text-[10px] font-medium uppercase tracking-wider text-[var(--color-muted)]">
+                    Up next ({uploadQueue.upcoming.length})
+                  </p>
+                  <div className="space-y-0.5 text-[11px] text-[#B8B8B8]">
+                    {uploadQueue.upcoming.slice(0, 2).map((name, idx) => (
+                      <p key={`${name}-${idx}`} className="truncate">
+                        · {name}
+                      </p>
+                    ))}
+                    {uploadQueue.upcoming.length > 2 ? (
+                      <p className="text-[11px] text-[#CFC6FF]/85 font-medium">
+                        … +{uploadQueue.upcoming.length - 2} more
+                      </p>
+                    ) : null}
+                  </div>
+                </div>
+              ) : null}
             </section>
           ) : null}
 
