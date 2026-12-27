@@ -329,14 +329,10 @@ export default function Login({
       {/* Left split: drifting gradient panel + rolling file rows (short header on phone) */}
       <aside className="relative overflow-hidden sl-hero-gradient px-6 py-8 sm:px-10 sm:py-10 lg:m-4 lg:rounded-[32px] flex flex-col justify-between min-h-[180px] lg:min-h-[calc(100vh-2rem)]">
         <div
-          className="sl-drift-layer absolute -inset-10 pointer-events-none opacity-60"
+          className="sl-drift-layer sl-hero-glow absolute -inset-10 pointer-events-none opacity-80"
           aria-hidden="true"
-          style={{
-            background:
-              "radial-gradient(60% 55% at 25% 25%, rgba(10,102,245,0.55) 0%, transparent 70%), radial-gradient(50% 50% at 80% 70%, rgba(255,138,42,0.45) 0%, transparent 70%)",
-          }}
         />
-        <div className="sl-grain absolute inset-0 pointer-events-none opacity-40" aria-hidden="true" />
+        <div className="sl-grain absolute inset-0 pointer-events-none opacity-80" aria-hidden="true" />
 
         <div className="relative z-10 flex items-center justify-between gap-4">
           <button

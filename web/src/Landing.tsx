@@ -423,14 +423,10 @@ export default function Landing({ onOpenLogin, onOpenLegal }: LandingProps) {
         {/* 2. Hero gradient panel */}
         <section className="relative rounded-[28px] sm:rounded-[40px] sl-hero-gradient overflow-hidden px-5 sm:px-10 md:px-14 pt-14 sm:pt-20 pb-8 sm:pb-14">
           <div
-            className="sl-drift-layer absolute -inset-10 pointer-events-none opacity-60"
+            className="sl-drift-layer sl-hero-glow absolute -inset-10 pointer-events-none opacity-80"
             aria-hidden="true"
-            style={{
-              background:
-                "radial-gradient(60% 55% at 25% 25%, rgba(10,102,245,0.55) 0%, transparent 70%), radial-gradient(50% 50% at 80% 70%, rgba(255,138,42,0.45) 0%, transparent 70%)",
-            }}
           />
-          <div className="sl-grain absolute inset-0 pointer-events-none opacity-40" aria-hidden="true" />
+          <div className="sl-grain absolute inset-0 pointer-events-none opacity-80" aria-hidden="true" />
           <div className="relative z-10 max-w-5xl mx-auto text-center space-y-6">
             <h1
               className="sl-hero-title font-display font-semibold text-[#F2F2F2] leading-[0.95] tracking-[-0.04em]"
