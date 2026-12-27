@@ -859,6 +859,13 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
     res.json({ activity: items });
   });
 
+  // Clear all recent activity events for the logged-in user only.
+  router.delete("/activity", auth, (req, res) => {
+    const user = req.user!;
+    db.prepare("DELETE FROM activity WHERE user_id = ?").run(user.id);
+    res.json({ ok: true });
+  });
+
   // List verified saved files + exact quota breakdown.
   router.get("/files", auth, (req, res) => {
     const user = req.user!;

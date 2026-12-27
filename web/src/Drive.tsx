@@ -10,6 +10,7 @@ import {
 import {
   cancelUpload,
   checkDuplicateSha256,
+  clearActivity,
   createFolder,
   createFolderShareLink,
   createShareLink,
@@ -2399,14 +2400,52 @@ export default function Drive({
 
           {/* Recent activity */}
           <section className="rounded-[20px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] overflow-hidden">
-            <button
-              type="button"
-              onClick={() => setShowActivity((prev) => !prev)}
-              className="w-full px-5 py-3.5 flex items-center justify-between text-xs font-medium text-[var(--color-muted)] hover:text-[var(--color-ink)] cursor-pointer"
-            >
-              <span>Recent activity ({activity.length})</span>
-              <span>{showActivity ? "Hide" : "Show"}</span>
-            </button>
+            <div className="w-full px-5 py-3.5 flex items-center justify-between gap-3 text-xs font-medium text-[var(--color-muted)]">
+              <button
+                type="button"
+                onClick={() => setShowActivity((prev) => !prev)}
+                className="flex-1 text-left hover:text-[var(--color-ink)] cursor-pointer"
+              >
+                Recent activity ({activity.length})
+              </button>
+              <div className="flex items-center gap-3 shrink-0">
+                {activity.length > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setModal({
+                        mode: "confirm",
+                        title: "Clear recent activity?",
+                        description: "This removes your activity history list. Your files are not affected.",
+                        confirmLabel: "Clear",
+                        danger: true,
+                        onSubmit: async () => {
+                          setError(null);
+                          setNotice(null);
+                          try {
+                            await clearActivity();
+                            setActivity([]);
+                            setNotice("Cleared recent activity.");
+                          } catch (err) {
+                            setError(err instanceof Error ? err.message : "Could not clear activity.");
+                          }
+                        },
+                      });
+                    }}
+                    className="text-[#FF8A8A] hover:text-[#FFB4B4] transition-colors cursor-pointer"
+                  >
+                    Clear
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={() => setShowActivity((prev) => !prev)}
+                  className="hover:text-[var(--color-ink)] cursor-pointer"
+                >
+                  {showActivity ? "Hide" : "Show"}
+                </button>
+              </div>
+            </div>
             {showActivity ? (
               activity.length === 0 ? (
                 <div className="px-5 pb-4 text-xs text-[var(--color-muted)]">No activity recorded yet.</div>

@@ -112,6 +112,12 @@ export async function fetchActivity(): Promise<ActivityItem[]> {
   return data.activity;
 }
 
+export async function clearActivity(): Promise<void> {
+  await requestJson<{ ok: boolean }>("/api/activity", {
+    method: "DELETE",
+  });
+}
+
 export interface FilesResponse {
   files: FileItem[];
   savedBytes: number;
