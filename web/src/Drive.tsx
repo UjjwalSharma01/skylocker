@@ -65,6 +65,7 @@ import { CreateFolderModal, UnlockFolderView } from "./ui/EncryptedFolderModals.
 import { FolderCardArt, formatRelativeTime, getExtBadge } from "./ui/FolderCardArt.tsx";
 import { LinksView } from "./ui/LinksView.tsx";
 import { StorageOverview } from "./ui/StorageOverview.tsx";
+import { NotesView } from "./ui/NotesView.tsx";
 
 const DRAG_FILE_MIME = "application/x-skylocker-file-id";
 
@@ -78,7 +79,7 @@ interface DriveProps {
   loggingOut: boolean;
 }
 
-type FolderFilter = "all" | "root" | "trash" | "links" | number;
+type FolderFilter = "all" | "root" | "trash" | "links" | "notes" | number;
 type SortMode = "newest" | "oldest" | "name" | "largest";
 type ViewMode = "list" | "grid";
 
@@ -219,6 +220,7 @@ export default function Drive({
   const [myLinks, setMyLinks] = useState<ManagedShareLink[]>([]);
   const [linksLoading, setLinksLoading] = useState(false);
   const [linksBusy, setLinksBusy] = useState(false);
+  const [savingNote, setSavingNote] = useState(false);
   const [bulkShares, setBulkShares] = useState<Array<{ name: string; url: string }> | null>(null);
   const visibleIdsRef = useRef<number[]>([]);
 
@@ -340,7 +342,7 @@ export default function Drive({
   const refresh = useCallback(async (filter: FolderFilter) => {
     try {
       const [fileData, folderData, pendingData, activityData, linksData] = await Promise.all([
-        fetchFiles(filter === "root" || filter === "links" ? "all" : filter),
+        fetchFiles(filter === "root" || filter === "links" || filter === "notes" ? "all" : filter),
         fetchFolders(),
         fetchPendingUploads().catch(() => [] as PendingUploadItem[]),
         fetchActivity().catch(() => [] as ActivityItem[]),
@@ -1378,6 +1380,36 @@ export default function Drive({
     }
   }
 
+  async function handleSaveCloudNote(input: {
+    title: string;
+    content: string;
+    file: File;
+    expiresHours: number | null;
+    folderId: string | number | null;
+  }) {
+    setSavingNote(true);
+    setError(null);
+    const controller = new AbortController();
+    let targetFolderId: number | null =
+      typeof input.folderId === "number" ? input.folderId : null;
+    if (targetFolderId === null) {
+      const docs = folders.find((f) => f.name.toLowerCase() === "documents");
+      if (docs) targetFolderId = docs.id;
+    }
+    try {
+      await uploadFileResumable(input.file, {
+        folderId: targetFolderId,
+        expiresHours: input.expiresHours,
+        signal: controller.signal,
+        onProgress: () => {},
+      });
+      await refresh("notes");
+      setNotice(`Saved note "${input.file.name}".`);
+    } finally {
+      setSavingNote(false);
+    }
+  }
+
   function handleOpenLinkTarget(link: ManagedShareLink) {
     if (link.kind === "folder") {
       setSelectedFolder(link.targetId);
@@ -1518,6 +1550,15 @@ export default function Drive({
 
   const isTrashView = selectedFolder === "trash";
   const isLinksView = selectedFolder === "links";
+  const isNotesView = selectedFolder === "notes";
+  const savedNotes = useMemo(
+    () =>
+      files
+        .filter((f) => /\.(md|txt)$/i.test(f.name) && !f.clientEncrypted)
+        .sort((a, b) => b.createdAt - a.createdAt)
+        .map((f) => ({ id: f.id, name: f.name, size: f.size, createdAt: f.createdAt })),
+    [files],
+  );
   const activeLinkCount = useMemo(
     () =>
       myLinks.filter((l) => !l.revoked && !l.expired && !l.limitReached && !l.restricted).length,
@@ -1879,14 +1920,31 @@ export default function Drive({
             </button>
             <button
               type="button"
-              onClick={() => setSelectedFolder("links")}
-              className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-medium border ${
-                isLinksView
-                  ? "bg-[#F2F2F2] text-[#0B0B0B] border-[#F2F2F2]"
-                  : "bg-[var(--color-panel)] text-[var(--color-muted)] border-[var(--color-border-subtle)]"
+              onClick={() => setSelectedFolder("notes")}
+              className={`w-full flex items-center justify-between rounded-[12px] px-3 py-2 font-medium transition-colors cursor-pointer ${
+                isNotesView
+                  ? "bg-[#0A66F5]/18 text-[#F2F2F2]"
+                  : "text-[var(--color-muted)] hover:bg-[#222222] hover:text-[var(--color-ink)]"
               }`}
             >
-              Links{activeLinkCount > 0 ? ` (${activeLinkCount})` : ""}
+              <span>Notes</span>
+              {savedNotes.length > 0 ? (
+                <span className="text-xs opacity-70 tabular-nums">{savedNotes.length}</span>
+              ) : null}
+            </button>
+            <button
+              type="button"
+              onClick={() => setSelectedFolder("links")}
+              className={`w-full flex items-center justify-between rounded-[12px] px-3 py-2 font-medium transition-colors cursor-pointer ${
+                isLinksView
+                  ? "bg-[#0A66F5]/18 text-[#F2F2F2]"
+                  : "text-[var(--color-muted)] hover:bg-[#222222] hover:text-[var(--color-ink)]"
+              }`}
+            >
+              <span>Links</span>
+              {activeLinkCount > 0 ? (
+                <span className="text-xs opacity-70 tabular-nums">{activeLinkCount}</span>
+              ) : null}
             </button>
             <button
               type="button"
@@ -2112,6 +2170,19 @@ export default function Drive({
               onBulkRevoke={(linksToRevoke) => void handleBulkRevokeLinks(linksToRevoke)}
               onOpenTarget={handleOpenLinkTarget}
             />
+          ) : isNotesView ? (
+            <NotesView
+              existingNotes={savedNotes}
+              supportsExpiry
+              folders={visibleFolders.filter((f) => !f.encrypted).map((f) => ({ id: f.id, name: f.name }))}
+              saving={savingNote}
+              formatSize={formatSize}
+              onSave={handleSaveCloudNote}
+              onOpenNote={(id) => {
+                const match = files.find((f) => f.id === Number(id));
+                if (match) setPreviewFile(match);
+              }}
+            />
           ) : (
             <>
           {/* Top greeting + actions bar */}
@@ -2260,6 +2331,17 @@ export default function Drive({
               className="shrink-0 rounded-full px-3.5 py-1.5 text-xs font-medium border border-dashed border-[var(--color-border-subtle)] text-[#CFC6FF]"
             >
               + Folder
+            </button>
+            <button
+              type="button"
+              onClick={() => setSelectedFolder("notes")}
+              className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-medium border ${
+                isNotesView
+                  ? "bg-[#F2F2F2] text-[#0B0B0B] border-[#F2F2F2]"
+                  : "bg-[var(--color-panel)] text-[var(--color-muted)] border-[var(--color-border-subtle)]"
+              }`}
+            >
+              Notes
             </button>
             <button
               type="button"

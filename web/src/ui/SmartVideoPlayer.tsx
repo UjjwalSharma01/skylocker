@@ -210,19 +210,19 @@ export function SmartVideoPlayer({
       ) : null}
 
       {/* Browser-side player bar (0 server CPU / 0 server disk) */}
-      <div className="w-full flex flex-wrap items-center justify-between gap-2 rounded-[12px] border border-[var(--color-border-subtle)] bg-[#161616] px-3 py-2 text-xs">
-        <div className="flex items-center gap-1 flex-wrap" role="group" aria-label="Playback speed">
-          <span className="text-[11px] text-[#9A9A9A] mr-1">Speed</span>
+      <div className="w-full flex flex-wrap items-center justify-between gap-2 rounded-full border border-white/[0.07] bg-[#121215] px-3.5 py-2 text-xs">
+        <div className="flex items-center gap-0.5 flex-wrap" role="group" aria-label="Playback speed">
+          <span className="text-[11px] text-[#7F7F87] mr-1.5">Speed</span>
           {SPEEDS.map((s) => (
             <button
               key={s}
               type="button"
               aria-pressed={speed === s}
               onClick={() => setSpeed(s)}
-              className={`rounded-[7px] px-2 py-1 text-[11px] font-medium cursor-pointer transition-colors ${
+              className={`rounded-full px-2.5 py-1 text-[11px] font-medium cursor-pointer transition-colors ${
                 speed === s
-                  ? "bg-[#0A66F5] text-white"
-                  : "text-[#9A9A9A] hover:text-[#F2F2F2] hover:bg-[#222222]"
+                  ? "bg-[#0A66F5]/20 text-[#9CC2FF] border border-[#0A66F5]/40"
+                  : "border border-transparent text-[#8F8F98] hover:text-[#F2F2F2] hover:bg-white/[0.06]"
               }`}
             >
               {s}&times;
@@ -230,9 +230,9 @@ export function SmartVideoPlayer({
           ))}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <label className="rounded-[8px] border border-[var(--color-border-subtle)] bg-[#0B0B0B] px-2.5 py-1 text-[11px] text-[#D4D4D4] hover:text-[#F2F2F2] hover:border-[#3A3A3A] cursor-pointer transition-colors">
-            {subtitleName ? `Sub: ${subtitleName.slice(0, 16)}` : "+ Subtitles (.srt/.vtt)"}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <label className="rounded-full border border-white/[0.08] bg-white/[0.03] px-3 py-1 text-[11px] text-[#D4D4D8] hover:text-white hover:bg-white/[0.08] cursor-pointer transition-colors">
+            {subtitleName ? `Sub: ${subtitleName.slice(0, 16)}` : "+ Subtitles"}
             <input
               type="file"
               accept=".srt,.vtt"
@@ -244,7 +244,7 @@ export function SmartVideoPlayer({
             <button
               type="button"
               onClick={clearSubtitle}
-              className="text-[11px] text-[#9A9A9A] hover:text-[#FF9B9B] cursor-pointer"
+              className="text-[11px] text-[#9A9A9A] hover:text-[#FF9B9B] cursor-pointer px-1"
               aria-label="Remove subtitles"
             >
               &times;
@@ -254,7 +254,7 @@ export function SmartVideoPlayer({
             <button
               type="button"
               onClick={() => void togglePip()}
-              className="rounded-[8px] border border-[var(--color-border-subtle)] bg-[#0B0B0B] px-2.5 py-1 text-[11px] text-[#D4D4D4] hover:text-[#F2F2F2] hover:border-[#3A3A3A] cursor-pointer transition-colors"
+              className="rounded-full border border-white/[0.08] bg-white/[0.03] px-3 py-1 text-[11px] text-[#D4D4D8] hover:text-white hover:bg-white/[0.08] cursor-pointer transition-colors"
             >
               PiP
             </button>
@@ -263,7 +263,7 @@ export function SmartVideoPlayer({
             <button
               type="button"
               onClick={() => void handleCopyUrl()}
-              className="rounded-[8px] border border-[var(--color-border-subtle)] bg-[#0B0B0B] px-2.5 py-1 text-[11px] text-[#D4D4D4] hover:text-[#F2F2F2] hover:border-[#3A3A3A] cursor-pointer transition-colors"
+              className="rounded-full border border-white/[0.08] bg-white/[0.03] px-3 py-1 text-[11px] text-[#D4D4D8] hover:text-white hover:bg-white/[0.08] cursor-pointer transition-colors"
             >
               {copiedUrl ? "Copied ✓" : "Stream URL"}
             </button>

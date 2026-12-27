@@ -32,6 +32,7 @@ import { ContextMenu, type ContextMenuState } from "./ui/ContextMenu.tsx";
 import { CreateFolderModal, UnlockFolderView } from "./ui/EncryptedFolderModals.tsx";
 import { FolderCardArt, formatRelativeTime, getExtBadge } from "./ui/FolderCardArt.tsx";
 import { StorageOverview } from "./ui/StorageOverview.tsx";
+import { NotesView } from "./ui/NotesView.tsx";
 import {
   getSavedAutoLockMinutes,
   saveAutoLockMinutes,
@@ -45,7 +46,7 @@ interface PersonalDriveProps {
   onGoHome: () => void;
 }
 
-type FolderFilter = "all" | "root" | string;
+type FolderFilter = "all" | "root" | "notes" | string;
 type SortMode = "newest" | "oldest" | "name" | "largest";
 type ViewMode = "list" | "grid";
 
@@ -130,6 +131,7 @@ export default function PersonalDrive({
   const [busy, setBusy] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [sortMode, setSortMode] = useState<SortMode>("newest");
+  const [savingNote, setSavingNote] = useState(false);
   const [viewMode, setViewMode] = useState<ViewMode>("grid");
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -609,9 +611,19 @@ export default function PersonalDrive({
     return new Set(folders.filter((f) => f.encVerify).map((f) => f.id));
   }, [folders, hideEncNow]);
 
+  const isNotesView = selectedFolder === "notes";
+  const savedNotes = useMemo(
+    () =>
+      files
+        .filter((f) => /\.(md|txt)$/i.test(f.name) && !f.encrypted && !isItemMasked(f))
+        .sort((a, b) => b.date - a.date)
+        .map((f) => ({ id: f.id, name: f.name, size: f.size, createdAt: f.date })),
+    [files, fileFolderMap, encryptedFolderIds, unlockedFolderKeys, selectedFolder],
+  );
+
   const visibleFiles = useMemo(() => {
     const inFolder =
-      selectedFolder === "all" || selectedFolder === "root"
+      selectedFolder === "all" || selectedFolder === "root" || selectedFolder === "notes"
         ? hiddenEncryptedFolderIds.size > 0
           ? files.filter((f) => {
               const fid = fileFolderMap[f.id];
@@ -1741,6 +1753,20 @@ export default function PersonalDrive({
             >
               <span>All files</span>
             </button>
+            <button
+              type="button"
+              onClick={() => setSelectedFolder("notes")}
+              className={`w-full flex items-center justify-between rounded-[12px] px-3 py-2 font-medium transition-colors cursor-pointer ${
+                isNotesView
+                  ? "bg-[#0A66F5]/18 text-[#F2F2F2]"
+                  : "text-[var(--color-muted)] hover:bg-[#222222] hover:text-[var(--color-ink)]"
+              }`}
+            >
+              <span>Notes</span>
+              {savedNotes.length > 0 ? (
+                <span className="text-xs opacity-70 tabular-nums">{savedNotes.length}</span>
+              ) : null}
+            </button>
           </nav>
 
           {/* Folders */}
@@ -1898,6 +1924,55 @@ export default function PersonalDrive({
         </header>
 
         <main className="flex-1 max-w-[1160px] w-full mx-auto px-4 sm:px-8 py-6 sm:py-8 space-y-6 pb-28">
+          {isNotesView ? (
+            <NotesView
+              existingNotes={savedNotes}
+              supportsExpiry={false}
+              folders={visibleFolders.filter((f) => !f.encVerify && !f.locked).map((f) => ({ id: f.id, name: f.name }))}
+              saving={savingNote}
+              formatSize={formatSize}
+              onSave={async (input) => {
+                setSavingNote(true);
+                setError(null);
+                const controller = new AbortController();
+                try {
+                  let targetFolderId: string | null =
+                    typeof input.folderId === "string" ? input.folderId : null;
+                  if (!targetFolderId) {
+                    const docs = folders.find((f) => f.name.toLowerCase() === "documents");
+                    if (docs) targetFolderId = docs.id;
+                  }
+                  const mod = await import("./telegram/files.ts");
+                  const res = await mod.uploadSavedFile(input.file, {
+                    signal: controller.signal,
+                    passphrase: undefined,
+                    onProgress: () => {},
+                    onFloodWait: (sec) => setFloodWaitSec(sec),
+                  });
+                  if (targetFolderId && res.messageId !== null && !manifestCorrupt) {
+                    const saved = await mod.assignFilesToFolderInManifest(
+                      manifest,
+                      manifestRef,
+                      [res.messageId],
+                      targetFolderId,
+                      { onFloodWait: (sec) => setFloodWaitSec(sec) },
+                    );
+                    setManifest(saved.manifest);
+                    setManifestRef(saved.ref);
+                  }
+                  setNotice(`Saved note "${input.file.name}".`);
+                  await loadFiles();
+                } finally {
+                  setSavingNote(false);
+                }
+              }}
+              onOpenNote={(id) => {
+                const match = files.find((f) => f.id === Number(id));
+                if (match) void openPreview(match);
+              }}
+            />
+          ) : (
+            <>
           {/* Heading + Upload */}
           <section className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
             <div className="space-y-1 min-w-0">
@@ -2023,6 +2098,17 @@ export default function PersonalDrive({
                 <span>{folder.name}</span>
               </button>
             ))}
+            <button
+              type="button"
+              onClick={() => setSelectedFolder("notes")}
+              className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-medium border ${
+                isNotesView
+                  ? "bg-[#F2F2F2] text-[#0B0B0B] border-[#F2F2F2]"
+                  : "bg-[var(--color-panel)] text-[var(--color-muted)] border-[var(--color-border-subtle)]"
+              }`}
+            >
+              Notes
+            </button>
             <button
               type="button"
               onClick={handleCreateFolder}
@@ -2642,6 +2728,8 @@ export default function PersonalDrive({
               iconClassName="h-3.5 w-3.5"
             />
           </div>
+            </>
+          )}
         </main>
       </div>
 

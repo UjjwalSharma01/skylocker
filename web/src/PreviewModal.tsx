@@ -3,6 +3,17 @@ import type { FileItem } from "./api.ts";
 import { RichTextViewer, ZipEntriesViewer, parseZipEntries, type ZipEntryInfo } from "./ui/RichViewer.tsx";
 import { SmartVideoPlayer } from "./ui/SmartVideoPlayer.tsx";
 import { captureCanvasThumb, getCachedThumb, setCachedThumb } from "./ui/thumbCache.ts";
+import { getExtBadge } from "./ui/FolderCardArt.tsx";
+
+function formatPreviewSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  if (bytes < 1024) return `${bytes} B`;
+  const kb = bytes / 1024;
+  if (kb < 1024) return `${kb.toFixed(1)} KB`;
+  const mb = kb / 1024;
+  if (mb < 1024) return `${mb.toFixed(1)} MB`;
+  return `${(mb / 1024).toFixed(2)} GB`;
+}
 
 interface PreviewModalProps {
   file: FileItem;
@@ -133,27 +144,40 @@ export default function PreviewModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-[#0B0B0B]/85 backdrop-blur-xs flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-[#050507]/90 backdrop-blur-md flex items-center justify-center p-3 sm:p-6"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
       aria-label={`Preview ${file.name}`}
     >
       <div
-        className="w-full max-w-4xl max-h-[90vh] rounded-[24px] border border-[var(--color-border-subtle)] bg-[#161616] shadow-2xl overflow-hidden flex flex-col"
+        className="w-full max-w-5xl max-h-[92vh] rounded-[22px] border border-white/[0.08] bg-[#0E0E11] shadow-[0_32px_90px_rgba(0,0,0,0.75)] overflow-hidden flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="px-5 py-3.5 border-b border-[var(--color-border-subtle)] flex items-center justify-between gap-3">
-          <h2 className="text-sm font-semibold text-[#F2F2F2] truncate">{file.name}</h2>
-          <div className="flex items-center gap-2 shrink-0">
+        <div className="px-4 sm:px-5 py-3 border-b border-white/[0.07] bg-[#121215] flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="inline-flex shrink-0 items-center justify-center rounded-[7px] bg-white/[0.08] border border-white/[0.08] px-2 py-1 text-[10px] font-bold tracking-wide text-[#D4D4D8]">
+              {getExtBadge(file.name)}
+            </span>
+            <div className="min-w-0">
+              <h2 className="text-sm font-medium text-[#F4F4F5] truncate leading-tight">
+                {file.name}
+              </h2>
+              <p className="text-[11px] text-[#8A8A93] tabular-nums leading-tight mt-0.5">
+                {formatPreviewSize(file.size)}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
             {onPrev || onNext ? (
-              <div className="flex items-center gap-1 mr-1">
+              <div className="flex items-center gap-1 mr-1 rounded-full border border-white/[0.08] bg-[#0A0A0D] p-0.5">
                 <button
                   type="button"
                   onClick={onPrev}
                   disabled={!onPrev}
                   aria-label="Previous file"
-                  className="rounded-[10px] border border-[var(--color-border-subtle)] bg-[#0B0B0B] px-2.5 py-1.5 text-xs font-medium text-[#F2F2F2] hover:bg-[#242424] disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-full text-xs text-[#D4D4D8] hover:bg-white/[0.1] disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer transition-colors"
                 >
                   &larr;
                 </button>
@@ -162,7 +186,7 @@ export default function PreviewModal({
                   onClick={onNext}
                   disabled={!onNext}
                   aria-label="Next file"
-                  className="rounded-[10px] border border-[var(--color-border-subtle)] bg-[#0B0B0B] px-2.5 py-1.5 text-xs font-medium text-[#F2F2F2] hover:bg-[#242424] disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-full text-xs text-[#D4D4D8] hover:bg-white/[0.1] disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer transition-colors"
                 >
                   &rarr;
                 </button>
@@ -171,21 +195,27 @@ export default function PreviewModal({
             <button
               type="button"
               onClick={() => onDownload(file)}
-              className="rounded-[10px] border border-[var(--color-border-subtle)] bg-[#0B0B0B] px-3 py-1.5 text-xs font-medium text-[#F2F2F2] hover:bg-[#242424] cursor-pointer"
+              className="inline-flex h-8 items-center gap-1.5 rounded-full bg-[#0A66F5] px-3.5 text-xs font-medium text-white hover:bg-[#1E75FF] cursor-pointer transition-colors"
             >
-              Download
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-3.5 w-3.5" aria-hidden="true">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14" />
+              </svg>
+              <span>Download</span>
             </button>
             <button
               type="button"
               onClick={onClose}
-              className="rounded-[10px] bg-[#F2F2F2] px-3 py-1.5 text-xs font-medium text-[#0B0B0B] hover:bg-[#CFC6FF] cursor-pointer"
+              aria-label="Close preview"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-white/[0.1] bg-white/[0.04] text-[#D4D4D8] hover:bg-white/[0.12] hover:text-white cursor-pointer transition-colors"
             >
-              Close
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-4 w-4" aria-hidden="true">
+                <path strokeLinecap="round" d="M6 6l12 12M18 6L6 18" />
+              </svg>
             </button>
           </div>
         </div>
 
-        <div className="flex-1 overflow-auto bg-[#0B0B0B] flex flex-col items-center justify-center p-4 min-h-[260px]">
+        <div className="flex-1 overflow-auto bg-[#060608] flex flex-col items-center justify-center p-3 sm:p-5 min-h-[280px]">
           {kind === "image" ? (
             <div className="relative flex items-center justify-center w-full max-h-[72vh] overflow-hidden rounded-[12px]">
               {cachedImg && !fullImgLoaded ? (
