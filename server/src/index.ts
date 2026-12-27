@@ -86,6 +86,7 @@ app.post("/api/auth/signup", authLimiter, async (req, res) => {
   const password = typeof req.body?.password === "string" ? req.body.password : "";
   const inviteCode =
     typeof req.body?.inviteCode === "string" ? req.body.inviteCode.trim() : "";
+  const acceptedTerms = req.body?.acceptedTerms === true;
 
   if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
     res.status(400).json({ error: "Please enter a valid email address." });
@@ -93,6 +94,12 @@ app.post("/api/auth/signup", authLimiter, async (req, res) => {
   }
   if (password.length < 10) {
     res.status(400).json({ error: "Password must be at least 10 characters long." });
+    return;
+  }
+  if (!acceptedTerms) {
+    res.status(400).json({
+      error: "You must accept the Terms of Service and Privacy Policy to create an account.",
+    });
     return;
   }
 
@@ -143,9 +150,9 @@ app.post("/api/auth/signup", authLimiter, async (req, res) => {
 
     const inserted = db
       .prepare(
-        "INSERT INTO users (email, password_hash, role, email_verified, created_at) VALUES (?, ?, ?, ?, ?)",
+        "INSERT INTO users (email, password_hash, role, email_verified, terms_accepted_at, created_at) VALUES (?, ?, ?, ?, ?, ?)",
       )
-      .run(email, passwordHash, role, emailVerified, now);
+      .run(email, passwordHash, role, emailVerified, now, now);
     const userId = Number(inserted.lastInsertRowid);
 
     if (codeHash) {

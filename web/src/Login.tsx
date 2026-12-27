@@ -20,7 +20,12 @@ type PromptKind = "code" | "password" | "email" | "emailCode";
 interface LoginProps {
   onBackToLanding: () => void;
   onCloudLogin: (email: string, password: string) => Promise<AuthResult>;
-  onCloudSignup: (email: string, password: string, inviteCode: string) => Promise<AuthResult>;
+  onCloudSignup: (
+    email: string,
+    password: string,
+    inviteCode: string,
+    acceptedTerms: boolean,
+  ) => Promise<AuthResult>;
   onVerifyEmailOtp: (email: string, code: string) => Promise<void>;
   onResendEmailOtp: (email: string) => Promise<void>;
   onResumeTelegram: () => Promise<boolean>;
@@ -103,6 +108,7 @@ export default function Login({
   const [password, setPassword] = useState("");
   const [inviteCode, setInviteCode] = useState("");
   const [isNewUser, setIsNewUser] = useState(false);
+  const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
 
   // Email OTP verification state
@@ -188,10 +194,14 @@ export default function Login({
     e.preventDefault();
     setError(null);
     setOtpNotice(null);
+    if (isNewUser && !acceptedTerms) {
+      showError("Please accept the Terms of Service and Privacy Policy to create an account.");
+      return;
+    }
     setSubmitting(true);
     try {
       const result = isNewUser
-        ? await onCloudSignup(email, password, inviteCode.trim())
+        ? await onCloudSignup(email, password, inviteCode.trim(), acceptedTerms)
         : await onCloudLogin(email, password);
       if (result.requiresOtp) {
         setOtpEmail(result.email);
@@ -1204,6 +1214,43 @@ export default function Login({
                   </div>
                 </div>
 
+                {isNewUser ? (
+                  <label className="flex items-start gap-2.5 text-xs text-[var(--color-muted)] leading-relaxed cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={acceptedTerms}
+                      onChange={(e) => {
+                        setAcceptedTerms(e.target.checked);
+                        if (e.target.checked && error?.includes("Terms of Service")) {
+                          setError(null);
+                        }
+                      }}
+                      className="mt-0.5 h-4 w-4 shrink-0 rounded border-[var(--color-border-subtle)] bg-[var(--color-panel)] accent-[#0A66F5] cursor-pointer"
+                    />
+                    <span>
+                      I agree to the{" "}
+                      <a
+                        href="/terms"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-[#7BAEFF] hover:text-[#9EC5FF] underline underline-offset-2"
+                      >
+                        Terms of Service
+                      </a>{" "}
+                      and{" "}
+                      <a
+                        href="/privacy"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-[#7BAEFF] hover:text-[#9EC5FF] underline underline-offset-2"
+                      >
+                        Privacy Policy
+                      </a>
+                      , and I will not use SkyLocker for any illegal content or activity under local, regional, or international law.
+                    </span>
+                  </label>
+                ) : null}
+
                 {error ? (
                   <div
                     key={errorKey}
@@ -1216,8 +1263,8 @@ export default function Login({
 
                 <button
                   type="submit"
-                  disabled={submitting}
-                  className="w-full rounded-[14px] bg-[#F2F2F2] text-[#0B0B0B] px-5 py-3.5 text-base font-medium hover:bg-[#CFC6FF] transition-colors cursor-pointer inline-flex items-center justify-center gap-2.5"
+                  disabled={submitting || (isNewUser && !acceptedTerms)}
+                  className="w-full rounded-[14px] bg-[#F2F2F2] text-[#0B0B0B] px-5 py-3.5 text-base font-medium hover:bg-[#CFC6FF] disabled:opacity-45 disabled:hover:bg-[#F2F2F2] disabled:cursor-not-allowed transition-colors cursor-pointer inline-flex items-center justify-center gap-2.5"
                 >
                   {submitting ? (
                     <>

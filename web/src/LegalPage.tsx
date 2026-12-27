@@ -75,7 +75,7 @@ export default function LegalPage({ doc, onNavigate }: LegalPageProps) {
                   Privacy Policy
                 </h1>
                 <p className="text-xs text-[var(--color-muted)]">
-                  Last updated: December 26, 2026 · Plain language, no fine print.
+                  Last updated: December 28, 2026 · Plain language, no fine print.
                 </p>
               </div>
 
@@ -84,73 +84,86 @@ export default function LegalPage({ doc, onNavigate }: LegalPageProps) {
                   1. No ads, no analytics, no tracking
                 </h2>
                 <p className="text-sm text-[var(--color-ink)]/85">
-                  SkyLocker does not load ads, analytics, cookies for tracking, or third-party scripts.
-                  Fonts and assets are served locally from the same origin.
+                  SkyLocker does not load ads, behavioral analytics, tracking cookies, or third-party
+                  ad scripts, and we never sell or rent your data. Fonts and assets are served from the
+                  same origin.
                 </p>
               </section>
 
               <section className="space-y-2">
                 <h2 className="font-display font-semibold text-xl text-[#FFD59A]">
-                  2. Your own Telegram mode
+                  2. Self Host mode (Your own Telegram)
                 </h2>
                 <p className="text-sm text-[var(--color-ink)]/85">
-                  When you use <strong>Your own Telegram</strong>, your browser connects straight to
-                  Telegram over WebSockets. Your phone number, login code, 2FA password, and session
-                  never leave your device and are never sent to our server.
+                  When you use <strong>Self Host</strong>, your browser connects straight to Telegram
+                  over MTProto WebSockets. Your phone number, login code, 2FA password, and session
+                  stay on your device and are never sent to our server.
                 </p>
                 <p className="text-sm text-[var(--color-ink)]/85">
-                  Files are stored directly inside your own Telegram <strong>Saved Messages</strong>.
-                  Folder names and optional display names are saved in your message captions and cached
-                  locally in your browser so you can organize them quickly.
+                  Files are stored directly inside a private <strong>SkyLocker Drive</strong> channel
+                  in your own Telegram account. Folder metadata and display names are stored in that
+                  channel and cached locally in your browser.
                 </p>
                 <p className="text-sm text-[var(--color-ink)]/85">
-                  If you turn on <strong>Vault</strong>, file names and file bytes are encrypted in your
-                  browser with your password before reaching Telegram. While your tab stays open, your
-                  Vault password is kept in <code className="font-mono text-xs">sessionStorage</code> so
-                  normal page refreshes do not make you re-type it; it clears automatically when you log
-                  out or close the tab. If you forget that password, those files cannot be opened again.
+                  If you enable optional <strong>Vault</strong> or <strong>Encrypted folders</strong>,
+                  file names, MIME types, and contents are encrypted in your browser with{" "}
+                  <code className="font-mono text-xs">AES-256-GCM</code> before upload. Folder
+                  passphrases stay strictly in memory and are never written to disk or sent to our
+                  server. If you lose your passphrase and recovery kit, those files cannot be opened
+                  again.
                 </p>
               </section>
 
               <section className="space-y-2">
                 <h2 className="font-display font-semibold text-xl text-[#6BA5FF]">
-                  3. SkyLocker Cloud mode (invite-only)
+                  3. Email mode (SkyLocker Cloud)
                 </h2>
                 <p className="text-sm text-[var(--color-ink)]/85">
-                  When you sign in to <strong>SkyLocker Cloud</strong>, the server stores your email, a
-                  salted password hash (<code className="font-mono text-xs">scrypt</code>), a random
-                  session cookie (<code className="font-mono text-xs">HttpOnly</code>), your folder names,
-                  file metadata (name, size, checksum, detected type), share links, and a basic activity log.
+                  When you create an account in <strong>Email</strong> mode, we store your email
+                  address, a salted password hash (<code className="font-mono text-xs">scrypt</code>),
+                  a timestamp recording when you accepted our Terms &amp; Privacy Policy, a SHA-256-hashed
+                  session token (<code className="font-mono text-xs">HttpOnly</code> cookie), folder
+                  and file metadata (name, size, checksum, detected type), share links, and a basic
+                  activity log.
                 </p>
                 <p className="text-sm text-[var(--color-ink)]/85">
-                  Cloud files are encrypted with AES-256-GCM before they are uploaded to Telegram.
-                  The site owner commits not to open or browse your files except when required for
-                  abuse reports or legal obligations. Because the server holds the encryption key,
-                  Cloud mode is technically accessible by the site owner — if you want files that
-                  only you can open, use <strong>Your own Telegram</strong> with{" "}
-                  <strong>Vault</strong> turned on.
+                  To verify new accounts, we send a single-use 6-digit OTP email through{" "}
+                  <strong>Resend</strong>. Only a SHA-256 hash of the code is stored temporarily
+                  (expires in 10 minutes and deleted after use).
                 </p>
-              </section>
-
-              <section className="space-y-2">
-                <h2 className="font-display font-semibold text-xl text-[var(--color-ink)]">
-                  4. Deletion and browser storage
-                </h2>
                 <p className="text-sm text-[var(--color-ink)]/85">
-                  Logging out clears your session cookie (Cloud) or revokes your browser session and
-                  clears local session storage (Your own Telegram). Permanently deleting a Cloud file
-                  revokes its share links first and removes it from both Telegram channels.
+                  Files uploaded in Email mode are encrypted server-side using chunked{" "}
+                  <code className="font-mono text-xs">AES-256-GCM</code> and mirrored across two
+                  private storage channels. We do not browse your files; access occurs only when
+                  strictly required to investigate abuse reports, prevent illegal activity, or comply
+                  with valid legal obligations. For zero-knowledge privacy where even the server owner
+                  cannot read your files, use <strong>Encrypted folders</strong> / browser encryption
+                  or <strong>Self Host</strong> mode.
                 </p>
               </section>
 
               <section className="space-y-2">
                 <h2 className="font-display font-semibold text-xl text-[var(--color-ink)]">
-                  5. Telegram
+                  4. Deletion and abuse reporting
                 </h2>
                 <p className="text-sm text-[var(--color-ink)]/85">
-                  All file bytes stored by SkyLocker live on Telegram&rsquo;s servers and are subject to
-                  Telegram&rsquo;s own Privacy Policy. SkyLocker uses the Telegram API and is not
-                  affiliated with Telegram.
+                  Logging out clears your session cookie (Email mode) or clears local browser session
+                  storage (Self Host mode). Permanently deleting a file revokes its share links first
+                  and removes it from both storage channels. For abuse reports on share links, we store
+                  only a keyed HMAC hash of the reporter&rsquo;s IP address to prevent spam reports.
+                </p>
+              </section>
+
+              <section className="space-y-2">
+                <h2 className="font-display font-semibold text-xl text-[var(--color-ink)]">
+                  5. Third-party infrastructure
+                </h2>
+                <p className="text-sm text-[var(--color-ink)]/85">
+                  SkyLocker uses the Telegram API for underlying file storage, Cloudflare Pages to
+                  serve the web app and proxy API requests, AWS EC2 to host the Email mode API, and
+                  Resend to deliver OTP verification emails. Data processed by those services is also
+                  subject to their respective privacy policies. SkyLocker is not affiliated with
+                  Telegram.
                 </p>
               </section>
             </>
@@ -161,71 +174,109 @@ export default function LegalPage({ doc, onNavigate }: LegalPageProps) {
                   Terms of Service
                 </h1>
                 <p className="text-xs text-[var(--color-muted)]">
-                  Last updated: December 26, 2026 · Plain language, no fine print.
+                  Last updated: December 28, 2026 · Plain language, strict zero-tolerance policy for illegal use.
                 </p>
               </div>
 
               <section className="space-y-2">
                 <h2 className="font-display font-semibold text-xl text-[var(--color-ink)]">
-                  1. What SkyLocker is
+                  1. Agreement to terms
                 </h2>
                 <p className="text-sm text-[var(--color-ink)]/85">
-                  SkyLocker is a personal file storage interface built on top of the Telegram API.
-                  It offers two modes: <strong>Your own Telegram</strong> (browser-only, Saved Messages)
-                  and <strong>SkyLocker Cloud</strong> (invite-only server mode).
-                </p>
-              </section>
-
-              <section className="space-y-2">
-                <h2 className="font-display font-semibold text-xl text-[var(--color-ink)]">
-                  2. Acceptable use
-                </h2>
-                <p className="text-sm text-[var(--color-ink)]/85">
-                  You may only upload content you have the right to store and share. Do not use SkyLocker
-                  for illegal content, malware, spam, harassment, copyright infringement, or anything that
-                  violates Telegram&rsquo;s Terms of Service.
-                </p>
-              </section>
-
-              <section className="space-y-2">
-                <h2 className="font-display font-semibold text-xl text-[#FFB020]">
-                  3. Reports and share links
-                </h2>
-                <p className="text-sm text-[var(--color-ink)]/85">
-                  Anyone who opens a Cloud share link can report it using the <strong>Report this file</strong>{" "}
-                  button. Reported files are immediately blocked from creating new share links until the
-                  site owner reviews them. Abusive Cloud accounts may be blocked or deleted without notice.
-                </p>
-              </section>
-
-              <section className="space-y-2">
-                <h2 className="font-display font-semibold text-xl text-[var(--color-ink)]">
-                  4. File limits and availability
-                </h2>
-                <p className="text-sm text-[var(--color-ink)]/85">
-                  Telegram sets upload limits (2 GB per file, or 4 GB with Telegram Premium) and rate
-                  limits. SkyLocker is provided &ldquo;as is&rdquo; with no uptime guarantee or warranty.
-                  Always keep your own backup of important files.
+                  By creating an account or using SkyLocker (in <strong>Email</strong> mode or{" "}
+                  <strong>Self Host</strong> mode), you agree to these Terms of Service and our{" "}
+                  <strong>Privacy Policy</strong>. If you do not agree, do not create an account or
+                  use the service.
                 </p>
               </section>
 
               <section className="space-y-2">
                 <h2 className="font-display font-semibold text-xl text-[#FF8A8A]">
-                  5. Vault passwords
+                  2. Strictly prohibited &amp; illegal use (local, regional &amp; international law)
                 </h2>
                 <p className="text-sm text-[var(--color-ink)]/85">
-                  If you encrypt files with Vault in <strong>Your own Telegram</strong> mode, you are
-                  solely responsible for remembering your password. If you forget it, nobody can recover
-                  those files.
+                  You are solely responsible for everything you upload, store, encrypt, or share
+                  through SkyLocker. You agree that you will <strong>never</strong> use SkyLocker for
+                  anything illegal under applicable <strong>local, state, regional, national, or
+                  international law</strong> — including the laws of your own jurisdiction and
+                  applicable Indian laws (such as the Information Technology Act and Bharatiya Nyaya
+                  Sanhita). Prohibited content and activity include, without limitation:
+                </p>
+                <ul className="list-disc pl-5 space-y-1.5 text-sm text-[var(--color-ink)]/85">
+                  <li>
+                    Child sexual abuse material (CSAM) or child exploitation of any kind (zero
+                    tolerance — immediate permanent ban and reporting to relevant authorities where
+                    required by law).
+                  </li>
+                  <li>
+                    Malware, ransomware, viruses, spyware, phishing kits, credential stealers, or
+                    cyberattack tools.
+                  </li>
+                  <li>
+                    Non-consensual intimate imagery, doxxing, harassment, extortion, threats, or
+                    impersonation/fraud.
+                  </li>
+                  <li>
+                    Terrorism, violent extremism, incitement to violence, or content facilitating
+                    illegal weapons, explosives, or controlled substances.
+                  </li>
+                  <li>
+                    Pirated software, media, or any copyrighted/stolen material you do not have the
+                    legal right to store or distribute.
+                  </li>
+                  <li>
+                    Spam, abusive automated scraping, attempts to bypass security/rate limits, or
+                    anything violating Telegram&rsquo;s Terms of Service.
+                  </li>
+                </ul>
+              </section>
+
+              <section className="space-y-2">
+                <h2 className="font-display font-semibold text-xl text-[#FFB020]">
+                  3. Enforcement, reports &amp; takedowns
+                </h2>
+                <p className="text-sm text-[var(--color-ink)]/85">
+                  Share links include a <strong>Report this file</strong> option. Links that reach{" "}
+                  <strong>5 unique reports</strong> are automatically disabled pending owner review.
+                  We reserve the right to revoke share links, delete offending files, and suspend or
+                  permanently terminate any Email-mode account suspected of violating these Terms or
+                  applicable regional/national laws — with or without prior notice. Where legally
+                  compelled by a valid court order or law enforcement request, we may preserve and
+                  disclose available account metadata (and non-client-encrypted content).
                 </p>
               </section>
 
               <section className="space-y-2">
                 <h2 className="font-display font-semibold text-xl text-[var(--color-ink)]">
-                  6. Affiliation notice
+                  4. Encryption &amp; recovery responsibility
                 </h2>
                 <p className="text-sm text-[var(--color-ink)]/85">
-                  Uses the Telegram API. Not affiliated with, endorsed by, or sponsored by Telegram.
+                  If you use browser-side encryption (Vault, encrypted files, or encrypted folders),
+                  you are solely responsible for safeguarding your passphrase and recovery kit. We
+                  cannot reset or recover lost passphrases or decrypt client-encrypted files.
+                </p>
+              </section>
+
+              <section className="space-y-2">
+                <h2 className="font-display font-semibold text-xl text-[var(--color-ink)]">
+                  5. Availability, limits &amp; no warranty
+                </h2>
+                <p className="text-sm text-[var(--color-ink)]/85">
+                  SkyLocker is an independent open-source project provided <strong>&ldquo;as is&rdquo;</strong>{" "}
+                  and <strong>&ldquo;as available&rdquo;</strong> with no uptime guarantee or
+                  warranty. Underlying storage depends on Telegram&rsquo;s API, limits, and
+                  policies. Always maintain your own offline backup of important files.
+                </p>
+              </section>
+
+              <section className="space-y-2">
+                <h2 className="font-display font-semibold text-xl text-[var(--color-ink)]">
+                  6. Changes &amp; affiliation
+                </h2>
+                <p className="text-sm text-[var(--color-ink)]/85">
+                  We may update these Terms or the Privacy Policy as the service evolves; continued
+                  use after updates means you accept the revised terms. SkyLocker uses the Telegram
+                  API and is not affiliated with, endorsed by, or sponsored by Telegram.
                 </p>
               </section>
             </>

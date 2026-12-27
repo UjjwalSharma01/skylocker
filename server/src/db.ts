@@ -224,6 +224,9 @@ export function openDatabase(dataDir: string): DatabaseSync {
     // Existing users stay verified (DEFAULT 1) so nobody gets locked out when enabling Email OTP.
     db.exec("ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 1");
   }
+  if (!userCols.has("terms_accepted_at")) {
+    db.exec("ALTER TABLE users ADD COLUMN terms_accepted_at INTEGER");
+  }
 
   const folderCols = new Set(
     (

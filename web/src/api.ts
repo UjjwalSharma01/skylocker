@@ -64,6 +64,7 @@ export async function signUpWithInvite(input: {
   email: string;
   password: string;
   inviteCode?: string;
+  acceptedTerms: boolean;
 }): Promise<AuthResult> {
   const data = await requestJson<{ user?: UserProfile; requiresOtp?: boolean; email?: string }>(
     "/api/auth/signup",

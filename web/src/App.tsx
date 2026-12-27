@@ -246,8 +246,9 @@ function MainApp({ onNavigate }: { onNavigate: (path: "/" | "/privacy" | "/terms
     email: string,
     password: string,
     inviteCode: string,
+    acceptedTerms: boolean,
   ): Promise<AuthResult> {
-    const result = await signUpWithInvite({ email, password, inviteCode });
+    const result = await signUpWithInvite({ email, password, inviteCode, acceptedTerms });
     if (result.requiresOtp) {
       return result;
     }
