@@ -223,6 +223,7 @@ export default function PreviewModal({
             <SmartVideoPlayer
               src={previewUrl}
               name={file.name}
+              posterCacheKey={`cloud:vid:${file.id}:${file.size}`}
               externalUrl={absolutePreviewUrl}
               onDownload={() => onDownload(file)}
             />

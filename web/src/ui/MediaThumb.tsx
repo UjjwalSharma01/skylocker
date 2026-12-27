@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { FileIcon } from "./FileIcon.tsx";
 import { captureCanvasThumb, getCachedThumb, setCachedThumb } from "./thumbCache.ts";
 
@@ -43,7 +43,6 @@ export function ProgressiveImageThumb({
           : "h-10 w-10 shrink-0 rounded-[10px] border border-[var(--color-border-subtle)]"
       }`}
     >
-      {/* Fast cached preview shown immediately while full quality loads */}
       {cached ? (
         <img
           src={cached}
@@ -89,21 +88,92 @@ export function ProgressiveImageThumb({
   );
 }
 
+// Global 1-at-a-time queue so visible video cards never stampede the Telegram bot connection.
+const pendingPosterCaptures = new Set<string>();
+
+function captureVideoPosterFromUrl(src: string, cacheKey: string): Promise<string | null> {
+  return new Promise((resolve) => {
+    const existing = getCachedThumb(cacheKey);
+    if (existing) return resolve(existing);
+
+    const video = document.createElement("video");
+    video.muted = true;
+    video.playsInline = true;
+    video.preload = "auto";
+
+    let done = false;
+    const finish = (result: string | null) => {
+      if (done) return;
+      done = true;
+      window.clearTimeout(timer);
+      video.onloadeddata = null;
+      video.onseeked = null;
+      video.onerror = null;
+      video.pause();
+      video.removeAttribute("src");
+      video.load();
+      resolve(result);
+    };
+
+    const timer = window.setTimeout(() => finish(null), 15_000);
+
+    const grab = () => {
+      const thumb = captureCanvasThumb(video, video.videoWidth, video.videoHeight, 320);
+      if (thumb) {
+        setCachedThumb(cacheKey, thumb);
+        finish(thumb);
+      } else {
+        finish(null);
+      }
+    };
+
+    video.onloadeddata = () => {
+      if (video.duration && video.duration > 1) {
+        video.onseeked = grab;
+        video.currentTime = Math.min(0.5, video.duration * 0.1);
+      } else {
+        grab();
+      }
+    };
+    video.onerror = () => finish(null);
+    video.src = src;
+  });
+}
+
+let queueTail: Promise<void> = Promise.resolve();
+function enqueuePosterCapture(src: string, cacheKey: string): Promise<string | null> {
+  if (pendingPosterCaptures.has(cacheKey)) {
+    return new Promise((resolve) => {
+      const check = window.setInterval(() => {
+        if (!pendingPosterCaptures.has(cacheKey)) {
+          window.clearInterval(check);
+          resolve(getCachedThumb(cacheKey));
+        }
+      }, 300);
+    });
+  }
+  pendingPosterCaptures.add(cacheKey);
+  let out: Promise<string | null> = Promise.resolve(null);
+  queueTail = queueTail.then(() => {
+    out = captureVideoPosterFromUrl(src, cacheKey).finally(() => {
+      pendingPosterCaptures.delete(cacheKey);
+    });
+    return out.then(() => undefined);
+  });
+  return new Promise((resolve) => {
+    queueTail.then(() => resolve(getCachedThumb(cacheKey)));
+  });
+}
+
 interface VideoPosterThumbProps {
   cacheKey: string;
   src: string;
   name: string;
   mimeType?: string | null;
   variant: "grid" | "list";
-  /** For small inline list rows we only mount a live <video> decoder once in view / cached. */
   allowCapture?: boolean;
 }
 
-/**
- * Generates a real video poster frame right in the browser (0 server CPU/disk),
- * caches it locally for instant future renders, and unmounts the <video> element
- * right after capturing the frame to keep memory low.
- */
 export function VideoPosterThumb({
   cacheKey,
   src,
@@ -113,14 +183,32 @@ export function VideoPosterThumb({
   allowCapture = true,
 }: VideoPosterThumbProps) {
   const [poster, setPoster] = useState<string | null>(() => getCachedThumb(cacheKey));
-  const [failed, setFailed] = useState(false);
+  const mountedRef = useRef(true);
 
   useEffect(() => {
-    setPoster(getCachedThumb(cacheKey));
-    setFailed(false);
-  }, [cacheKey, src]);
+    mountedRef.current = true;
+    const hit = getCachedThumb(cacheKey);
+    setPoster(hit);
+    if (hit || !allowCapture) {
+      return () => {
+        mountedRef.current = false;
+      };
+    }
 
-  const showFallback = failed || (!poster && !allowCapture);
+    // Small delay so interactive clicks / downloads take priority over thumbnail capture.
+    const delay = window.setTimeout(() => {
+      void enqueuePosterCapture(src, cacheKey).then((captured) => {
+        if (mountedRef.current && captured) {
+          setPoster(captured);
+        }
+      });
+    }, 350);
+
+    return () => {
+      mountedRef.current = false;
+      window.clearTimeout(delay);
+    };
+  }, [cacheKey, src, allowCapture]);
 
   return (
     <div
@@ -155,40 +243,8 @@ export function VideoPosterThumb({
             </svg>
           </span>
         </>
-      ) : showFallback ? (
-        <FileIcon name={name} mimeType={mimeType} size={variant === "grid" ? "lg" : "sm"} showExt={false} />
       ) : (
-        <>
-          <FileIcon name={name} mimeType={mimeType} size={variant === "grid" ? "lg" : "sm"} showExt={false} />
-          <video
-            src={`${src}#t=0.5`}
-            muted
-            playsInline
-            preload="metadata"
-            aria-hidden="true"
-            className="absolute inset-0 w-full h-full object-cover opacity-0 pointer-events-none"
-            onLoadedData={(e) => {
-              const v = e.currentTarget;
-              const thumb = captureCanvasThumb(v, v.videoWidth, v.videoHeight, 320);
-              if (thumb) {
-                setCachedThumb(cacheKey, thumb);
-                setPoster(thumb);
-              } else {
-                setFailed(true);
-              }
-            }}
-            onSeeked={(e) => {
-              if (poster) return;
-              const v = e.currentTarget;
-              const thumb = captureCanvasThumb(v, v.videoWidth, v.videoHeight, 320);
-              if (thumb) {
-                setCachedThumb(cacheKey, thumb);
-                setPoster(thumb);
-              }
-            }}
-            onError={() => setFailed(true)}
-          />
-        </>
+        <FileIcon name={name} mimeType={mimeType} size={variant === "grid" ? "lg" : "sm"} showExt={false} />
       )}
     </div>
   );

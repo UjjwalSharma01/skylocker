@@ -2146,6 +2146,7 @@ export default function PersonalDrive({
                 <SmartVideoPlayer
                   src={preview.url}
                   name={preview.item.name}
+                  posterCacheKey={!preview.item.encrypted ? `tg:${preview.item.id}:${preview.item.size}` : undefined}
                   onDownload={() => void handleDownload(preview.item)}
                 />
               ) : preview.kind === "audio" && preview.url ? (

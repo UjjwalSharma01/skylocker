@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
+import { captureCanvasThumb, getCachedThumb, setCachedThumb } from "./thumbCache.ts";
 
 interface SmartVideoPlayerProps {
   src: string;
   name: string;
+  /** Optional cache key to save a poster frame when the user plays the video. */
+  posterCacheKey?: string;
   /** Real HTTP stream URL (Cloud mode) for external players like VLC. Omit for blob: URLs. */
   externalUrl?: string;
   onDownload?: () => void;
@@ -19,6 +22,7 @@ export function srtToVtt(srt: string): string {
 export function SmartVideoPlayer({
   src,
   name,
+  posterCacheKey,
   externalUrl,
   onDownload,
 }: SmartVideoPlayerProps) {
@@ -28,6 +32,7 @@ export function SmartVideoPlayer({
   const [subtitleName, setSubtitleName] = useState<string | null>(null);
   const [codecIssue, setCodecIssue] = useState<"error" | "audio-only" | null>(null);
   const [copiedUrl, setCopiedUrl] = useState(false);
+  const [buffering, setBuffering] = useState(true);
 
   const canPip =
     typeof document !== "undefined" && Boolean((document as Document & { pictureInPictureEnabled?: boolean }).pictureInPictureEnabled);
@@ -35,6 +40,7 @@ export function SmartVideoPlayer({
   useEffect(() => {
     setCodecIssue(null);
     setSpeed(1);
+    setBuffering(true);
   }, [src]);
 
   useEffect(() => {
@@ -136,33 +142,60 @@ export function SmartVideoPlayer({
           </div>
         </div>
       ) : (
-        <video
-          ref={videoRef}
-          src={src}
-          controls
-          playsInline
-          preload="metadata"
-          onLoadedMetadata={(e) => {
-            const v = e.currentTarget;
-            if (v.duration > 0 && v.videoWidth === 0) {
-              setCodecIssue("audio-only");
-            } else {
-              setCodecIssue(null);
-            }
-          }}
-          onError={() => setCodecIssue("error")}
-          className="w-full max-h-[65vh] rounded-[14px] bg-black"
-        >
-          {subtitleUrl ? (
-            <track
-              kind="subtitles"
-              src={subtitleUrl}
-              srcLang="en"
-              label={subtitleName || "Subtitles"}
-              default
-            />
+        <div className="relative w-full rounded-[14px] overflow-hidden bg-black">
+          {buffering ? (
+            <div
+              aria-live="polite"
+              className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-[#0B0B0B]/55 text-xs text-[#E5E5E5]"
+            >
+              <span className="rounded-full border border-white/15 bg-[#161616]/90 px-3.5 py-1.5 backdrop-blur-xs">
+                Loading video from Telegram...
+              </span>
+            </div>
           ) : null}
-        </video>
+          <video
+            ref={videoRef}
+            src={src}
+            controls
+            playsInline
+            preload="auto"
+            onWaiting={() => setBuffering(true)}
+            onCanPlay={() => setBuffering(false)}
+            onPlaying={() => setBuffering(false)}
+            onLoadedData={(e) => {
+              setBuffering(false);
+              if (posterCacheKey && !getCachedThumb(posterCacheKey)) {
+                const v = e.currentTarget;
+                const thumb = captureCanvasThumb(v, v.videoWidth, v.videoHeight, 320);
+                if (thumb) setCachedThumb(posterCacheKey, thumb);
+              }
+            }}
+            onLoadedMetadata={(e) => {
+              const v = e.currentTarget;
+              if (v.duration > 0 && v.videoWidth === 0) {
+                setCodecIssue("audio-only");
+                setBuffering(false);
+              } else {
+                setCodecIssue(null);
+              }
+            }}
+            onError={() => {
+              setBuffering(false);
+              setCodecIssue("error");
+            }}
+            className="w-full max-h-[65vh] rounded-[14px] bg-black"
+          >
+            {subtitleUrl ? (
+              <track
+                kind="subtitles"
+                src={subtitleUrl}
+                srcLang="en"
+                label={subtitleName || "Subtitles"}
+                default
+              />
+            ) : null}
+          </video>
+        </div>
       )}
 
       {codecIssue === "audio-only" ? (
