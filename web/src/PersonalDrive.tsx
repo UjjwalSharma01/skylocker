@@ -342,7 +342,7 @@ export default function PersonalDrive({
         setNotice("Migrated your existing folders to Telegram so they sync across devices.");
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Could not read Saved Messages.";
+      const msg = err instanceof Error ? err.message : "Could not read SkyLocker Drive.";
       if (
         /AUTH_KEY_UNREGISTERED|AUTH_KEY_INVALID|SESSION_REVOKED|SESSION_EXPIRED|USER_DEACTIVATED|Not signed in/i.test(
           msg,
@@ -507,7 +507,7 @@ export default function PersonalDrive({
     let foundAny = false;
     for (const f of visibleFiles) {
       if (thumbs[f.id] || f.encrypted) continue;
-      const hit = getCachedThumb(`tg:${f.id}:${f.size}`);
+      const hit = getCachedThumb(`tg:${f.source ?? "saved"}:${f.id}:${f.size}`);
       if (hit) {
         hydrated[f.id] = hit;
         foundAny = true;
@@ -577,7 +577,7 @@ export default function PersonalDrive({
           }
           if (dataUrl && !cancelled) {
             if (!item.encrypted) {
-              setCachedThumb(`tg:${item.id}:${item.size}`, dataUrl);
+              setCachedThumb(`tg:${item.source ?? "saved"}:${item.id}:${item.size}`, dataUrl);
             }
             setThumbs((prev) => ({ ...prev, [item.id]: dataUrl! }));
           }
@@ -635,7 +635,7 @@ export default function PersonalDrive({
         setModal({
           mode: "confirm",
           title: "Possible duplicate file",
-          description: `"${dup.name}" (${formatSize(dup.size)}) is already in your Saved Messages. Upload another copy anyway?`,
+          description: `"${dup.name}" (${formatSize(dup.size)}) is already in your SkyLocker Drive. Upload another copy anyway?`,
           confirmLabel: "Upload anyway",
           onSubmit: async () => {
             await startUpload(file, true);
@@ -751,7 +751,7 @@ export default function PersonalDrive({
   async function moveItemsToFolder(ids: number[], targetFolderId: string | null) {
     if (ids.length === 0) return;
     if (manifestCorrupt) {
-      setError("Folder data in Saved Messages could not be read. Refresh or fix it before moving files.");
+      setError("Folder data in SkyLocker Drive could not be read. Refresh or fix it before moving files.");
       return;
     }
     setError(null);
@@ -787,7 +787,7 @@ export default function PersonalDrive({
 
   function handleCreateFolder() {
     if (manifestCorrupt) {
-      setError("Folder data in Saved Messages could not be read. Existing files are safe in No folder.");
+      setError("Folder data in SkyLocker Drive could not be read. Existing files are safe in No folder.");
       return;
     }
     setModal({
@@ -795,7 +795,7 @@ export default function PersonalDrive({
       title: "New folder",
       description: activePassphrase
         ? "Synced to Telegram with Vault-encrypted folder name."
-        : "Synced to your Telegram Saved Messages across devices.",
+        : "Synced to your private SkyLocker Drive channel across devices.",
       placeholder: "e.g. Photos, Receipts, Projects",
       confirmLabel: "Create folder",
       onSubmit: async (name) => {
@@ -836,7 +836,7 @@ export default function PersonalDrive({
       return;
     }
     if (manifestCorrupt) {
-      setError("Folder data in Saved Messages could not be read.");
+      setError("Folder data in SkyLocker Drive could not be read.");
       return;
     }
     setModal({
@@ -889,7 +889,7 @@ export default function PersonalDrive({
 
   function handleDeleteFolder(folder: FolderView) {
     if (manifestCorrupt) {
-      setError("Folder data in Saved Messages could not be read.");
+      setError("Folder data in SkyLocker Drive could not be read.");
       return;
     }
     setModal({
@@ -925,7 +925,7 @@ export default function PersonalDrive({
     setModal({
       mode: "prompt",
       title: "Rename file",
-      description: "Metadata only — updates caption in Saved Messages, no re-upload.",
+      description: "Metadata only — updates caption in SkyLocker Drive, no re-upload.",
       initialValue: item.name,
       placeholder: "File name",
       confirmLabel: "Save name",
@@ -953,7 +953,7 @@ export default function PersonalDrive({
     setModal({
       mode: "confirm",
       title: `Delete "${item.name}"?`,
-      description: "This removes the message from your Telegram Saved Messages.",
+      description: "This removes the message from your Telegram storage.",
       confirmLabel: "Delete file",
       danger: true,
       onSubmit: async () => {
@@ -962,7 +962,7 @@ export default function PersonalDrive({
         try {
           const mod = await import("./telegram/files.ts");
           await mod.deleteSavedFile(item, (sec) => setFloodWaitSec(sec));
-          setNotice(`Deleted "${item.name}" from Saved Messages.`);
+          setNotice(`Deleted "${item.name}" from SkyLocker Drive.`);
           await loadFiles();
         } catch (err) {
           setError(err instanceof Error ? err.message : "Could not delete file.");
@@ -978,7 +978,7 @@ export default function PersonalDrive({
     setModal({
       mode: "confirm",
       title: `Delete ${selectedIds.length} selected file(s)?`,
-      description: "This removes those messages from your Telegram Saved Messages.",
+      description: "This removes those messages from your Telegram storage.",
       confirmLabel: "Delete selected",
       danger: true,
       onSubmit: async () => {
@@ -1144,7 +1144,7 @@ export default function PersonalDrive({
               Drop file to upload
             </p>
             <p className="text-xs text-[#9A9A9A]">
-              Saved to {activeFolder?.name ?? "Saved Messages"}
+              Saved to {activeFolder?.name ?? "SkyLocker Drive"}
             </p>
           </div>
         </div>
@@ -1270,7 +1270,7 @@ export default function PersonalDrive({
                 <span className="text-[var(--color-ink)] tabular-nums">{formatSize(totalBytes)}</span>
               </div>
               <p className="text-[11px] text-[var(--color-muted)]/75">
-                Synced in your Saved Messages
+                Synced in your SkyLocker Drive channel
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -1461,7 +1461,7 @@ export default function PersonalDrive({
             />
             <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="space-y-1">
-                <p className="text-xs text-[#F2F2F2]/75">Saved Messages storage</p>
+                <p className="text-xs text-[#F2F2F2]/75">SkyLocker Drive storage</p>
                 <p className="font-display font-semibold text-2xl text-[#F2F2F2] tabular-nums">
                   {formatSize(totalBytes)}{" "}
                   <span className="text-sm font-sans font-normal text-[#F2F2F2]/75">
@@ -1512,7 +1512,7 @@ export default function PersonalDrive({
 
           {manifestCorrupt ? (
             <div className="rounded-[14px] border border-[#FFB020]/40 bg-[#FFB020]/10 px-4 py-3 text-xs text-[#FFD59A] leading-relaxed">
-              Folder data in Saved Messages could not be read. None of your files were deleted — they are all safe below.
+              Folder data in SkyLocker Drive could not be read. None of your files were deleted — they are all safe below.
             </div>
           ) : lockedFolderCount > 0 ? (
             <div className="rounded-[14px] border border-[#2A2A2A] bg-[var(--color-panel)] px-4 py-3 text-xs text-[var(--color-muted)] flex flex-wrap items-center justify-between gap-2">
@@ -1686,7 +1686,7 @@ export default function PersonalDrive({
           {/* Files */}
           {loading ? (
             <div className="rounded-[24px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] p-12 text-center text-sm text-[var(--color-muted)]">
-              Reading your files from Saved Messages...
+              Reading your files from SkyLocker Drive...
             </div>
           ) : visibleFiles.length === 0 ? (
             <EmptyState
@@ -2057,7 +2057,7 @@ export default function PersonalDrive({
         <SettingsSheet
           onClose={() => setShowSettings(false)}
           storageLabel={`${formatSize(totalBytes)} across ${files.length} ${files.length === 1 ? "file" : "files"}`}
-          storageDetail="Synced in your Telegram Saved Messages."
+          storageDetail="Synced in your private SkyLocker Drive channel."
           onSignOut={() => void handleLogout()}
           signingOut={loggingOut}
           vault={{
@@ -2146,7 +2146,7 @@ export default function PersonalDrive({
                 <SmartVideoPlayer
                   src={preview.url}
                   name={preview.item.name}
-                  posterCacheKey={!preview.item.encrypted ? `tg:${preview.item.id}:${preview.item.size}` : undefined}
+                  posterCacheKey={!preview.item.encrypted ? `tg:${preview.item.source ?? "saved"}:${preview.item.id}:${preview.item.size}` : undefined}
                   onDownload={() => void handleDownload(preview.item)}
                 />
               ) : preview.kind === "audio" && preview.url ? (

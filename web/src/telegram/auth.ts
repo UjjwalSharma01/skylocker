@@ -208,4 +208,9 @@ export async function logOutBrowser(): Promise<void> {
     setActiveClient(null);
   }
   clearBrowserSessionStorage();
+  try {
+    localStorage.removeItem("skylocker_tg_drive_channel_id");
+  } catch {
+    // ignore
+  }
 }

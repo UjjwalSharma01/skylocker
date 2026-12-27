@@ -11,6 +11,9 @@ import {
 
 export const SKYLOCKER_TAG = "#skylocker";
 export const FOLDER_MANIFEST_TAG = "#slfolders";
+export const DRIVE_CHANNEL_TITLE = "SkyLocker Drive";
+const DRIVE_CHANNEL_ABOUT = "Private storage managed by SkyLocker. Do not delete.";
+const DRIVE_CHANNEL_ID_KEY = "skylocker_tg_drive_channel_id";
 const FOLDER_PREFIX = "#slfolder:";
 const NAME_PREFIX = "#slname:";
 const GROUP_PREFIX = "#slgroup:";
@@ -55,6 +58,8 @@ export interface FolderManifest {
 export interface ManifestRef {
   msgId: number | null;
   isDoc: boolean;
+  source?: "saved" | "channel";
+  channelId?: string | null;
 }
 
 export interface FolderView {
@@ -92,6 +97,9 @@ export interface SavedFileItem {
   legacyFolder: string | null;
   encrypted: boolean;
   message: Api.Message;
+  /** Where this file lives: new private SkyLocker Drive channel, or legacy Saved Messages. */
+  source?: "saved" | "channel";
+  channelId?: string | null;
   /** Present when a file was split into multiple Telegram messages (> 1,900 MiB). */
   parts?: SavedFilePart[];
   groupId?: string | null;
@@ -207,6 +215,128 @@ export function clearCachedManifest(): void {
   } catch {
     // ignore storage errors
   }
+}
+
+interface ResolvedDriveChannel {
+  channelId: string;
+  inputPeer: Api.InputPeerChannel;
+}
+
+const channelCacheByClient = new WeakMap<object, ResolvedDriveChannel>();
+
+export function clearDriveChannelCache(): void {
+  try {
+    localStorage.removeItem(DRIVE_CHANNEL_ID_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function getSavedChannelId(): string | null {
+  try {
+    const raw = localStorage.getItem(DRIVE_CHANNEL_ID_KEY);
+    return raw && /^\d+$/.test(raw) ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveChannelId(id: string): void {
+  try {
+    localStorage.setItem(DRIVE_CHANNEL_ID_KEY, id);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+/** Verifies the user is in this channel and allowed to store files there (never another person's channel). */
+export function canStoreInChannel(chat: unknown): chat is Api.Channel {
+  return (
+    chat instanceof Api.Channel &&
+    !chat.left &&
+    Boolean(chat.creator || chat.adminRights?.postMessages)
+  );
+}
+
+async function resolveDriveChannel(
+  client: NonNullable<ReturnType<typeof getActiveClient>>,
+  opts: {
+    createIfMissing: boolean;
+    onFloodWait?: (secondsLeft: number) => void;
+    signal?: AbortSignal;
+  },
+): Promise<ResolvedDriveChannel | null> {
+  const cachedMem = channelCacheByClient.get(client);
+  if (cachedMem) return cachedMem;
+
+  const savedId = getSavedChannelId();
+
+  const found = await withFloodWaitCountdown(opts.onFloodWait, opts.signal, async () => {
+    const dialogs = await client.getDialogs({});
+    const usable = dialogs.map((d) => d.entity).filter(canStoreInChannel);
+    return (
+      (savedId ? usable.find((c) => c.id.toString() === savedId) : undefined) ??
+      usable.find((c) => c.creator && c.title === DRIVE_CHANNEL_TITLE) ??
+      null
+    );
+  });
+
+  if (found && found.accessHash) {
+    const resolved: ResolvedDriveChannel = {
+      channelId: found.id.toString(),
+      inputPeer: new Api.InputPeerChannel({
+        channelId: found.id,
+        accessHash: found.accessHash,
+      }),
+    };
+    saveChannelId(resolved.channelId);
+    channelCacheByClient.set(client, resolved);
+    return resolved;
+  }
+
+  if (!opts.createIfMissing) return null;
+
+  const created = await withFloodWaitCountdown(opts.onFloodWait, opts.signal, async () => {
+    const result = (await client.invoke(
+      new Api.channels.CreateChannel({
+        title: DRIVE_CHANNEL_TITLE,
+        about: DRIVE_CHANNEL_ABOUT,
+        megagroup: false,
+      }),
+    )) as { chats?: Api.TypeChat[] };
+    const ch = result.chats?.[0];
+    if (!(ch instanceof Api.Channel) || !ch.accessHash) {
+      throw new Error("Telegram did not return the new SkyLocker Drive channel.");
+    }
+    return ch;
+  });
+
+  const resolved: ResolvedDriveChannel = {
+    channelId: created.id.toString(),
+    inputPeer: new Api.InputPeerChannel({
+      channelId: created.id,
+      accessHash: created.accessHash!,
+    }),
+  };
+  saveChannelId(resolved.channelId);
+  channelCacheByClient.set(client, resolved);
+  return resolved;
+}
+
+async function getPeerForSource(
+  client: NonNullable<ReturnType<typeof getActiveClient>>,
+  source: "saved" | "channel" | undefined,
+  onFloodWait?: (secondsLeft: number) => void,
+  signal?: AbortSignal,
+): Promise<"me" | Api.InputPeerChannel> {
+  if (source !== "channel") return "me";
+  const ch = await resolveDriveChannel(client, {
+    createIfMissing: false,
+    onFloodWait,
+    signal,
+  });
+  if (!ch) throw new Error("SkyLocker Drive channel could not be found in your Telegram account.");
+  return ch.inputPeer;
 }
 
 function parseManifestJson(raw: string): FolderManifest | null {
@@ -454,29 +584,41 @@ export async function saveManifestToTelegram(
   const fullText = buildManifestText(nextManifest);
   const useDoc = fullText.length > TEXT_MANIFEST_MAX_CHARS;
 
+  // Always persist new folder manifests in the user's private SkyLocker Drive channel.
+  const driveChannel = (await resolveDriveChannel(client, {
+    createIfMissing: true,
+    onFloodWait,
+  }))!;
+  const targetPeer = driveChannel.inputPeer;
+
   let nextRef: ManifestRef;
 
   if (!useDoc) {
-    // Prefer editing an existing text manifest in place.
-    if (currentRef.msgId !== null && !currentRef.isDoc) {
+    // Prefer editing an existing text manifest in place if it already lives in SkyLocker Drive.
+    if (currentRef.msgId !== null && !currentRef.isDoc && currentRef.source === "channel") {
       try {
         await withFloodWaitCountdown(onFloodWait, undefined, async () => {
-          await client.editMessage("me", {
+          await client.editMessage(targetPeer, {
             message: currentRef.msgId!,
             text: fullText,
           });
         });
         saveCachedManifest(nextManifest);
-        return { manifest: nextManifest, ref: currentRef };
+        return { manifest: nextManifest, ref: { ...currentRef, source: "channel", channelId: driveChannel.channelId } };
       } catch {
         // Fall through to sending a fresh manifest message (old one removed after).
       }
     }
 
     const sent = await withFloodWaitCountdown(onFloodWait, undefined, async () => {
-      return client.sendMessage("me", { message: fullText });
+      return client.sendMessage(targetPeer, { message: fullText });
     });
-    nextRef = { msgId: sent.id, isDoc: false };
+    nextRef = {
+      msgId: sent.id,
+      isDoc: false,
+      source: "channel",
+      channelId: driveChannel.channelId,
+    };
   } else {
     // Scale past 4096 chars via a compact JSON document tagged #skylocker #slfolders.
     const jsonBytes = new TextEncoder().encode(JSON.stringify(nextManifest));
@@ -513,7 +655,7 @@ export async function saveManifestToTelegram(
     const updates = await withFloodWaitCountdown(onFloodWait, undefined, async () => {
       return client.invoke(
         new Api.messages.SendMedia({
-          peer: new Api.InputPeerSelf(),
+          peer: targetPeer,
           media: new Api.InputMediaUploadedDocument({
             file: inputFile,
             mimeType: "application/json",
@@ -529,13 +671,24 @@ export async function saveManifestToTelegram(
     });
 
     const newId = extractMessageIdFromUpdates(updates);
-    nextRef = { msgId: newId, isDoc: true };
+    nextRef = {
+      msgId: newId,
+      isDoc: true,
+      source: "channel",
+      channelId: driveChannel.channelId,
+    };
   }
 
   // Delete superseded manifest ONLY after the new manifest write succeeded.
-  if (currentRef.msgId !== null && nextRef.msgId !== null && currentRef.msgId !== nextRef.msgId) {
+  if (
+    currentRef.msgId !== null &&
+    nextRef.msgId !== null &&
+    !(currentRef.msgId === nextRef.msgId && currentRef.source === nextRef.source)
+  ) {
     try {
-      await client.deleteMessages("me", [currentRef.msgId], { revoke: true });
+      const oldPeer =
+        currentRef.source === "channel" ? targetPeer : "me";
+      await client.deleteMessages(oldPeer, [currentRef.msgId], { revoke: true });
     } catch {
       // Non-fatal: highest updatedAt/msgId wins on next read.
     }
@@ -550,6 +703,9 @@ function extractMessageIdFromUpdates(updates: Api.TypeUpdates): number | null {
     for (const u of updates.updates) {
       if (u instanceof Api.UpdateMessageID) return u.id;
       if (u instanceof Api.UpdateNewMessage && u.message instanceof Api.Message) {
+        return u.message.id;
+      }
+      if (u instanceof Api.UpdateNewChannelMessage && u.message instanceof Api.Message) {
         return u.message.id;
       }
     }
@@ -655,44 +811,65 @@ export async function loadDriveSnapshot(options?: {
       msg: Api.Message;
       isDoc: boolean;
       text: string;
+      source: "saved" | "channel";
+      channelId: string | null;
     }> = [];
     const localMap = loadLocalMetaMap();
 
-    for await (const msg of client.iterMessages("me", { limit: 500 })) {
-      if (options?.signal?.aborted) break;
-      const text = msg.message || "";
-      if (!text.includes(SKYLOCKER_TAG)) continue;
+    const scanPeer = async (
+      peer: "me" | Api.InputPeerChannel,
+      source: "saved" | "channel",
+      channelId: string | null,
+    ) => {
+      for await (const msg of client.iterMessages(peer, { limit: 500 })) {
+        if (options?.signal?.aborted) break;
+        const text = msg.message || "";
+        if (!text.includes(SKYLOCKER_TAG)) continue;
 
-      // Capture #slfolders manifest messages separately so they NEVER show up as files.
-      if (text.includes(FOLDER_MANIFEST_TAG)) {
-        const isDoc =
-          msg.media instanceof Api.MessageMediaDocument &&
-          msg.media.document instanceof Api.Document;
-        manifestCandidates.push({ msg, isDoc, text });
-        continue;
+        if (text.includes(FOLDER_MANIFEST_TAG)) {
+          const isDoc =
+            msg.media instanceof Api.MessageMediaDocument &&
+            msg.media.document instanceof Api.Document;
+          manifestCandidates.push({ msg, isDoc, text, source, channelId });
+          continue;
+        }
+
+        if (!(msg.media instanceof Api.MessageMediaDocument)) continue;
+        if (!(msg.media.document instanceof Api.Document)) continue;
+
+        const doc = msg.media.document;
+        const encrypted = text.includes(E2EE_TAG);
+        const { folder: capFolder, customName: capName } = parseCaptionMeta(text);
+        const localMeta = localMap[String(msg.id)];
+        const rawName = getDocumentFileName(doc, msg.id);
+        const name = localMeta && localMeta.name ? localMeta.name : (capName ?? rawName);
+
+        items.push({
+          id: msg.id,
+          name,
+          size: Number(doc.size.toString()),
+          date: msg.date * 1000,
+          caption: text,
+          legacyFolder: capFolder,
+          encrypted,
+          message: msg,
+          source,
+          channelId,
+        });
       }
+    };
 
-      if (!(msg.media instanceof Api.MessageMediaDocument)) continue;
-      if (!(msg.media.document instanceof Api.Document)) continue;
-
-      const doc = msg.media.document;
-      const encrypted = text.includes(E2EE_TAG);
-      const { folder: capFolder, customName: capName } = parseCaptionMeta(text);
-      const localMeta = localMap[String(msg.id)];
-      const rawName = getDocumentFileName(doc, msg.id);
-      const name = localMeta && localMeta.name ? localMeta.name : (capName ?? rawName);
-
-      items.push({
-        id: msg.id,
-        name,
-        size: Number(doc.size.toString()),
-        date: msg.date * 1000,
-        caption: text,
-        legacyFolder: capFolder,
-        encrypted,
-        message: msg,
-      });
+    // Option A: Read BOTH the private SkyLocker Drive channel (new uploads) AND
+    // any legacy #skylocker files already stored in Saved Messages (zero data loss).
+    const existingChannel = await resolveDriveChannel(client, {
+      createIfMissing: false,
+      onFloodWait: options?.onFloodWait,
+      signal: options?.signal,
+    });
+    if (existingChannel) {
+      await scanPeer(existingChannel.inputPeer, "channel", existingChannel.channelId);
     }
+    await scanPeer("me", "saved", null);
 
     // Parse manifest candidates; pick the newest valid one by updatedAt then msg.id.
     let bestManifest: FolderManifest | null = null;
@@ -732,7 +909,12 @@ export async function loadDriveSnapshot(options?: {
         (parsed.updatedAt === bestManifest.updatedAt && cand.msg.id > (bestRef.msgId ?? 0))
       ) {
         bestManifest = parsed;
-        bestRef = { msgId: cand.msg.id, isDoc: cand.isDoc };
+        bestRef = {
+          msgId: cand.msg.id,
+          isDoc: cand.isDoc,
+          source: cand.source,
+          channelId: cand.channelId,
+        };
       }
     }
 
@@ -951,8 +1133,9 @@ export async function updateSavedFileName(
 
   let syncedToTelegram = false;
   try {
+    const peer = await getPeerForSource(client, item.source, onFloodWait);
     await withFloodWaitCountdown(onFloodWait, undefined, async () => {
-      await client.editMessage("me", {
+      await client.editMessage(peer, {
         message: item.id,
         text: nextCaption,
       });
@@ -1050,6 +1233,13 @@ export async function uploadSavedFile(
     throw new Error("Maximum file size is 8 GB.");
   }
 
+  const driveChannel = (await resolveDriveChannel(client, {
+    createIfMissing: true,
+    onFloodWait: options.onFloodWait,
+    signal: options.signal,
+  }))!;
+  const targetPeer = driveChannel.inputPeer;
+
   const totalSize = uploadTarget.size;
   const partCount = Math.max(1, Math.ceil(totalSize / TG_SINGLE_PART_MAX));
   const isMultipart = partCount > 1;
@@ -1135,7 +1325,7 @@ export async function uploadSavedFile(
       const updates = await withFloodWaitCountdown(options.onFloodWait, options.signal, async () => {
         return client.invoke(
           new Api.messages.SendMedia({
-            peer: new Api.InputPeerSelf(),
+            peer: targetPeer,
             media: new Api.InputMediaUploadedDocument({
               file: inputFile,
               mimeType,
@@ -1155,7 +1345,7 @@ export async function uploadSavedFile(
   } catch (err) {
     // Clean up any partial multi-part messages so Saved Messages isn't polluted on failure/cancel.
     if (isMultipart && uploadedMsgIds.length > 0) {
-      await client.deleteMessages("me", uploadedMsgIds, { revoke: true }).catch(() => {});
+      await client.deleteMessages(targetPeer, uploadedMsgIds, { revoke: true }).catch(() => {});
     }
     throw err;
   }
@@ -1231,12 +1421,19 @@ export async function downloadSavedFile(
     let downloadedBytes = 0;
     options.onProgress(0, item.size, canPickDisk);
 
+    const peer = await getPeerForSource(
+      client,
+      item.source,
+      options.onFloodWait,
+      options.signal,
+    );
+
     for (const part of orderedParts) {
       const freshMsg = await withFloodWaitCountdown(
         options.onFloodWait,
         options.signal,
         async () => {
-          const fetched = await client.getMessages("me", { ids: [part.id] });
+          const fetched = await client.getMessages(peer, { ids: [part.id] });
           return fetched[0];
         },
       );
@@ -1360,11 +1557,17 @@ export async function fetchSavedFileBlob(
     }
   }
 
+  const peer = await getPeerForSource(
+    client,
+    item.source,
+    options?.onFloodWait,
+    options?.signal,
+  );
   const freshMsg = await withFloodWaitCountdown(
     options?.onFloodWait,
     options?.signal,
     async () => {
-      const fetched = await client.getMessages("me", { ids: [item.id] });
+      const fetched = await client.getMessages(peer, { ids: [item.id] });
       return fetched[0];
     },
   );
@@ -1428,10 +1631,11 @@ export async function deleteSavedFile(
     throw new Error("Refusing to delete the folder manifest message.");
   }
 
+  const peer = await getPeerForSource(client, item.source, onFloodWait, signal);
   const idsToDelete =
     item.parts && item.parts.length > 0 ? item.parts.map((p) => p.id) : [item.id];
 
   await withFloodWaitCountdown(onFloodWait, signal, async () => {
-    await client.deleteMessages("me", idsToDelete, { revoke: true });
+    await client.deleteMessages(peer, idsToDelete, { revoke: true });
   });
 }
