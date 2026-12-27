@@ -94,25 +94,24 @@ app.post("/api/auth/signup", authLimiter, async (req, res) => {
     res.status(400).json({ error: "Password must be at least 10 characters long." });
     return;
   }
-  if (!inviteCode) {
-    res.status(400).json({ error: "An invite code is required to create an account." });
-    return;
-  }
 
-  const codeHash = sha256Hex(inviteCode);
   const passwordHash = await hashPassword(password);
 
   try {
     db.exec("BEGIN IMMEDIATE");
 
-    const invite = db
-      .prepare("SELECT code_hash, used_by FROM invites WHERE code_hash = ?")
-      .get(codeHash) as { code_hash: string; used_by: number | null } | undefined;
+    let codeHash: string | null = null;
+    if (inviteCode) {
+      codeHash = sha256Hex(inviteCode);
+      const invite = db
+        .prepare("SELECT code_hash, used_by FROM invites WHERE code_hash = ?")
+        .get(codeHash) as { code_hash: string; used_by: number | null } | undefined;
 
-    if (!invite || invite.used_by !== null) {
-      db.exec("ROLLBACK");
-      res.status(400).json({ error: "This invite code is invalid or has already been used." });
-      return;
+      if (!invite || invite.used_by !== null) {
+        db.exec("ROLLBACK");
+        res.status(400).json({ error: "This invite code is invalid or has already been used." });
+        return;
+      }
     }
 
     const existing = db
@@ -145,9 +144,11 @@ app.post("/api/auth/signup", authLimiter, async (req, res) => {
       .run(email, passwordHash, role, now);
     const userId = Number(inserted.lastInsertRowid);
 
-    db.prepare(
-      "UPDATE invites SET used_by = ?, used_at = ? WHERE code_hash = ?",
-    ).run(userId, now, codeHash);
+    if (codeHash) {
+      db.prepare(
+        "UPDATE invites SET used_by = ?, used_at = ? WHERE code_hash = ?",
+      ).run(userId, now, codeHash);
+    }
 
     const createdUser = db
       .prepare("SELECT quota_bytes FROM users WHERE id = ?")

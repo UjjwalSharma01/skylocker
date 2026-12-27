@@ -166,10 +166,6 @@ export default function Login({
   async function handleCloudSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setError(null);
-    if (isNewUser && !inviteCode.trim()) {
-      showError("Enter your invite code to create a new account.");
-      return;
-    }
     setSubmitting(true);
     try {
       if (isNewUser) {
@@ -446,7 +442,7 @@ export default function Login({
           </h1>
           <p className="text-sm sm:text-base text-[#F2F2F2]/85 max-w-md leading-relaxed">
             {CLOUD_ENABLED
-              ? "Connect your own Telegram straight from this browser, or use an invite-only Cloud account."
+              ? "Connect your own Telegram straight from this browser, or sign in to SkyLocker Cloud."
               : "Connect your own Telegram straight from this browser. No server required."}
           </p>
         </div>
@@ -954,8 +950,8 @@ export default function Login({
                 <h2 className="font-display font-semibold text-xl text-[var(--color-ink)]">
                   {isNewUser ? "Create account" : "Sign in"}
                 </h2>
-                <span className="rounded-full border border-[#CFC6FF]/35 bg-[#CFC6FF]/10 px-2.5 py-1 text-[11px] font-medium text-[#CFC6FF]">
-                  Invite-only
+                <span className="rounded-full border border-[#0A66F5]/35 bg-[#0A66F5]/12 px-2.5 py-1 text-[11px] font-medium text-[#7BAEFF]">
+                  Free Cloud
                 </span>
               </div>
 
@@ -1005,25 +1001,6 @@ export default function Login({
                   </div>
                 </div>
 
-                {isNewUser ? (
-                  <div className="space-y-1.5 sl-slide-in">
-                    <label htmlFor="sl-invite" className="block text-sm font-medium text-[var(--color-ink)]">
-                      Invite code
-                    </label>
-                    <input
-                      id="sl-invite"
-                      name="inviteCode"
-                      type="text"
-                      required
-                      autoComplete="off"
-                      value={inviteCode}
-                      onChange={(e) => setInviteCode(e.target.value)}
-                      placeholder="Paste your one-time invite code"
-                      className="w-full rounded-[14px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] px-4 py-3 text-sm font-mono text-[var(--color-ink)] placeholder:text-[var(--color-muted)]/70 focus:border-[#0A66F5] focus:outline-none transition-colors"
-                    />
-                  </div>
-                ) : null}
-
                 {error ? (
                   <div
                     key={errorKey}
@@ -1059,7 +1036,7 @@ export default function Login({
                 >
                   {isNewUser
                     ? "Already have an account? Sign in"
-                    : "New here? Have an invite code"}
+                    : "New here? Create an account"}
                 </button>
               </form>
             </section>

@@ -59,7 +59,7 @@ export async function fetchCurrentUser(): Promise<UserProfile | null> {
 export async function signUpWithInvite(input: {
   email: string;
   password: string;
-  inviteCode: string;
+  inviteCode?: string;
 }): Promise<UserProfile> {
   const data = await requestJson<{ user: UserProfile }>("/api/auth/signup", {
     method: "POST",
