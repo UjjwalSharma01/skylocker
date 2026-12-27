@@ -549,17 +549,17 @@ export function SettingsSheet({
             <p className="text-xs text-[var(--color-muted)]">{storageDetail}</p>
           </div>
 
-          {/* Advanced settings (collapsed by default) */}
+          {/* Advanced settings (subtle & collapsed by default) */}
           {cloudEncryptUpload || cloudEncryptedFolders ? (
-            <div className="rounded-[16px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] overflow-hidden">
+            <div className="pt-2 border-t border-[var(--color-border-subtle)]/60">
               <button
                 type="button"
                 aria-expanded={showAdvanced}
                 onClick={() => setShowAdvanced((v) => !v)}
-                className="w-full px-4 py-3 flex items-center justify-between gap-2 text-left text-xs font-medium text-[var(--color-ink)] hover:bg-[#1E1E1E] transition-colors cursor-pointer"
+                className="w-full py-1.5 flex items-center justify-between gap-2 text-left text-[11px] font-medium text-[#7A7A7A] hover:text-[#B5B5B5] transition-colors cursor-pointer"
               >
-                <span className="inline-flex items-center gap-2">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className="h-4 w-4 text-[#6BA5FF]" aria-hidden="true">
+                <span className="inline-flex items-center gap-1.5">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className="h-3.5 w-3.5 opacity-75" aria-hidden="true">
                     <circle cx="12" cy="12" r="3" />
                     <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" strokeLinecap="round" strokeLinejoin="round" />
                   </svg>
@@ -570,7 +570,7 @@ export function SettingsSheet({
                   fill="none"
                   stroke="currentColor"
                   strokeWidth="2"
-                  className={`h-3.5 w-3.5 text-[var(--color-muted)] transition-transform ${showAdvanced ? "rotate-180" : ""}`}
+                  className={`h-3 w-3 opacity-70 transition-transform ${showAdvanced ? "rotate-180" : ""}`}
                   aria-hidden="true"
                 >
                   <path d="m6 9 6 6 6-6" strokeLinecap="round" strokeLinejoin="round" />
@@ -578,7 +578,7 @@ export function SettingsSheet({
               </button>
 
               {showAdvanced ? (
-                <div className="border-t border-[var(--color-border-subtle)] px-4 py-3.5 space-y-4">
+                <div className="mt-2 rounded-[12px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-3.5 py-3 space-y-3.5">
                   {cloudEncryptUpload ? (
                     <div className="flex items-start justify-between gap-3">
                       <div className="space-y-0.5 min-w-0">
