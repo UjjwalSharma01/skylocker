@@ -155,6 +155,7 @@ export default function Drive({ user, onLogout, onOpenAdmin, loggingOut }: Drive
   const [createdShare, setCreatedShare] = useState<CreatedShare | null>(null);
   const [fileShares, setFileShares] = useState<ShareSummary[]>([]);
   const [shareBusy, setShareBusy] = useState(false);
+  const [failedThumbIds, setFailedThumbIds] = useState<Record<number, true>>({});
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -983,28 +984,28 @@ export default function Drive({ user, onLogout, onOpenAdmin, loggingOut }: Drive
               <p className="px-1 text-xs text-[var(--color-muted)] truncate" title={user.email}>
                 {user.email}
               </p>
+              {user.role === "owner" && onOpenAdmin ? (
+                <button
+                  type="button"
+                  onClick={onOpenAdmin}
+                  className="w-full rounded-[10px] border border-[#0A66F5]/35 bg-[#0A66F5]/10 px-3 py-1.5 text-xs font-medium text-[#CFC6FF] hover:bg-[#0A66F5]/20 transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  Admin panel
+                </button>
+              ) : null}
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => setShowSettings(true)}
-                  className="flex-1 rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-3 py-1.5 text-xs font-medium text-[var(--color-ink)] hover:bg-[#222222] transition-colors cursor-pointer"
+                  className="flex-1 rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-3 py-1.5 text-xs font-medium text-[var(--color-ink)] hover:bg-[#222222] transition-colors whitespace-nowrap cursor-pointer"
                 >
                   Settings
                 </button>
-                {user.role === "owner" && onOpenAdmin ? (
-                  <button
-                    type="button"
-                    onClick={onOpenAdmin}
-                    className="flex-1 rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-3 py-1.5 text-xs font-medium text-[var(--color-ink)] hover:bg-[#222222] transition-colors cursor-pointer"
-                  >
-                    Admin
-                  </button>
-                ) : null}
                 <button
                   type="button"
                   onClick={() => void onLogout()}
                   disabled={loggingOut}
-                  className="flex-1 rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-3 py-1.5 text-xs font-medium text-[var(--color-muted)] hover:text-[var(--color-ink)] hover:bg-[#222222] disabled:opacity-50 transition-colors cursor-pointer"
+                  className="flex-1 rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-3 py-1.5 text-xs font-medium text-[var(--color-muted)] hover:text-[var(--color-ink)] hover:bg-[#222222] disabled:opacity-50 transition-colors whitespace-nowrap cursor-pointer"
                 >
                   Log out
                 </button>
@@ -1540,7 +1541,7 @@ export default function Drive({ user, onLogout, onOpenAdmin, loggingOut }: Drive
                         : "border-[var(--color-border-subtle)]"
                     }`}
                   >
-                    {previewKind === "image" ? (
+                    {previewKind === "image" && !failedThumbIds[file.id] ? (
                       <button
                         type="button"
                         onClick={() => setPreviewFile(file)}
@@ -1550,11 +1551,15 @@ export default function Drive({ user, onLogout, onOpenAdmin, loggingOut }: Drive
                           src={`/api/files/${file.id}/preview`}
                           alt={file.name}
                           loading="lazy"
+                          decoding="async"
+                          onError={() =>
+                            setFailedThumbIds((prev) => ({ ...prev, [file.id]: true }))
+                          }
                           className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
                         />
                       </button>
                     ) : (
-                      <div className="h-28 bg-[#0B0B0B]/60 flex items-center justify-center">
+                      <div className="h-40 bg-[#0B0B0B]/60 flex items-center justify-center">
                         <FileIcon name={file.name} mimeType={file.mimeType} size="lg" />
                       </div>
                     )}
@@ -1916,16 +1921,24 @@ export default function Drive({ user, onLogout, onOpenAdmin, loggingOut }: Drive
 
       {modal ? <PromptModal state={modal} onClose={() => setModal(null)} /> : null}
 
-      {previewFile ? (
-        <PreviewModal
-          file={previewFile}
-          onClose={() => setPreviewFile(null)}
-          onDownload={(f) => {
-            setPreviewFile(null);
-            void handleDownloadFile(f);
-          }}
-        />
-      ) : null}
+      {previewFile ? (() => {
+        const previewable = visibleFiles.filter((f) => Boolean(getPreviewKind(f)));
+        const idx = previewable.findIndex((f) => f.id === previewFile.id);
+        const prevItem = idx > 0 ? previewable[idx - 1] : null;
+        const nextItem = idx >= 0 && idx < previewable.length - 1 ? previewable[idx + 1] : null;
+        return (
+          <PreviewModal
+            file={previewFile}
+            onClose={() => setPreviewFile(null)}
+            onDownload={(f) => {
+              setPreviewFile(null);
+              void handleDownloadFile(f);
+            }}
+            onPrev={prevItem ? () => setPreviewFile(prevItem) : undefined}
+            onNext={nextItem ? () => setPreviewFile(nextItem) : undefined}
+          />
+        );
+      })() : null}
     </div>
   );
 }

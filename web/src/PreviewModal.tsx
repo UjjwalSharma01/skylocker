@@ -5,6 +5,8 @@ interface PreviewModalProps {
   file: FileItem;
   onClose: () => void;
   onDownload: (file: FileItem) => void;
+  onPrev?: () => void;
+  onNext?: () => void;
 }
 
 export function getPreviewKind(
@@ -49,7 +51,13 @@ function srtToVtt(srt: string): string {
   return `WEBVTT\n\n${converted}`;
 }
 
-export default function PreviewModal({ file, onClose, onDownload }: PreviewModalProps) {
+export default function PreviewModal({
+  file,
+  onClose,
+  onDownload,
+  onPrev,
+  onNext,
+}: PreviewModalProps) {
   const kind = getPreviewKind(file);
   const previewUrl = `/api/files/${file.id}/preview`;
 
@@ -61,12 +69,16 @@ export default function PreviewModal({ file, onClose, onDownload }: PreviewModal
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
+      else if (e.key === "ArrowLeft" && onPrev) onPrev();
+      else if (e.key === "ArrowRight" && onNext) onNext();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [onClose, onPrev, onNext]);
 
   useEffect(() => {
+    setTextContent(null);
+    setTextError(null);
     if (kind !== "text") return;
     let active = true;
     fetch(previewUrl, { credentials: "same-origin" })
@@ -107,42 +119,64 @@ export default function PreviewModal({ file, onClose, onDownload }: PreviewModal
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-[#0B0B0B]/85 backdrop-blur-xs flex items-center justify-center p-4"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
       aria-label={`Preview ${file.name}`}
     >
       <div
-        className="w-full max-w-4xl max-h-[90vh] rounded-2xl bg-white shadow-2xl overflow-hidden flex flex-col"
+        className="w-full max-w-4xl max-h-[90vh] rounded-[24px] border border-[var(--color-border-subtle)] bg-[#161616] shadow-2xl overflow-hidden flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between gap-3">
-          <h2 className="text-sm font-semibold text-slate-950 truncate">{file.name}</h2>
+        <div className="px-5 py-3.5 border-b border-[var(--color-border-subtle)] flex items-center justify-between gap-3">
+          <h2 className="text-sm font-semibold text-[#F2F2F2] truncate">{file.name}</h2>
           <div className="flex items-center gap-2 shrink-0">
+            {onPrev || onNext ? (
+              <div className="flex items-center gap-1 mr-1">
+                <button
+                  type="button"
+                  onClick={onPrev}
+                  disabled={!onPrev}
+                  aria-label="Previous file"
+                  className="rounded-[10px] border border-[var(--color-border-subtle)] bg-[#0B0B0B] px-2.5 py-1.5 text-xs font-medium text-[#F2F2F2] hover:bg-[#242424] disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  &larr;
+                </button>
+                <button
+                  type="button"
+                  onClick={onNext}
+                  disabled={!onNext}
+                  aria-label="Next file"
+                  className="rounded-[10px] border border-[var(--color-border-subtle)] bg-[#0B0B0B] px-2.5 py-1.5 text-xs font-medium text-[#F2F2F2] hover:bg-[#242424] disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  &rarr;
+                </button>
+              </div>
+            ) : null}
             <button
               type="button"
               onClick={() => onDownload(file)}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-1 text-xs font-medium text-slate-800 hover:bg-slate-100 cursor-pointer"
+              className="rounded-[10px] border border-[var(--color-border-subtle)] bg-[#0B0B0B] px-3 py-1.5 text-xs font-medium text-[#F2F2F2] hover:bg-[#242424] cursor-pointer"
             >
               Download
             </button>
             <button
               type="button"
               onClick={onClose}
-              className="rounded-lg bg-slate-900 px-3 py-1 text-xs font-semibold text-white hover:bg-slate-800 cursor-pointer"
+              className="rounded-[10px] bg-[#F2F2F2] px-3 py-1.5 text-xs font-medium text-[#0B0B0B] hover:bg-[#CFC6FF] cursor-pointer"
             >
               Close
             </button>
           </div>
         </div>
 
-        <div className="flex-1 overflow-auto bg-slate-950 flex flex-col items-center justify-center p-4 min-h-[260px]">
+        <div className="flex-1 overflow-auto bg-[#0B0B0B] flex flex-col items-center justify-center p-4 min-h-[260px]">
           {kind === "image" ? (
             <img
               src={previewUrl}
               alt={file.name}
-              className="max-w-full max-h-[72vh] object-contain rounded"
+              className="max-w-full max-h-[72vh] object-contain rounded-[12px]"
             />
           ) : kind === "video" ? (
             <div className="w-full space-y-3 flex flex-col items-center">
@@ -150,7 +184,7 @@ export default function PreviewModal({ file, onClose, onDownload }: PreviewModal
                 src={previewUrl}
                 controls
                 playsInline
-                className="w-full max-h-[68vh] rounded bg-black"
+                className="w-full max-h-[68vh] rounded-[12px] bg-black"
               >
                 {subtitleUrl ? (
                   <track
@@ -162,7 +196,7 @@ export default function PreviewModal({ file, onClose, onDownload }: PreviewModal
                   />
                 ) : null}
               </video>
-              <label className="text-xs text-slate-300 cursor-pointer hover:text-white underline">
+              <label className="text-xs text-[#9A9A9A] cursor-pointer hover:text-[#F2F2F2] underline">
                 {subtitleName ? `Subtitles: ${subtitleName} (change)` : "Load local .srt / .vtt subtitles"}
                 <input
                   type="file"
@@ -180,14 +214,14 @@ export default function PreviewModal({ file, onClose, onDownload }: PreviewModal
             <iframe
               src={previewUrl}
               title={file.name}
-              className="w-full h-[72vh] bg-white rounded"
+              className="w-full h-[72vh] bg-white rounded-[12px]"
             />
           ) : kind === "text" ? (
-            <div className="w-full h-[70vh] overflow-auto rounded bg-white p-4 text-xs font-mono text-slate-900 whitespace-pre-wrap">
+            <div className="w-full h-[70vh] overflow-auto rounded-[12px] bg-[#161616] border border-[#2A2A2A] p-4 text-xs font-mono text-[#F2F2F2] whitespace-pre-wrap">
               {textError ? textError : textContent === null ? "Loading text..." : textContent}
             </div>
           ) : (
-            <p className="text-sm text-slate-300">
+            <p className="text-sm text-[#9A9A9A]">
               Preview is not available for this file type. Use Download to open it.
             </p>
           )}

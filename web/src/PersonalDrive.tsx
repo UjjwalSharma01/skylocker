@@ -20,6 +20,7 @@ import { DriveMenu, type DriveMenuItem } from "./ui/DriveMenu.tsx";
 import { RollText } from "./ui/RollText.tsx";
 import { SettingsSheet } from "./ui/SettingsSheet.tsx";
 import { GitHubLink, GitHubSidebarLink } from "./ui/GitHubLink.tsx";
+import { blobToThumbnailDataUrl } from "./ui/thumbnail.ts";
 
 interface PersonalDriveProps {
   onLoggedOut: () => void;
@@ -112,6 +113,9 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
   const [isDragging, setIsDragging] = useState(false);
   const [draggedFileId, setDraggedFileId] = useState<number | null>(null);
   const [dropTargetKey, setDropTargetKey] = useState<string | null>(null);
+  const [thumbs, setThumbs] = useState<Record<number, string>>({});
+  const thumbAttemptedRef = useRef<Set<number>>(new Set());
+  const thumbPassKeyRef = useRef<string>("");
   const [vaultPassphrase, setVaultPassphrase] = useState<string>(() => {
     try {
       return sessionStorage.getItem(VAULT_PASS_SESSION_KEY) ?? "";
@@ -271,16 +275,7 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
     });
   }, []);
 
-  useEffect(() => {
-    if (!preview) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") closePreview();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [preview, closePreview]);
-
-  async function openPreview(item: SavedFileItem) {
+  const openPreview = useCallback(async (item: SavedFileItem) => {
     const initialKind = item.encrypted ? "image" : getPersonalPreviewKind(item.name);
     if (!initialKind) return;
     if (item.encrypted && !vaultPassphrase) {
@@ -288,13 +283,16 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
       setError("Enter your Vault passphrase in Settings to open this encrypted file.");
       return;
     }
-    setPreview({
-      item,
-      kind: initialKind,
-      url: null,
-      text: null,
-      loading: true,
-      error: null,
+    setPreview((prev) => {
+      if (prev?.url) URL.revokeObjectURL(prev.url);
+      return {
+        item,
+        kind: initialKind,
+        url: null,
+        text: null,
+        loading: true,
+        error: null,
+      };
     });
     try {
       const mod = await import("./telegram/files.ts");
@@ -323,7 +321,7 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
     } finally {
       setFloodWaitSec(0);
     }
-  }
+  }, [vaultPassphrase]);
 
   const visibleFiles = useMemo(() => {
     const inFolder =
@@ -341,6 +339,96 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
     else sorted.sort((a, b) => b.date - a.date);
     return sorted;
   }, [files, fileFolderMap, selectedFolder, searchQuery, sortMode]);
+
+  const previewableItems = useMemo(
+    () =>
+      visibleFiles.filter((f) =>
+        f.encrypted ? Boolean(vaultPassphrase) : Boolean(getPersonalPreviewKind(f.name)),
+      ),
+    [visibleFiles, vaultPassphrase],
+  );
+  const currentPreviewIdx = preview
+    ? previewableItems.findIndex((f) => f.id === preview.item.id)
+    : -1;
+  const prevPreviewItem = currentPreviewIdx > 0 ? previewableItems[currentPreviewIdx - 1] : null;
+  const nextPreviewItem =
+    currentPreviewIdx >= 0 && currentPreviewIdx < previewableItems.length - 1
+      ? previewableItems[currentPreviewIdx + 1]
+      : null;
+
+  useEffect(() => {
+    if (!preview) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") closePreview();
+      else if (e.key === "ArrowLeft" && prevPreviewItem) void openPreview(prevPreviewItem);
+      else if (e.key === "ArrowRight" && nextPreviewItem) void openPreview(nextPreviewItem);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [preview, closePreview, openPreview, prevPreviewItem, nextPreviewItem]);
+
+  // Clear cached encrypted thumbnails when Vault passphrase changes.
+  useEffect(() => {
+    const passKey = activePassphrase ?? "";
+    if (thumbPassKeyRef.current !== passKey) {
+      thumbPassKeyRef.current = passKey;
+      for (const f of files) {
+        if (f.encrypted) {
+          thumbAttemptedRef.current.delete(f.id);
+        }
+      }
+      setThumbs((prev) => {
+        const next: Record<number, string> = {};
+        for (const f of files) {
+          if (!f.encrypted && prev[f.id]) next[f.id] = prev[f.id];
+        }
+        return next;
+      });
+    }
+  }, [activePassphrase, files]);
+
+  // Lazy sequential thumbnail loader for Grid view (1 Telegram fetch at a time, <= 10 MB images).
+  useEffect(() => {
+    if (viewMode !== "grid") return;
+    const MAX_THUMB_SOURCE_BYTES = 10 * 1024 * 1024;
+    const queue = visibleFiles.filter((f) => {
+      if (f.size > MAX_THUMB_SOURCE_BYTES) return false;
+      if (thumbAttemptedRef.current.has(f.id) || thumbs[f.id]) return false;
+      if (f.encrypted) return Boolean(activePassphrase);
+      return getPersonalPreviewKind(f.name) === "image";
+    });
+    if (queue.length === 0) return;
+
+    const controller = new AbortController();
+    let cancelled = false;
+
+    async function runQueue() {
+      const mod = await import("./telegram/files.ts");
+      for (const item of queue) {
+        if (cancelled || controller.signal.aborted) break;
+        thumbAttemptedRef.current.add(item.id);
+        try {
+          const { blob, mime } = await mod.fetchSavedFileBlob(item, {
+            signal: controller.signal,
+            passphrase: item.encrypted ? activePassphrase : undefined,
+          });
+          if (!mime.startsWith("image/")) continue;
+          const dataUrl = await blobToThumbnailDataUrl(blob, 360);
+          if (!cancelled) {
+            setThumbs((prev) => ({ ...prev, [item.id]: dataUrl }));
+          }
+        } catch {
+          // Keep clean FileIcon fallback on error/cancel/wrong passphrase.
+        }
+      }
+    }
+
+    void runQueue();
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [viewMode, visibleFiles, activePassphrase]);
 
   const totalBytes = useMemo(() => files.reduce((sum, f) => sum + f.size, 0), [files]);
 
@@ -1457,7 +1545,7 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
                     draggable
                     onDragStart={(e) => startFileDrag(e, item)}
                     onDragEnd={endFileDrag}
-                    className={`rounded-[20px] border bg-[var(--color-panel)] overflow-hidden flex flex-col justify-between transition-all duration-200 hover:-translate-y-0.5 cursor-grab active:cursor-grabbing ${
+                    className={`group rounded-[20px] border bg-[var(--color-panel)] overflow-hidden flex flex-col justify-between transition-all duration-200 hover:-translate-y-0.5 cursor-grab active:cursor-grabbing ${
                       draggedFileId === item.id ? "opacity-50 scale-[0.98]" : ""
                     } ${
                       isSelected
@@ -1465,9 +1553,25 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
                         : "border-[var(--color-border-subtle)]"
                     }`}
                   >
-                    <div className="h-28 bg-[#0B0B0B]/60 flex items-center justify-center">
-                      <FileIcon name={item.name} size="lg" />
-                    </div>
+                    {thumbs[item.id] ? (
+                      <button
+                        type="button"
+                        onClick={() => void openPreview(item)}
+                        className="block w-full h-40 bg-[#0B0B0B] overflow-hidden cursor-pointer"
+                      >
+                        <img
+                          src={thumbs[item.id]}
+                          alt={item.name}
+                          loading="lazy"
+                          decoding="async"
+                          className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+                        />
+                      </button>
+                    ) : (
+                      <div className="h-40 bg-[#0B0B0B]/60 flex items-center justify-center">
+                        <FileIcon name={item.name} size="lg" />
+                      </div>
+                    )}
                     <div className="p-4 space-y-3">
                       <div className="flex items-start gap-2.5 min-w-0">
                         <input
@@ -1786,6 +1890,28 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
                 {preview.item.name}
               </h2>
               <div className="flex items-center gap-2 shrink-0">
+                {prevPreviewItem || nextPreviewItem ? (
+                  <div className="flex items-center gap-1 mr-1">
+                    <button
+                      type="button"
+                      disabled={!prevPreviewItem}
+                      onClick={() => prevPreviewItem && void openPreview(prevPreviewItem)}
+                      aria-label="Previous file"
+                      className="rounded-[10px] border border-[var(--color-border-subtle)] bg-[#0B0B0B] px-2.5 py-1.5 text-xs font-medium text-[#F2F2F2] hover:bg-[#242424] disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+                    >
+                      &larr;
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!nextPreviewItem}
+                      onClick={() => nextPreviewItem && void openPreview(nextPreviewItem)}
+                      aria-label="Next file"
+                      className="rounded-[10px] border border-[var(--color-border-subtle)] bg-[#0B0B0B] px-2.5 py-1.5 text-xs font-medium text-[#F2F2F2] hover:bg-[#242424] disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+                    >
+                      &rarr;
+                    </button>
+                  </div>
+                ) : null}
                 <button
                   type="button"
                   onClick={() => {

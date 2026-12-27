@@ -31,6 +31,7 @@ async function main() {
     backupChannelId: "-1002",
     sessionSecret: "test-session-secret-for-security-suite",
     dbBackupKey: "test-backup-key",
+    ownerEmail: null,
     port: 0,
     dataDir: tmp,
     tmpDir: path.join(tmp, "tmp"),

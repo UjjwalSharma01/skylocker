@@ -120,11 +120,17 @@ app.post("/api/auth/signup", authLimiter, async (req, res) => {
       return;
     }
 
-    // The very first user created becomes the owner; everyone else is a normal user.
-    const countRow = db
-      .prepare("SELECT COUNT(*) as count FROM users")
-      .get() as { count: number };
-    const role: "owner" | "user" = countRow.count === 0 ? "owner" : "user";
+    // If OWNER_EMAIL is set in .env, ONLY that email gets the owner role (even if someone else signs up first).
+    // Otherwise, fall back to the first account created becoming the owner.
+    let role: "owner" | "user";
+    if (config.ownerEmail) {
+      role = email === config.ownerEmail ? "owner" : "user";
+    } else {
+      const countRow = db
+        .prepare("SELECT COUNT(*) as count FROM users")
+        .get() as { count: number };
+      role = countRow.count === 0 ? "owner" : "user";
+    }
     const now = Date.now();
 
     const inserted = db

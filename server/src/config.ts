@@ -24,6 +24,7 @@ export interface AppConfig {
   backupChannelId: string;
   sessionSecret: string;
   dbBackupKey: string;
+  ownerEmail: string | null;
   port: number;
   dataDir: string;
   tmpDir: string;
@@ -73,6 +74,7 @@ export function loadConfig(): AppConfig {
     backupChannelId,
     sessionSecret: process.env.SESSION_SECRET!.trim(),
     dbBackupKey: process.env.DB_BACKUP_KEY!.trim(),
+    ownerEmail: process.env.OWNER_EMAIL?.trim().toLowerCase() || null,
     port,
     dataDir: path.resolve(rootDir, "data"),
     tmpDir: path.resolve(rootDir, "tmp"),
