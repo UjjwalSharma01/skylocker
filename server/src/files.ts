@@ -11,6 +11,7 @@ import { getSharedBotClient, withFloodWaitOnce } from "./telegram/client.js";
 import { parseSingleRange, streamTelegramFile } from "./streamDownload.js";
 import { deleteFileSafely } from "./deleteFile.js";
 import { encryptFileChunked, getFileEncryptionMasterKey } from "./cryptoFile.js";
+import { claimTempSpace, releaseTempSpace } from "./diskSpace.js";
 
 const MAX_FILE_SIZE = 2 * 1024 * 1024 * 1024; // 2 GB in v1
 const CHUNK_SIZE = 4 * 1024 * 1024; // 4 MiB per HTTP chunk
@@ -172,6 +173,7 @@ export async function cleanupExpiredUploads(
   for (const row of interrupted) {
     if (activeJobs.has(row.id)) continue;
     await fsp.rm(row.temp_path, { force: true }).catch(() => {});
+    releaseTempSpace(row.id);
     db.prepare(
       "UPDATE uploads SET stage = 'failed', error_message = 'Server restarted before upload finished.' WHERE id = ?",
     ).run(row.id);
@@ -196,6 +198,7 @@ export async function cleanupExpiredUploads(
   for (const row of expired) {
     if (activeJobs.has(row.id)) continue;
     await fsp.rm(row.temp_path, { force: true }).catch(() => {});
+    releaseTempSpace(row.id);
     db.prepare("DELETE FROM uploads WHERE id = ?").run(row.id);
     if (row.stage === "uploading") {
       db.prepare("DELETE FROM files WHERE id = ? AND status = 'uploading'").run(row.file_id);
@@ -353,6 +356,7 @@ async function runTelegramSaveJob(
     console.error("[uploads] background save error:", message);
   } finally {
     activeJobs.delete(row.id);
+    releaseTempSpace(row.id);
     await fsp.rm(row.temp_path, { force: true }).catch(() => {});
     await fsp.rm(encryptedTempPath, { force: true }).catch(() => {});
   }
@@ -788,6 +792,23 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
     const tempPath = path.join(tmpUploadsDir, `${uploadId}.part`);
     const now = Date.now();
 
+    // Reserve temp space before touching disk so parallel uploads can't exhaust the VPS.
+    const denied = await claimTempSpace(uploadId, user.id, size, tmpUploadsDir, {
+      filePath: tempPath,
+    });
+    if (denied === "user") {
+      res.status(429).json({
+        error: "Your unfinished uploads are using too much temporary space. Finish or cancel one first.",
+      });
+      return;
+    }
+    if (denied === "server") {
+      res.status(507).json({
+        error: "The server is low on temporary disk space right now. Please try again shortly.",
+      });
+      return;
+    }
+
     try {
       await fsp.writeFile(tempPath, Buffer.alloc(0));
 
@@ -795,6 +816,7 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
       const stats = getUserStorageStats(db, user.id, user.quota_bytes);
       if (size > stats.remainingBytes) {
         db.exec("ROLLBACK");
+        releaseTempSpace(uploadId);
         await fsp.rm(tempPath, { force: true }).catch(() => {});
         res.status(413).json({
           error: "Not enough storage quota left for this file.",
@@ -831,6 +853,7 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
       } catch {
         // ignore
       }
+      releaseTempSpace(uploadId);
       await fsp.rm(tempPath, { force: true }).catch(() => {});
       console.error("[uploads] init error:", err instanceof Error ? err.message : err);
       res.status(500).json({ error: "Could not start upload." });
@@ -1115,6 +1138,7 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
     }
 
     await fsp.rm(row.temp_path, { force: true }).catch(() => {});
+    releaseTempSpace(row.id);
     db.prepare("DELETE FROM uploads WHERE id = ?").run(row.id);
     db.prepare("DELETE FROM files WHERE id = ? AND status IN ('uploading', 'failed')").run(
       row.file_id,
