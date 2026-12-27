@@ -130,6 +130,7 @@ export interface FolderItem {
   name: string;
   createdAt: number;
   fileCount: number;
+  pinned?: boolean;
 }
 
 export async function fetchFolders(): Promise<FolderItem[]> {
@@ -151,6 +152,13 @@ export async function renameFolder(id: number, name: string): Promise<void> {
   await requestJson<{ ok: boolean }>(`/api/folders/${id}`, {
     method: "PATCH",
     body: JSON.stringify({ name }),
+  });
+}
+
+export async function setFolderPinned(id: number, pinned: boolean): Promise<void> {
+  await requestJson<{ ok: boolean }>(`/api/folders/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify({ pinned }),
   });
 }
 

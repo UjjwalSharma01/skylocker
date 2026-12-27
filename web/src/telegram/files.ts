@@ -45,6 +45,8 @@ export interface FolderEntry {
   /** Encrypted folder name ("SLF1:...") when Vault was ON. Never overwritten with plaintext. */
   encName?: string;
   createdAt: number;
+  /** True when pinned to the main interface folder strip. */
+  pinned?: boolean;
 }
 
 export interface FolderManifest {
@@ -69,6 +71,7 @@ export interface FolderView {
   createdAt: number;
   encrypted: boolean;
   locked: boolean;
+  pinned: boolean;
 }
 
 export interface DriveSnapshot {
@@ -757,6 +760,7 @@ export async function resolveFolderViews(
             createdAt: entry.createdAt,
             encrypted: true,
             locked: false,
+            pinned: Boolean(entry.pinned),
           });
           continue;
         } catch {
@@ -771,6 +775,7 @@ export async function resolveFolderViews(
         createdAt: entry.createdAt,
         encrypted: true,
         locked: true,
+        pinned: Boolean(entry.pinned),
       });
     } else {
       folders.push({
@@ -780,6 +785,7 @@ export async function resolveFolderViews(
         createdAt: entry.createdAt,
         encrypted: false,
         locked: false,
+        pinned: Boolean(entry.pinned),
       });
     }
   }
@@ -1055,11 +1061,28 @@ export async function renameFolderInManifest(
   const nextFolders = manifest.folders.map((f) => {
     if (f.id !== folderId) return f;
     if (encNext) {
-      return { id: f.id, encName: encNext, createdAt: f.createdAt };
+      return { id: f.id, encName: encNext, createdAt: f.createdAt, pinned: f.pinned };
     }
-    return { id: f.id, name: clean, createdAt: f.createdAt };
+    return { id: f.id, name: clean, createdAt: f.createdAt, pinned: f.pinned };
   });
 
+  const next: FolderManifest = {
+    ...manifest,
+    folders: nextFolders,
+  };
+  return saveManifestToTelegram(next, ref, options?.onFloodWait);
+}
+
+export async function setFolderPinnedInManifest(
+  manifest: FolderManifest,
+  ref: ManifestRef,
+  folderId: string,
+  pinned: boolean,
+  options?: { onFloodWait?: (sec: number) => void },
+): Promise<{ manifest: FolderManifest; ref: ManifestRef }> {
+  const nextFolders = manifest.folders.map((f) =>
+    f.id === folderId ? { ...f, pinned } : f,
+  );
   const next: FolderManifest = {
     ...manifest,
     folders: nextFolders,

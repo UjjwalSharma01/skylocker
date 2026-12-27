@@ -696,7 +696,7 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
 
     const folders = db
       .prepare(
-        `SELECT f.id, f.name, f.created_at AS createdAt,
+        `SELECT f.id, f.name, f.created_at AS createdAt, f.pinned AS pinned,
                 (SELECT COUNT(DISTINCT fl.id)
                  FROM files fl
                  JOIN parts p ON p.file_id = fl.id
@@ -705,8 +705,19 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
          WHERE f.user_id = ?
          ORDER BY LOWER(f.name) ASC`,
       )
-      .all(user.id);
-    res.json({ folders });
+      .all(user.id) as Array<{
+      id: number;
+      name: string;
+      createdAt: number;
+      pinned: number;
+      fileCount: number;
+    }>;
+    res.json({
+      folders: folders.map((f) => ({
+        ...f,
+        pinned: Boolean(f.pinned),
+      })),
+    });
   });
 
   router.post("/folders", auth, (req, res) => {
@@ -735,6 +746,7 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
         name,
         createdAt: now,
         fileCount: 0,
+        pinned: false,
       },
     });
   });
@@ -742,38 +754,49 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
   router.patch("/folders/:id", auth, (req, res) => {
     const user = req.user!;
     const folderId = Number(req.params.id);
-    const name = typeof req.body?.name === "string" ? sanitizeFolderName(req.body.name) : "";
+    const hasName = typeof req.body?.name === "string";
+    const hasPinned = typeof req.body?.pinned === "boolean";
+    const name = hasName ? sanitizeFolderName(req.body.name) : "";
     if (!Number.isInteger(folderId) || folderId <= 0) {
       res.status(400).json({ error: "Invalid folder ID." });
       return;
     }
-    if (!name) {
+    if (!hasName && !hasPinned) {
+      res.status(400).json({ error: "Nothing to update." });
+      return;
+    }
+    if (hasName && !name) {
       res.status(400).json({ error: "Please enter a folder name." });
       return;
     }
 
     const folder = db
-      .prepare("SELECT id FROM folders WHERE id = ? AND user_id = ?")
-      .get(folderId, user.id) as { id: number } | undefined;
+      .prepare("SELECT id, name, pinned FROM folders WHERE id = ? AND user_id = ?")
+      .get(folderId, user.id) as { id: number; name: string; pinned: number } | undefined;
     if (!folder) {
       res.status(404).json({ error: "Folder not found." });
       return;
     }
 
-    const duplicate = db
-      .prepare("SELECT id FROM folders WHERE user_id = ? AND LOWER(name) = LOWER(?) AND id != ?")
-      .get(user.id, name, folderId) as { id: number } | undefined;
-    if (duplicate) {
-      res.status(409).json({ error: "You already have a folder with that name." });
-      return;
+    if (hasName) {
+      const duplicate = db
+        .prepare("SELECT id FROM folders WHERE user_id = ? AND LOWER(name) = LOWER(?) AND id != ?")
+        .get(user.id, name, folderId) as { id: number } | undefined;
+      if (duplicate) {
+        res.status(409).json({ error: "You already have a folder with that name." });
+        return;
+      }
     }
 
-    db.prepare("UPDATE folders SET name = ? WHERE id = ? AND user_id = ?").run(
-      name,
+    const nextName = hasName ? name : folder.name;
+    const nextPinned = hasPinned ? (req.body.pinned ? 1 : 0) : folder.pinned;
+    db.prepare("UPDATE folders SET name = ?, pinned = ? WHERE id = ? AND user_id = ?").run(
+      nextName,
+      nextPinned,
       folderId,
       user.id,
     );
-    res.json({ ok: true, id: folderId, name });
+    res.json({ ok: true, id: folderId, name: nextName, pinned: Boolean(nextPinned) });
   });
 
   router.delete("/folders/:id", auth, (req, res) => {

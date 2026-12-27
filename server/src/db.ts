@@ -207,5 +207,14 @@ export function openDatabase(dataDir: string): DatabaseSync {
     db.exec("ALTER TABLE users ADD COLUMN default_folders_seeded INTEGER NOT NULL DEFAULT 0");
   }
 
+  const folderCols = new Set(
+    (
+      db.prepare("PRAGMA table_info(folders)").all() as Array<{ name: string }>
+    ).map((col) => col.name),
+  );
+  if (!folderCols.has("pinned")) {
+    db.exec("ALTER TABLE folders ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0");
+  }
+
   return db;
 }

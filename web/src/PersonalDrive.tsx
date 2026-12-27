@@ -28,6 +28,7 @@ import { SmartVideoPlayer } from "./ui/SmartVideoPlayer.tsx";
 import { captureCanvasThumb, getCachedThumb, setCachedThumb } from "./ui/thumbCache.ts";
 import { DEFAULT_FOLDER_NAMES, matchAutoFolderName } from "./ui/autoFolders.ts";
 import { CLOUD_ENABLED } from "./config.ts";
+import { ContextMenu, type ContextMenuState } from "./ui/ContextMenu.tsx";
 import {
   getSavedAutoLockMinutes,
   saveAutoLockMinutes,
@@ -212,6 +213,7 @@ export default function PersonalDrive({
     }
   }
   const [modal, setModal] = useState<PromptModalState | null>(null);
+  const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
 
   const [preview, setPreview] = useState<{
     item: SavedFileItem;
@@ -1408,6 +1410,60 @@ export default function PersonalDrive({
     }
   }
 
+  async function handleTogglePinFolder(folder: FolderView) {
+    if (manifestCorrupt) {
+      setError("Folder data in SkyLocker Drive could not be read.");
+      return;
+    }
+    const nextPinned = !folder.pinned;
+    setError(null);
+    setNotice(null);
+    setBusy(true);
+    try {
+      const mod = await import("./telegram/files.ts");
+      const saved = await mod.setFolderPinnedInManifest(
+        manifest,
+        manifestRef,
+        folder.id,
+        nextPinned,
+        { onFloodWait: (sec) => setFloodWaitSec(sec) },
+      );
+      setManifest(saved.manifest);
+      setManifestRef(saved.ref);
+      setNotice(
+        nextPinned
+          ? `Pinned "${folder.name}" to main view.`
+          : `Unpinned "${folder.name}" from main view.`,
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not update folder pin.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function buildFolderMenuItems(folder: FolderView): DriveMenuItem[] {
+    return [
+      { label: "Open", onClick: () => setSelectedFolder(folder.id) },
+      {
+        label: folder.pinned ? "Unpin from main" : "Pin to main",
+        onClick: () => void handleTogglePinFolder(folder),
+        disabled: busy,
+      },
+      {
+        label: "Rename",
+        onClick: () => handleRenameFolder(folder),
+        disabled: busy || folder.locked,
+      },
+      {
+        label: "Delete",
+        onClick: () => handleDeleteFolder(folder),
+        danger: true,
+        disabled: busy,
+      },
+    ];
+  }
+
   function buildMenuItems(item: SavedFileItem): DriveMenuItem[] {
     const items: DriveMenuItem[] = [];
     const previewKind = item.encrypted ? "encrypted" : getPersonalPreviewKind(item.name);
@@ -1568,6 +1624,15 @@ export default function PersonalDrive({
                       key={folder.id}
                       type="button"
                       onClick={() => setSelectedFolder(folder.id)}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setContextMenu({
+                          x: e.clientX,
+                          y: e.clientY,
+                          items: buildFolderMenuItems(folder),
+                        });
+                      }}
                       onDragOver={(e) => handleFolderDragOver(e, `sidebar-${folder.id}`)}
                       onDragLeave={() =>
                         setDropTargetKey((k) => (k === `sidebar-${folder.id}` ? null : k))
@@ -1582,6 +1647,11 @@ export default function PersonalDrive({
                       }`}
                     >
                       <span className="inline-flex items-center gap-1.5 min-w-0">
+                        {folder.pinned ? (
+                          <svg viewBox="0 0 24 24" fill="currentColor" className="h-3 w-3 shrink-0 text-[#6BA5FF]" aria-hidden="true">
+                            <path d="M16 3a1 1 0 0 1 .7.3l4 4a1 1 0 0 1-.4 1.65l-3.2.8-3.6 3.6.7 3.7a1 1 0 0 1-1.69.9L9.3 14.7 4.7 19.3a1 1 0 0 1-1.4-1.4l4.6-4.6-3.25-3.21a1 1 0 0 1 .9-1.69l3.7.7 3.6-3.6.8-3.2A1 1 0 0 1 16 3Z" />
+                          </svg>
+                        ) : null}
                         {folder.encrypted ? (
                           <FolderLockIcon
                             className={`h-3 w-3 shrink-0 ${
@@ -1951,12 +2021,12 @@ export default function PersonalDrive({
             </div>
           </section>
 
-          {/* Folder cards inside My files */}
-          {selectedFolder === "all" && !searchQuery.trim() && folders.length > 0 ? (
+          {/* Pinned folder cards inside My files (sidebar handles all folders) */}
+          {selectedFolder === "all" && !searchQuery.trim() && folders.some((f) => f.pinned) ? (
             <section className="space-y-2.5">
               <div className="flex items-center justify-between px-1">
                 <h2 className="text-xs font-medium uppercase tracking-wider text-[var(--color-muted)]">
-                  Folders
+                  Pinned folders
                 </h2>
                 <button
                   type="button"
@@ -1967,13 +2037,22 @@ export default function PersonalDrive({
                 </button>
               </div>
               <div className="grid gap-3 grid-cols-2 sm:grid-cols-3 lg:grid-cols-4">
-                {folders.map((folder) => {
+                {folders.filter((f) => f.pinned).map((folder) => {
                   const isDropTarget = dropTargetKey === `card-${folder.id}`;
                   return (
                     <button
                       key={folder.id}
                       type="button"
                       onClick={() => setSelectedFolder(folder.id)}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setContextMenu({
+                          x: e.clientX,
+                          y: e.clientY,
+                          items: buildFolderMenuItems(folder),
+                        });
+                      }}
                       onDragOver={(e) => handleFolderDragOver(e, `card-${folder.id}`)}
                       onDragLeave={() =>
                         setDropTargetKey((k) => (k === `card-${folder.id}` ? null : k))
@@ -2048,6 +2127,15 @@ export default function PersonalDrive({
                     draggable
                     onDragStart={(e) => startFileDrag(e, item)}
                     onDragEnd={endFileDrag}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setContextMenu({
+                        x: e.clientX,
+                        y: e.clientY,
+                        items: buildMenuItems(item),
+                      });
+                    }}
                     className={`group rounded-[20px] border bg-[var(--color-panel)] overflow-hidden flex flex-col justify-between transition-all duration-200 hover:-translate-y-0.5 cursor-grab active:cursor-grabbing ${
                       draggedFileId === item.id ? "opacity-50 scale-[0.98]" : ""
                     } ${
@@ -2183,6 +2271,15 @@ export default function PersonalDrive({
                           draggable
                           onDragStart={(e) => startFileDrag(e, item)}
                           onDragEnd={endFileDrag}
+                          onContextMenu={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setContextMenu({
+                              x: e.clientX,
+                              y: e.clientY,
+                              items: buildMenuItems(item),
+                            });
+                          }}
                           onClick={(e) => {
                             if (!previewKind) return;
                             const target = e.target as HTMLElement | null;
@@ -2584,6 +2681,7 @@ export default function PersonalDrive({
       ) : null}
 
       {modal ? <PromptModal state={modal} onClose={() => setModal(null)} /> : null}
+      <ContextMenu menu={contextMenu} onClose={() => setContextMenu(null)} />
       {showShortcuts ? <ShortcutsModal onClose={() => setShowShortcuts(false)} /> : null}
     </div>
   );

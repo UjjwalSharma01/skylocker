@@ -29,6 +29,7 @@ import {
   restoreFile,
   revokeFolderShareLink,
   revokeShareLink,
+  setFolderPinned,
   trashFile,
   uploadFileResumable,
   type ActivityItem,
@@ -53,6 +54,7 @@ import { ShortcutsModal } from "./ui/ShortcutsModal.tsx";
 import { QrCode } from "./ui/QrCode.tsx";
 import { ProgressiveImageThumb, VideoPosterThumb } from "./ui/MediaThumb.tsx";
 import { matchAutoFolderName } from "./ui/autoFolders.ts";
+import { ContextMenu, type ContextMenuState } from "./ui/ContextMenu.tsx";
 
 const DRAG_FILE_MIME = "application/x-skylocker-file-id";
 
@@ -161,6 +163,7 @@ export default function Drive({
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [uploadExpiresHours, setUploadExpiresHours] = useState<string>("");
   const [modal, setModal] = useState<PromptModalState | null>(null);
+  const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [draggedFileId, setDraggedFileId] = useState<number | null>(null);
   const [dropTargetKey, setDropTargetKey] = useState<string | null>(null);
 
@@ -1181,6 +1184,41 @@ export default function Drive({
     }
   }
 
+  async function handleTogglePinFolder(folder: FolderItem) {
+    const nextPinned = !folder.pinned;
+    setError(null);
+    setNotice(null);
+    try {
+      await setFolderPinned(folder.id, nextPinned);
+      setFolders((prev) =>
+        prev.map((f) => (f.id === folder.id ? { ...f, pinned: nextPinned } : f)),
+      );
+      setNotice(
+        nextPinned
+          ? `Pinned "${folder.name}" to main view.`
+          : `Unpinned "${folder.name}" from main view.`,
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not update folder pin.");
+    }
+  }
+
+  function buildFolderMenuItems(folder: FolderItem): DriveMenuItem[] {
+    return [
+      { label: "Open", onClick: () => setSelectedFolder(folder.id) },
+      {
+        label: folder.pinned ? "Unpin from main" : "Pin to main",
+        onClick: () => void handleTogglePinFolder(folder),
+      },
+      {
+        label: "Share folder",
+        onClick: () => void openFolderSharePanel(folder),
+      },
+      { label: "Rename", onClick: () => handleRenameFolder(folder) },
+      { label: "Delete", onClick: () => handleDeleteFolder(folder), danger: true },
+    ];
+  }
+
   function buildFileMenuItems(file: FileItem): DriveMenuItem[] {
     if (isTrashView) {
       return [
@@ -1355,6 +1393,15 @@ export default function Drive({
                       key={folder.id}
                       type="button"
                       onClick={() => setSelectedFolder(folder.id)}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setContextMenu({
+                          x: e.clientX,
+                          y: e.clientY,
+                          items: buildFolderMenuItems(folder),
+                        });
+                      }}
                       onDragOver={(e) => handleFolderDragOver(e, `sidebar-${folder.id}`)}
                       onDragLeave={() =>
                         setDropTargetKey((k) => (k === `sidebar-${folder.id}` ? null : k))
@@ -1368,7 +1415,14 @@ export default function Drive({
                             : "text-[var(--color-muted)] hover:bg-[#202020] hover:text-[var(--color-ink)]"
                       }`}
                     >
-                      <span className="truncate">{folder.name}</span>
+                      <span className="inline-flex items-center gap-1.5 min-w-0">
+                        {folder.pinned ? (
+                          <svg viewBox="0 0 24 24" fill="currentColor" className="h-3 w-3 shrink-0 text-[#6BA5FF]" aria-hidden="true">
+                            <path d="M16 3a1 1 0 0 1 .7.3l4 4a1 1 0 0 1-.4 1.65l-3.2.8-3.6 3.6.7 3.7a1 1 0 0 1-1.69.9L9.3 14.7 4.7 19.3a1 1 0 0 1-1.4-1.4l4.6-4.6-3.25-3.21a1 1 0 0 1 .9-1.69l3.7.7 3.6-3.6.8-3.2A1 1 0 0 1 16 3Z" />
+                          </svg>
+                        ) : null}
+                        <span className="truncate">{folder.name}</span>
+                      </span>
                       <span className="text-xs opacity-60 tabular-nums">{folder.fileCount}</span>
                     </button>
                   );
@@ -1938,12 +1992,12 @@ export default function Drive({
             </section>
           ) : null}
 
-          {/* Folder cards (inside My files — drag files straight onto any card) */}
-          {selectedFolder === "all" && !searchQuery.trim() && folders.length > 0 ? (
+          {/* Pinned folder cards (only folders explicitly pinned appear here; sidebar holds all folders) */}
+          {selectedFolder === "all" && !searchQuery.trim() && folders.some((f) => f.pinned) ? (
             <section className="space-y-2.5">
               <div className="flex items-center justify-between px-1">
                 <h2 className="text-xs font-medium uppercase tracking-wider text-[var(--color-muted)]">
-                  Folders
+                  Pinned folders
                 </h2>
                 <button
                   type="button"
@@ -1954,13 +2008,22 @@ export default function Drive({
                 </button>
               </div>
               <div className="grid gap-3 grid-cols-2 sm:grid-cols-3 lg:grid-cols-4">
-                {folders.map((folder) => {
+                {folders.filter((f) => f.pinned).map((folder) => {
                   const isDropTarget = dropTargetKey === `card-${folder.id}`;
                   return (
                     <button
                       key={folder.id}
                       type="button"
                       onClick={() => setSelectedFolder(folder.id)}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setContextMenu({
+                          x: e.clientX,
+                          y: e.clientY,
+                          items: buildFolderMenuItems(folder),
+                        });
+                      }}
                       onDragOver={(e) => handleFolderDragOver(e, `card-${folder.id}`)}
                       onDragLeave={() =>
                         setDropTargetKey((k) => (k === `card-${folder.id}` ? null : k))
@@ -2023,6 +2086,15 @@ export default function Drive({
                     draggable={!isTrashView}
                     onDragStart={(e) => startFileDrag(e, file)}
                     onDragEnd={endFileDrag}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setContextMenu({
+                        x: e.clientX,
+                        y: e.clientY,
+                        items: buildFileMenuItems(file),
+                      });
+                    }}
                     className={`group rounded-[20px] border bg-[var(--color-panel)] overflow-hidden flex flex-col justify-between transition-all duration-200 hover:-translate-y-0.5 ${
                       !isTrashView ? "cursor-grab active:cursor-grabbing" : ""
                     } ${
@@ -2154,6 +2226,15 @@ export default function Drive({
                           draggable={!isTrashView}
                           onDragStart={(e) => startFileDrag(e, file)}
                           onDragEnd={endFileDrag}
+                          onContextMenu={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setContextMenu({
+                              x: e.clientX,
+                              y: e.clientY,
+                              items: buildFileMenuItems(file),
+                            });
+                          }}
                           onClick={(e) => {
                             if (!previewKind) return;
                             const target = e.target as HTMLElement | null;
@@ -2511,6 +2592,7 @@ export default function Drive({
       ) : null}
 
       {modal ? <PromptModal state={modal} onClose={() => setModal(null)} /> : null}
+      <ContextMenu menu={contextMenu} onClose={() => setContextMenu(null)} />
       {showShortcuts ? <ShortcutsModal onClose={() => setShowShortcuts(false)} /> : null}
 
       {bulkShares ? (
