@@ -514,6 +514,23 @@ export function groupMultipartItems(rawItems: SavedFileItem[]): SavedFileItem[] 
 
 const MANAGED_NOTE = "Managed by SkyLocker — please don't delete or edit this message.";
 
+/**
+ * Bold + Blockquote highlight on the opening MANAGED_NOTE warning line.
+ * Telegram stores formatting separately in entities so plain-text tag parsing is unaffected.
+ */
+function managedNoteEntities(): Api.TypeMessageEntity[] {
+  return [
+    new Api.MessageEntityBlockquote({
+      offset: 0,
+      length: MANAGED_NOTE.length,
+    }),
+    new Api.MessageEntityBold({
+      offset: 0,
+      length: MANAGED_NOTE.length,
+    }),
+  ];
+}
+
 function buildCaption(opts: {
   encrypted: boolean;
   customName?: string | null;
@@ -604,6 +621,7 @@ export async function saveManifestToTelegram(
           await client.editMessage(targetPeer, {
             message: currentRef.msgId!,
             text: fullText,
+            formattingEntities: managedNoteEntities(),
           });
         });
         saveCachedManifest(nextManifest);
@@ -614,7 +632,10 @@ export async function saveManifestToTelegram(
     }
 
     const sent = await withFloodWaitCountdown(onFloodWait, undefined, async () => {
-      return client.sendMessage(targetPeer, { message: fullText });
+      return client.sendMessage(targetPeer, {
+        message: fullText,
+        formattingEntities: managedNoteEntities(),
+      });
     });
     nextRef = {
       msgId: sent.id,
@@ -668,6 +689,7 @@ export async function saveManifestToTelegram(
             ],
           }),
           message: `${MANAGED_NOTE}\n${SKYLOCKER_TAG} ${FOLDER_MANIFEST_TAG}`,
+          entities: managedNoteEntities(),
           randomId: helpers.generateRandomLong(true),
         }),
       );
@@ -1161,6 +1183,7 @@ export async function updateSavedFileName(
       await client.editMessage(peer, {
         message: item.id,
         text: nextCaption,
+        formattingEntities: managedNoteEntities(),
       });
     });
     syncedToTelegram = true;
@@ -1356,6 +1379,7 @@ export async function uploadSavedFile(
               attributes: [new Api.DocumentAttributeFilename({ fileName: sliceName })],
             }),
             message: caption,
+            entities: managedNoteEntities(),
             randomId: helpers.generateRandomLong(true),
           }),
         );
