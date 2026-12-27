@@ -85,6 +85,14 @@ export function SettingsSheet({
 }: SettingsSheetProps) {
   const [theme, setTheme] = useState<ThemeChoice>(() => getSavedTheme());
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const [vaultSettingsVisible, setVaultSettingsVisible] = useState<boolean>(() => {
+    if (vault?.enabled) return true;
+    try {
+      return localStorage.getItem("skylocker_tg_vault_ui_enabled") === "1";
+    } catch {
+      return false;
+    }
+  });
   const [showKey, setShowKey] = useState(false);
   const [recoveryBusy, setRecoveryBusy] = useState(false);
   const [recoveryError, setRecoveryError] = useState<string | null>(null);
@@ -303,7 +311,7 @@ export function SettingsSheet({
           </div>
 
           {/* Vault (Own Telegram only) */}
-          {vault ? (
+          {vault && vaultSettingsVisible ? (
             <div className="space-y-4 pb-5 border-b border-[var(--color-border-subtle)] min-w-0">
               <div className="flex items-start justify-between gap-3">
                 <div className="space-y-0.5 min-w-0">
@@ -550,7 +558,7 @@ export function SettingsSheet({
           </div>
 
           {/* Advanced settings (subtle & collapsed by default) */}
-          {cloudEncryptUpload || cloudEncryptedFolders ? (
+          {cloudEncryptUpload || cloudEncryptedFolders || vault ? (
             <div className="pt-2 border-t border-[var(--color-border-subtle)]/60">
               <button
                 type="button"
@@ -579,6 +587,45 @@ export function SettingsSheet({
 
               {showAdvanced ? (
                 <div className="mt-2 rounded-[12px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-3.5 py-3 space-y-3.5">
+                  {vault ? (
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="space-y-0.5 min-w-0">
+                        <p className="text-xs font-medium text-[var(--color-ink)]">
+                          Vault settings
+                        </p>
+                        <p className="text-[11px] text-[var(--color-muted)] leading-relaxed">
+                          Shows passphrase encryption, auto-lock timer, and 12-word recovery backup controls in Settings.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={vaultSettingsVisible}
+                        onClick={() => {
+                          const next = !vaultSettingsVisible;
+                          setVaultSettingsVisible(next);
+                          try {
+                            if (next) localStorage.setItem("skylocker_tg_vault_ui_enabled", "1");
+                            else localStorage.removeItem("skylocker_tg_vault_ui_enabled");
+                          } catch {
+                            // ignore
+                          }
+                          if (!next && vault.enabled) {
+                            handleVaultToggleInternal(false);
+                          }
+                        }}
+                        className={`shrink-0 relative inline-flex h-6 w-11 items-center rounded-full transition-colors cursor-pointer ${
+                          vaultSettingsVisible ? "bg-[#0A66F5]" : "bg-[#2C2C2C]"
+                        }`}
+                      >
+                        <span
+                          className={`inline-block h-4 w-4 rounded-full bg-white shadow transition-transform ${
+                            vaultSettingsVisible ? "translate-x-6" : "translate-x-1"
+                          }`}
+                        />
+                      </button>
+                    </div>
+                  ) : null}
                   {cloudEncryptUpload ? (
                     <div className="flex items-start justify-between gap-3">
                       <div className="space-y-0.5 min-w-0">
