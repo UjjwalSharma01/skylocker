@@ -1,6 +1,7 @@
-import { useEffect, useState, type ChangeEvent } from "react";
+import { useEffect, useState } from "react";
 import type { FileItem } from "./api.ts";
 import { RichTextViewer, ZipEntriesViewer, parseZipEntries, type ZipEntryInfo } from "./ui/RichViewer.tsx";
+import { SmartVideoPlayer } from "./ui/SmartVideoPlayer.tsx";
 
 interface PreviewModalProps {
   file: FileItem;
@@ -23,8 +24,8 @@ export function getPreviewKind(
     return "image";
   }
   if (
-    ["video/mp4", "video/webm"].includes(mime) ||
-    ["mp4", "webm", "mov"].includes(ext)
+    ["video/mp4", "video/webm", "video/x-matroska", "video/ogg"].includes(mime) ||
+    ["mp4", "m4v", "webm", "mov", "mkv", "ogv"].includes(ext)
   ) {
     return "video";
   }
@@ -46,15 +47,6 @@ export function getPreviewKind(
   return null;
 }
 
-function srtToVtt(srt: string): string {
-  const normalized = srt.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
-  const converted = normalized.replace(
-    /(\d{2}:\d{2}:\d{2}),(\d{3})/g,
-    "$1.$2",
-  );
-  return `WEBVTT\n\n${converted}`;
-}
-
 export default function PreviewModal({
   file,
   onClose,
@@ -64,13 +56,13 @@ export default function PreviewModal({
 }: PreviewModalProps) {
   const kind = getPreviewKind(file);
   const previewUrl = `/api/files/${file.id}/preview`;
+  const absolutePreviewUrl =
+    typeof window !== "undefined" ? `${window.location.origin}${previewUrl}` : previewUrl;
 
   const [textContent, setTextContent] = useState<string | null>(null);
   const [textError, setTextError] = useState<string | null>(null);
   const [zipEntries, setZipEntries] = useState<ZipEntryInfo[] | null>(null);
   const [zipError, setZipError] = useState<string | null>(null);
-  const [subtitleUrl, setSubtitleUrl] = useState<string | null>(null);
-  const [subtitleName, setSubtitleName] = useState<string | null>(null);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -129,24 +121,6 @@ export default function PreviewModal({
       active = false;
     };
   }, [kind, previewUrl, file.size]);
-
-  useEffect(() => {
-    return () => {
-      if (subtitleUrl) URL.revokeObjectURL(subtitleUrl);
-    };
-  }, [subtitleUrl]);
-
-  async function handleSubtitlePick(event: ChangeEvent<HTMLInputElement>) {
-    const sub = event.target.files?.[0];
-    event.target.value = "";
-    if (!sub) return;
-    const raw = await sub.text();
-    const vttText = sub.name.toLowerCase().endsWith(".srt") ? srtToVtt(raw) : raw;
-    if (subtitleUrl) URL.revokeObjectURL(subtitleUrl);
-    const blob = new Blob([vttText], { type: "text/vtt" });
-    setSubtitleUrl(URL.createObjectURL(blob));
-    setSubtitleName(sub.name);
-  }
 
   return (
     <div
@@ -210,33 +184,12 @@ export default function PreviewModal({
               className="max-w-full max-h-[72vh] object-contain rounded-[12px]"
             />
           ) : kind === "video" ? (
-            <div className="w-full space-y-3 flex flex-col items-center">
-              <video
-                src={previewUrl}
-                controls
-                playsInline
-                className="w-full max-h-[68vh] rounded-[12px] bg-black"
-              >
-                {subtitleUrl ? (
-                  <track
-                    kind="subtitles"
-                    src={subtitleUrl}
-                    srcLang="en"
-                    label={subtitleName || "Subtitles"}
-                    default
-                  />
-                ) : null}
-              </video>
-              <label className="text-xs text-[#9A9A9A] cursor-pointer hover:text-[#F2F2F2] underline">
-                {subtitleName ? `Subtitles: ${subtitleName} (change)` : "Load local .srt / .vtt subtitles"}
-                <input
-                  type="file"
-                  accept=".srt,.vtt"
-                  className="sr-only"
-                  onChange={(e) => void handleSubtitlePick(e)}
-                />
-              </label>
-            </div>
+            <SmartVideoPlayer
+              src={previewUrl}
+              name={file.name}
+              externalUrl={absolutePreviewUrl}
+              onDownload={() => onDownload(file)}
+            />
           ) : kind === "audio" ? (
             <div className="w-full max-w-md py-8">
               <audio src={previewUrl} controls className="w-full" />

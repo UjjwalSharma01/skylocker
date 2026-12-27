@@ -24,6 +24,7 @@ import { blobToThumbnailDataUrl } from "./ui/thumbnail.ts";
 import { WorkspaceMenu } from "./ui/WorkspaceMenu.tsx";
 import { RichTextViewer, ZipEntriesViewer, parseZipEntries, type ZipEntryInfo } from "./ui/RichViewer.tsx";
 import { ShortcutsModal } from "./ui/ShortcutsModal.tsx";
+import { SmartVideoPlayer } from "./ui/SmartVideoPlayer.tsx";
 import {
   getSavedAutoLockMinutes,
   saveAutoLockMinutes,
@@ -94,7 +95,7 @@ function getPersonalPreviewKind(
 ): "image" | "video" | "audio" | "pdf" | "text" | "zip" | null {
   const ext = name.includes(".") ? name.split(".").pop()!.toLowerCase() : "";
   if (["jpg", "jpeg", "png", "gif", "webp"].includes(ext)) return "image";
-  if (["mp4", "webm", "mov"].includes(ext)) return "video";
+  if (["mp4", "m4v", "webm", "mov", "mkv", "ogv"].includes(ext)) return "video";
   if (["mp3", "wav", "ogg", "m4a", "flac"].includes(ext)) return "audio";
   if (ext === "pdf") return "pdf";
   if (["txt", "md", "json", "csv", "log"].includes(ext)) return "text";
@@ -2052,11 +2053,10 @@ export default function PersonalDrive({
                   className="max-w-full max-h-[72vh] object-contain rounded-[12px]"
                 />
               ) : preview.kind === "video" && preview.url ? (
-                <video
+                <SmartVideoPlayer
                   src={preview.url}
-                  controls
-                  playsInline
-                  className="w-full max-h-[72vh] rounded-[12px] bg-black"
+                  name={preview.item.name}
+                  onDownload={() => void handleDownload(preview.item)}
                 />
               ) : preview.kind === "audio" && preview.url ? (
                 <audio src={preview.url} controls className="w-full max-w-md" />
