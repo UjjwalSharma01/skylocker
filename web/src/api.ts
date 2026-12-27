@@ -95,6 +95,7 @@ export interface FileItem {
   status: string;
   createdAt: number;
   deletedAt?: number | null;
+  expiresAt?: number | null;
 }
 
 export interface ActivityItem {
@@ -235,6 +236,7 @@ export async function uploadFileResumable(
   file: File,
   options: {
     folderId?: number | null;
+    expiresHours?: number | null;
     signal: AbortSignal;
     onProgress: (info: {
       stage: UploadStage;
@@ -284,6 +286,7 @@ export async function uploadFileResumable(
         name: file.name,
         size: file.size,
         folderId: options.folderId ?? null,
+        expiresHours: options.expiresHours ?? null,
       }),
     });
     uploadId = init.uploadId;

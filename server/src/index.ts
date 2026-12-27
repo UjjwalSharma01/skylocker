@@ -16,7 +16,11 @@ import {
   sha256Hex,
   verifyPassword,
 } from "./auth.js";
-import { cleanupExpiredUploads, createFilesRouter } from "./files.js";
+import {
+  cleanupExpiredFiles,
+  cleanupExpiredUploads,
+  createFilesRouter,
+} from "./files.js";
 import { createSharesRouter } from "./shares.js";
 import { createAdminRouter } from "./admin.js";
 import { runDatabaseBackup } from "./backup.js";
@@ -251,9 +255,11 @@ if (fs.existsSync(webDistDir)) {
 
 const tmpUploadsDir = path.join(config.tmpDir, "uploads");
 void cleanupExpiredUploads(db, tmpUploadsDir);
+void cleanupExpiredFiles(db, config);
 void retryPendingDeletes(db, config);
 const cleanupTimer = setInterval(() => {
   void cleanupExpiredUploads(db, tmpUploadsDir);
+  void cleanupExpiredFiles(db, config);
   void retryPendingDeletes(db, config);
 }, 60 * 60 * 1000);
 cleanupTimer.unref();

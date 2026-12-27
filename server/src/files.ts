@@ -163,6 +163,36 @@ async function computeFileSha256(filePath: string): Promise<string> {
   });
 }
 
+export async function cleanupExpiredFiles(
+  db: DatabaseSync,
+  config: AppConfig,
+): Promise<number> {
+  const now = Date.now();
+  const rows = db
+    .prepare(
+      `SELECT id
+       FROM files
+       WHERE expires_at IS NOT NULL
+         AND expires_at <= ?
+         AND status IN ('saved', 'trash')`,
+    )
+    .all(now) as Array<{ id: number }>;
+
+  let deleted = 0;
+  for (const row of rows) {
+    try {
+      const outcome = await deleteFileSafely(db, config, row.id, null);
+      if (outcome === "deleted") deleted++;
+    } catch (err) {
+      console.error(
+        `[expiry] Failed to auto-delete expired file #${row.id}:`,
+        err instanceof Error ? err.message : err,
+      );
+    }
+  }
+  return deleted;
+}
+
 export async function cleanupExpiredUploads(
   db: DatabaseSync,
   tmpUploadsDir: string,
@@ -551,7 +581,7 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
         .prepare(
           `SELECT f.id, f.folder_id AS folderId, f.name,
                   SUM(p.size) AS size, f.sha256, f.mime_type AS mimeType, f.status,
-                  f.created_at AS createdAt, f.deleted_at AS deletedAt
+                  f.created_at AS createdAt, f.deleted_at AS deletedAt, f.expires_at AS expiresAt
            FROM files f
            JOIN parts p ON p.file_id = f.id
            WHERE f.user_id = ? AND f.status = 'trash'
@@ -563,7 +593,8 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
       files = db
         .prepare(
           `SELECT f.id, f.folder_id AS folderId, f.name,
-                  SUM(p.size) AS size, f.sha256, f.mime_type AS mimeType, f.status, f.created_at AS createdAt
+                  SUM(p.size) AS size, f.sha256, f.mime_type AS mimeType, f.status,
+                  f.created_at AS createdAt, f.expires_at AS expiresAt
            FROM files f
            JOIN parts p ON p.file_id = f.id
            WHERE f.user_id = ? AND f.status = 'saved' AND f.folder_id IS NULL
@@ -575,7 +606,8 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
       files = db
         .prepare(
           `SELECT f.id, f.folder_id AS folderId, f.name,
-                  SUM(p.size) AS size, f.sha256, f.mime_type AS mimeType, f.status, f.created_at AS createdAt
+                  SUM(p.size) AS size, f.sha256, f.mime_type AS mimeType, f.status,
+                  f.created_at AS createdAt, f.expires_at AS expiresAt
            FROM files f
            JOIN parts p ON p.file_id = f.id
            WHERE f.user_id = ? AND f.status = 'saved' AND f.folder_id = ?
@@ -587,7 +619,8 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
       files = db
         .prepare(
           `SELECT f.id, f.folder_id AS folderId, f.name,
-                  SUM(p.size) AS size, f.sha256, f.mime_type AS mimeType, f.status, f.created_at AS createdAt
+                  SUM(p.size) AS size, f.sha256, f.mime_type AS mimeType, f.status,
+                  f.created_at AS createdAt, f.expires_at AS expiresAt
            FROM files f
            JOIN parts p ON p.file_id = f.id
            WHERE f.user_id = ? AND f.status = 'saved'
@@ -800,6 +833,17 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
     const tempPath = path.join(tmpUploadsDir, `${uploadId}.part`);
     const now = Date.now();
 
+    let fileExpiresAt: number | null = null;
+    const rawExpiresHours = req.body?.expiresHours;
+    if (rawExpiresHours !== null && rawExpiresHours !== undefined && rawExpiresHours !== "" && Number(rawExpiresHours) !== 0) {
+      const hours = Number(rawExpiresHours);
+      if (!Number.isFinite(hours) || hours <= 0 || hours > 24 * 365) {
+        res.status(400).json({ error: "Self-destruct timer must be between 1 hour and 365 days." });
+        return;
+      }
+      fileExpiresAt = now + Math.round(hours * 60 * 60 * 1000);
+    }
+
     // Reserve temp space before touching disk so parallel uploads can't exhaust the VPS.
     const denied = await claimTempSpace(uploadId, user.id, size, tmpUploadsDir, {
       filePath: tempPath,
@@ -835,10 +879,10 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
 
       const fileInsert = db
         .prepare(
-          `INSERT INTO files (user_id, folder_id, name, size, sha256, status, created_at)
-           VALUES (?, ?, ?, ?, NULL, 'uploading', ?)`,
+          `INSERT INTO files (user_id, folder_id, name, size, sha256, status, expires_at, created_at)
+           VALUES (?, ?, ?, ?, NULL, 'uploading', ?, ?)`,
         )
-        .run(user.id, folderId, name, size, now);
+        .run(user.id, folderId, name, size, fileExpiresAt, now);
       const fileId = Number(fileInsert.lastInsertRowid);
 
       db.prepare(

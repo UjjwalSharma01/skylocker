@@ -45,6 +45,7 @@ import { SettingsSheet } from "./ui/SettingsSheet.tsx";
 import { GitHubLink, GitHubSidebarLink } from "./ui/GitHubLink.tsx";
 import { WorkspaceMenu } from "./ui/WorkspaceMenu.tsx";
 import { ShortcutsModal } from "./ui/ShortcutsModal.tsx";
+import { QrCode } from "./ui/QrCode.tsx";
 
 const DRAG_FILE_MIME = "application/x-skylocker-file-id";
 
@@ -151,6 +152,7 @@ export default function Drive({
   const [showActivity, setShowActivity] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
+  const [uploadExpiresHours, setUploadExpiresHours] = useState<string>("");
   const [modal, setModal] = useState<PromptModalState | null>(null);
   const [draggedFileId, setDraggedFileId] = useState<number | null>(null);
   const [dropTargetKey, setDropTargetKey] = useState<string | null>(null);
@@ -336,6 +338,7 @@ export default function Drive({
     try {
       await uploadFileResumable(file, {
         folderId: targetFolderId,
+        expiresHours: uploadExpiresHours ? Number(uploadExpiresHours) : null,
         signal: controller.signal,
         onProgress: (info) => {
           setUpload((prev) => ({
@@ -1315,6 +1318,19 @@ export default function Drive({
               <option value="name" className="bg-[#161616]">Name A–Z</option>
               <option value="largest" className="bg-[#161616]">Largest</option>
             </select>
+            <select
+              aria-label="Auto-delete timer for next upload"
+              title="Self-destruct timer for new uploads"
+              value={uploadExpiresHours}
+              onChange={(e) => setUploadExpiresHours(e.target.value)}
+              className="rounded-[14px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] px-3 py-2.5 text-xs font-medium text-[var(--color-ink)] focus:border-[#0A66F5] focus:outline-none"
+            >
+              <option value="" className="bg-[#161616]">Keep forever</option>
+              <option value="1" className="bg-[#161616]">Auto-delete: 1h</option>
+              <option value="24" className="bg-[#161616]">Auto-delete: 24h</option>
+              <option value="168" className="bg-[#161616]">Auto-delete: 7d</option>
+              <option value="720" className="bg-[#161616]">Auto-delete: 30d</option>
+            </select>
             <div className="inline-flex rounded-[14px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] p-1">
               <button
                 type="button"
@@ -1463,29 +1479,38 @@ export default function Drive({
               </div>
 
               {createdShare ? (
-                <div className="rounded-[14px] border border-emerald-500/30 bg-emerald-500/10 p-3.5 space-y-2">
+                <div className="rounded-[14px] border border-emerald-500/30 bg-emerald-500/10 p-3.5 space-y-3">
                   <p className="text-xs font-medium text-emerald-300">
-                    New share link{createdShare.hasPassword ? " (password protected)" : ""} — copy it now:
+                    New share link{createdShare.hasPassword ? " (password protected)" : ""} — copy or scan on your phone:
                   </p>
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="text"
-                      readOnly
-                      value={`${window.location.origin}${createdShare.urlPath}`}
-                      className="flex-1 rounded-[10px] border border-emerald-500/30 bg-[#0B0B0B] px-3 py-1.5 text-xs font-mono text-[#F2F2F2]"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void navigator.clipboard.writeText(
-                          `${window.location.origin}${createdShare.urlPath}`,
-                        );
-                        setNotice("Share link copied to clipboard.");
-                      }}
-                      className="rounded-[10px] bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-[#0B0B0B] hover:bg-emerald-400 cursor-pointer"
-                    >
-                      Copy
-                    </button>
+                  <div className="flex flex-col sm:flex-row items-center gap-3">
+                    <div className="shrink-0">
+                      <QrCode
+                        value={`${window.location.origin}${createdShare.urlPath}`}
+                        size={132}
+                        label="Share link QR code"
+                      />
+                    </div>
+                    <div className="flex-1 w-full space-y-2">
+                      <input
+                        type="text"
+                        readOnly
+                        value={`${window.location.origin}${createdShare.urlPath}`}
+                        className="w-full rounded-[10px] border border-emerald-500/30 bg-[#0B0B0B] px-3 py-1.5 text-xs font-mono text-[#F2F2F2]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void navigator.clipboard.writeText(
+                            `${window.location.origin}${createdShare.urlPath}`,
+                          );
+                          setNotice("Share link copied to clipboard.");
+                        }}
+                        className="rounded-[10px] bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-[#0B0B0B] hover:bg-emerald-400 cursor-pointer"
+                      >
+                        Copy link
+                      </button>
+                    </div>
                   </div>
                 </div>
               ) : null}
@@ -1772,6 +1797,14 @@ export default function Drive({
                                   {file.name}
                                 </span>
                               )}
+                              {file.expiresAt ? (
+                                <span
+                                  className="shrink-0 rounded-full border border-[#FFB020]/35 bg-[#FFB020]/10 px-2 py-0.5 text-[10px] font-medium text-[#FFD59A]"
+                                  title={`Auto-deletes ${formatDate(file.expiresAt)}`}
+                                >
+                                  Expires {new Date(file.expiresAt).toLocaleDateString()}
+                                </span>
+                              ) : null}
                             </div>
                           </td>
                           <td className="px-3 py-3 text-[var(--color-muted)] whitespace-nowrap tabular-nums text-xs">

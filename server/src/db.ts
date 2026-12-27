@@ -156,6 +156,9 @@ export function openDatabase(dataDir: string): DatabaseSync {
   if (!fileCols.has("encrypted")) {
     db.exec("ALTER TABLE files ADD COLUMN encrypted INTEGER NOT NULL DEFAULT 0");
   }
+  if (!fileCols.has("expires_at")) {
+    db.exec("ALTER TABLE files ADD COLUMN expires_at INTEGER");
+  }
 
   const shareCols = new Set(
     (
