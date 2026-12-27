@@ -9,7 +9,7 @@ const SECRET_PATTERNS: Array<[RegExp, string]> = [
   [/(authorization['"]?\s*[:=]\s*['"]?)(?:(?:Bearer|Basic|Bot|Token)\s+)?[^\s'",}]+/gi, "$1<redacted>"],
   [/\b(Bearer\s+)[A-Za-z0-9._~+/=-]{12,}/gi, "$1<redacted>"],
   // Sensitive cookies (SkyLocker session, share unlock, resume grant)
-  [/((?:sl_session|sl_sa_[a-f0-9]+|sl_dl_[a-f0-9]+)\s*=\s*)[^;\s'"]+/gi, "$1<redacted>"],
+  [/((?:skylocker_session|sl_session|sl_sa_[a-f0-9]+|sl_dl_[a-f0-9]+)\s*=\s*)[^;\s'"]+/gi, "$1<redacted>"],
   // Sensitive query string params
   [/([?&](?:token|access_token|download_token|key|api_key|sig|signature|grant|invite|code)=)[^&\s'"]+/gi, "$1<redacted>"],
   // JWT-shaped strings

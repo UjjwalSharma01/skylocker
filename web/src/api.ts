@@ -563,8 +563,10 @@ export async function downloadFileWithProgress(
 export interface CreatedShare {
   token: string;
   urlPath: string;
-  fileId: number;
-  fileName: string;
+  fileId?: number;
+  fileName?: string;
+  folderId?: number;
+  folderName?: string;
   expiresAt: number;
   maxDownloads: number | null;
   hasPassword?: boolean;
@@ -606,6 +608,31 @@ export async function revokeShareLink(fileId: number, prefix: string): Promise<v
   );
 }
 
+export async function createFolderShareLink(
+  folderId: number,
+  input: { expiresHours: number; maxDownloads: number | null; password?: string },
+): Promise<CreatedShare> {
+  const data = await requestJson<{ share: CreatedShare }>(`/api/folders/${folderId}/shares`, {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+  return data.share;
+}
+
+export async function fetchFolderShares(folderId: number): Promise<ShareSummary[]> {
+  const data = await requestJson<{ shares: ShareSummary[] }>(`/api/folders/${folderId}/shares`, {
+    method: "GET",
+  });
+  return data.shares;
+}
+
+export async function revokeFolderShareLink(folderId: number, prefix: string): Promise<void> {
+  await requestJson<{ ok: boolean }>(
+    `/api/folders/${folderId}/shares/${encodeURIComponent(prefix)}`,
+    { method: "DELETE" },
+  );
+}
+
 export interface PublicShareInfo {
   name: string;
   size: number;
@@ -614,10 +641,27 @@ export interface PublicShareInfo {
   downloadCount: number;
 }
 
+export interface PublicFolderItem {
+  id: string;
+  name: string;
+  size: number;
+  mimeType?: string | null;
+}
+
+export interface PublicFolderInfo {
+  name: string;
+  expiresAt: number;
+  maxDownloads: number | null;
+  downloadCount: number;
+  items: PublicFolderItem[];
+}
+
 export interface PublicShareStatus {
+  kind?: "file" | "folder";
   requiresPassword: boolean;
   unlocked: boolean;
   file?: PublicShareInfo;
+  folder?: PublicFolderInfo;
 }
 
 export async function fetchPublicShare(token: string): Promise<PublicShareStatus> {

@@ -11,6 +11,7 @@ import {
   cancelUpload,
   checkDuplicateSha256,
   createFolder,
+  createFolderShareLink,
   createShareLink,
   deleteFile,
   deleteFolder,
@@ -19,11 +20,13 @@ import {
   fetchFiles,
   fetchFileShares,
   fetchFolders,
+  fetchFolderShares,
   fetchPendingUploads,
   moveFile,
   renameFile,
   renameFolder,
   restoreFile,
+  revokeFolderShareLink,
   revokeShareLink,
   trashFile,
   uploadFileResumable,
@@ -165,7 +168,9 @@ export default function Drive({
   const [upload, setUpload] = useState<UploadState | null>(null);
   const [download, setDownload] = useState<DownloadState | null>(null);
 
-  const [shareTarget, setShareTarget] = useState<FileItem | null>(null);
+  const [shareTarget, setShareTarget] = useState<
+    { kind: "file"; item: FileItem } | { kind: "folder"; item: FolderItem } | null
+  >(null);
   const [shareExpiresHours, setShareExpiresHours] = useState("24");
   const [shareMaxDownloads, setShareMaxDownloads] = useState("");
   const [sharePassword, setSharePassword] = useState("");
@@ -701,7 +706,7 @@ export default function Drive({
   }
 
   async function openSharePanel(file: FileItem) {
-    setShareTarget(file);
+    setShareTarget({ kind: "file", item: file });
     setCreatedShare(null);
     setSharePassword("");
     setError(null);
@@ -716,19 +721,42 @@ export default function Drive({
     }
   }
 
+  async function openFolderSharePanel(folder: FolderItem) {
+    setShareTarget({ kind: "folder", item: folder });
+    setCreatedShare(null);
+    setSharePassword("");
+    setError(null);
+    setShareBusy(true);
+    try {
+      const list = await fetchFolderShares(folder.id);
+      setFileShares(list);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load folder share links.");
+    } finally {
+      setShareBusy(false);
+    }
+  }
+
   async function handleCreateShare() {
     if (!shareTarget) return;
     setShareBusy(true);
     setError(null);
     try {
-      const created = await createShareLink(shareTarget.id, {
+      const payload = {
         expiresHours: Number(shareExpiresHours) || 24,
         maxDownloads: shareMaxDownloads.trim() ? Number(shareMaxDownloads) : null,
         password: sharePassword || undefined,
-      });
+      };
+      const created =
+        shareTarget.kind === "folder"
+          ? await createFolderShareLink(shareTarget.item.id, payload)
+          : await createShareLink(shareTarget.item.id, payload);
       setCreatedShare(created);
       setSharePassword("");
-      const list = await fetchFileShares(shareTarget.id);
+      const list =
+        shareTarget.kind === "folder"
+          ? await fetchFolderShares(shareTarget.item.id)
+          : await fetchFileShares(shareTarget.item.id);
       setFileShares(list);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not create share link.");
@@ -742,9 +770,13 @@ export default function Drive({
     setShareBusy(true);
     setError(null);
     try {
-      await revokeShareLink(shareTarget.id, prefix);
-      const list = await fetchFileShares(shareTarget.id);
-      setFileShares(list);
+      if (shareTarget.kind === "folder") {
+        await revokeFolderShareLink(shareTarget.item.id, prefix);
+        setFileShares(await fetchFolderShares(shareTarget.item.id));
+      } else {
+        await revokeShareLink(shareTarget.item.id, prefix);
+        setFileShares(await fetchFileShares(shareTarget.item.id));
+      }
       setNotice("Share link revoked.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not revoke share link.");
@@ -1164,7 +1196,14 @@ export default function Drive({
                 {viewTitle}
               </h1>
               {activeFolder ? (
-                <div className="flex items-center gap-2 pt-1.5">
+                <div className="flex flex-wrap items-center gap-2 pt-1.5">
+                  <button
+                    type="button"
+                    onClick={() => void openFolderSharePanel(activeFolder)}
+                    className="rounded-[10px] border border-[#0A66F5]/40 bg-[#0A66F5]/15 px-3 py-1.5 text-xs font-medium text-[#9CC2FF] hover:bg-[#0A66F5]/25 transition-colors cursor-pointer"
+                  >
+                    Share folder
+                  </button>
                   <button
                     type="button"
                     onClick={() => handleRenameFolder(activeFolder)}
@@ -1434,10 +1473,12 @@ export default function Drive({
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <h2 className="font-display font-semibold text-base text-[var(--color-ink)]">
-                    Share &ldquo;{shareTarget.name}&rdquo;
+                    Share {shareTarget.kind === "folder" ? "folder " : ""}&ldquo;{shareTarget.item.name}&rdquo;
                   </h2>
                   <p className="text-xs text-[var(--color-muted)]">
-                    Anyone with this link can download until it expires, hits its limit, is revoked, or is reported.
+                    {shareTarget.kind === "folder"
+                      ? "Anyone with this link can download files inside this folder using sealed links until it expires, hits its limit, or is revoked."
+                      : "Anyone with this link can download until it expires, hits its limit, is revoked, or is reported."}
                   </p>
                 </div>
                 <button

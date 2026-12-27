@@ -3,6 +3,7 @@ import {
   fetchPublicShare,
   reportShareLink,
   unlockPublicShare,
+  type PublicFolderInfo,
   type PublicShareInfo,
 } from "./api.ts";
 import { FileIcon } from "./ui/FileIcon.tsx";
@@ -25,6 +26,7 @@ function formatSize(bytes: number): string {
 
 export default function SharePage({ token }: SharePageProps) {
   const [info, setInfo] = useState<PublicShareInfo | null>(null);
+  const [folderInfo, setFolderInfo] = useState<PublicFolderInfo | null>(null);
   const [needsPassword, setNeedsPassword] = useState(false);
   const [password, setPassword] = useState("");
   const [unlocking, setUnlocking] = useState(false);
@@ -46,8 +48,14 @@ export default function SharePage({ token }: SharePageProps) {
       if (status.requiresPassword && !status.unlocked) {
         setNeedsPassword(true);
         setInfo(null);
+        setFolderInfo(null);
+      } else if (status.kind === "folder" && status.folder) {
+        setNeedsPassword(false);
+        setInfo(null);
+        setFolderInfo(status.folder);
       } else {
         setNeedsPassword(false);
+        setFolderInfo(null);
         setInfo(status.file ?? null);
       }
     } catch (err) {
@@ -198,12 +206,63 @@ export default function SharePage({ token }: SharePageProps) {
                   <RollText>{unlocking ? "Unlocking..." : "Unlock file"}</RollText>
                 </button>
               </form>
-            ) : error && !info ? (
+            ) : error && !info && !folderInfo ? (
               <div
                 role="alert"
                 className="rounded-[14px] border border-[#FF5C5C]/40 bg-[#FF5C5C]/12 p-4 text-sm text-[#FF9B9B] text-center"
               >
                 {error}
+              </div>
+            ) : folderInfo ? (
+              <div className="space-y-4">
+                <div className="text-center space-y-1.5">
+                  <span className="inline-flex rounded-full border border-[#0A66F5]/40 bg-[#0A66F5]/15 px-3 py-1 text-[11px] font-medium text-[#9CC2FF]">
+                    Shared folder · {folderInfo.items.length}{" "}
+                    {folderInfo.items.length === 1 ? "file" : "files"}
+                  </span>
+                  <h1 className="font-display font-semibold text-2xl text-[#F2F2F2] break-words">
+                    {folderInfo.name}
+                  </h1>
+                  <p className="text-xs text-[#9A9A9A]/80">
+                    Expires {new Date(folderInfo.expiresAt).toLocaleString()}
+                    {folderInfo.maxDownloads !== null
+                      ? ` · ${folderInfo.downloadCount} / ${folderInfo.maxDownloads} downloads`
+                      : ""}
+                  </p>
+                </div>
+
+                {folderInfo.items.length === 0 ? (
+                  <p className="text-xs text-[#9A9A9A] text-center py-4">
+                    This folder has no shared files yet.
+                  </p>
+                ) : (
+                  <ul className="divide-y divide-[#2A2A2A] rounded-[16px] border border-[#2A2A2A] bg-[#0B0B0B]/70 overflow-hidden max-h-[360px] overflow-y-auto">
+                    {folderInfo.items.map((item) => (
+                      <li
+                        key={item.id}
+                        className="px-3.5 py-2.5 flex items-center justify-between gap-3"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <FileIcon name={item.name} mimeType={item.mimeType} size="sm" showExt />
+                          <div className="min-w-0">
+                            <p className="text-xs font-medium text-[#F2F2F2] truncate" title={item.name}>
+                              {item.name}
+                            </p>
+                            <p className="text-[11px] text-[#9A9A9A] tabular-nums">
+                              {formatSize(item.size)}
+                            </p>
+                          </div>
+                        </div>
+                        <a
+                          href={`/api/shares/${encodeURIComponent(token)}/items/${encodeURIComponent(item.id)}/download`}
+                          className="shrink-0 rounded-[10px] bg-[#F2F2F2] text-[#0B0B0B] px-3 py-1.5 text-xs font-semibold hover:bg-[#CFC6FF] transition-colors"
+                        >
+                          Download
+                        </a>
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </div>
             ) : info ? (
               <>

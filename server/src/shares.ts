@@ -11,6 +11,7 @@ import {
   verifyPassword,
 } from "./auth.js";
 import { parseSingleRange, streamTelegramFile } from "./streamDownload.js";
+import { openFileId, sealFileId } from "./sealedIds.js";
 
 const RESUME_GRANT_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours for resuming an allowed download
 const SHARE_AUTH_TTL_MS = 15 * 60 * 1000; // 15 minutes for unlocked password-protected shares
@@ -295,6 +296,136 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
     res.json({ ok: true });
   });
 
+  router.post("/folders/:id/shares", auth, shareCreateLimiter, async (req, res) => {
+    const user = req.user!;
+    const folderId = Number(req.params.id);
+    if (!Number.isInteger(folderId) || folderId <= 0) {
+      res.status(400).json({ error: "Invalid folder ID." });
+      return;
+    }
+
+    const folderRow = db
+      .prepare("SELECT id, name FROM folders WHERE id = ? AND user_id = ?")
+      .get(folderId, user.id) as { id: number; name: string } | undefined;
+    if (!folderRow) {
+      res.status(404).json({ error: "Folder not found." });
+      return;
+    }
+
+    const expiresHours = Number(req.body?.expiresHours ?? 24);
+    if (!Number.isFinite(expiresHours) || expiresHours <= 0 || expiresHours > 24 * 30) {
+      res.status(400).json({ error: "Expiry must be between 1 hour and 30 days." });
+      return;
+    }
+
+    let maxDownloads: number | null = null;
+    if (req.body?.maxDownloads !== undefined && req.body?.maxDownloads !== null && req.body?.maxDownloads !== "") {
+      const parsed = Number(req.body.maxDownloads);
+      if (!Number.isInteger(parsed) || parsed <= 0 || parsed > 10000) {
+        res.status(400).json({ error: "Download limit must be a whole number between 1 and 10000." });
+        return;
+      }
+      maxDownloads = parsed;
+    }
+
+    const rawPassword = typeof req.body?.password === "string" ? req.body.password : "";
+    if (rawPassword && rawPassword.length > 200) {
+      res.status(400).json({ error: "Share password is too long." });
+      return;
+    }
+    const passwordHash = rawPassword ? await hashPassword(rawPassword) : null;
+
+    const token = crypto.randomBytes(32).toString("base64url");
+    const tokenHash = sha256Hex(token);
+    const now = Date.now();
+    const expiresAt = now + Math.round(expiresHours * 60 * 60 * 1000);
+
+    db.prepare(
+      `INSERT INTO folder_shares (token_hash, folder_id, expires_at, max_downloads, download_count, revoked, password_hash, created_at)
+       VALUES (?, ?, ?, ?, 0, 0, ?, ?)`,
+    ).run(tokenHash, folderId, expiresAt, maxDownloads, passwordHash, now);
+
+    res.status(201).json({
+      share: {
+        token,
+        urlPath: `/s/${token}`,
+        folderId,
+        folderName: folderRow.name,
+        expiresAt,
+        maxDownloads,
+        hasPassword: Boolean(passwordHash),
+      },
+    });
+  });
+
+  router.get("/folders/:id/shares", auth, (req, res) => {
+    const user = req.user!;
+    const folderId = Number(req.params.id);
+    if (!Number.isInteger(folderId) || folderId <= 0) {
+      res.status(400).json({ error: "Invalid folder ID." });
+      return;
+    }
+    const folderRow = db
+      .prepare("SELECT id FROM folders WHERE id = ? AND user_id = ?")
+      .get(folderId, user.id) as { id: number } | undefined;
+    if (!folderRow) {
+      res.status(404).json({ error: "Folder not found." });
+      return;
+    }
+    const rows = db
+      .prepare(
+        `SELECT token_hash AS tokenHash, expires_at AS expiresAt, max_downloads AS maxDownloads,
+                download_count AS downloadCount, revoked, password_hash AS passwordHash, created_at AS createdAt
+         FROM folder_shares
+         WHERE folder_id = ?
+         ORDER BY created_at DESC`,
+      )
+      .all(folderId) as Array<{
+      tokenHash: string;
+      expiresAt: number;
+      maxDownloads: number | null;
+      downloadCount: number;
+      revoked: number;
+      passwordHash: string | null;
+      createdAt: number;
+    }>;
+    const now = Date.now();
+    res.json({
+      shares: rows.map((r) => ({
+        id: r.tokenHash.slice(0, 16),
+        expiresAt: r.expiresAt,
+        maxDownloads: r.maxDownloads,
+        downloadCount: r.downloadCount,
+        revoked: Boolean(r.revoked),
+        expired: r.expiresAt <= now,
+        hasPassword: Boolean(r.passwordHash),
+        createdAt: r.createdAt,
+      })),
+    });
+  });
+
+  router.delete("/folders/:id/shares/:prefix", auth, (req, res) => {
+    const user = req.user!;
+    const folderId = Number(req.params.id);
+    const prefix = String(req.params.prefix);
+    if (!Number.isInteger(folderId) || folderId <= 0 || !/^[a-f0-9]{16}$/.test(prefix)) {
+      res.status(400).json({ error: "Invalid share reference." });
+      return;
+    }
+    const folderRow = db
+      .prepare("SELECT id FROM folders WHERE id = ? AND user_id = ?")
+      .get(folderId, user.id) as { id: number } | undefined;
+    if (!folderRow) {
+      res.status(404).json({ error: "Folder not found." });
+      return;
+    }
+    db.prepare("UPDATE folder_shares SET revoked = 1 WHERE folder_id = ? AND token_hash LIKE ?").run(
+      folderId,
+      `${prefix}%`,
+    );
+    res.json({ ok: true });
+  });
+
   // Exchange share password for a 15-minute HttpOnly cookie (password never goes in the URL).
   router.post("/shares/:token/unlock", shareAccessLimiter, async (req, res) => {
     const token = String(req.params.token);
@@ -305,7 +436,7 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
     }
 
     const tokenHash = sha256Hex(token);
-    const row = db
+    let row = db
       .prepare(
         `SELECT s.expires_at, s.revoked, s.password_hash
          FROM shares s
@@ -315,6 +446,19 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
       .get(tokenHash) as
       | { expires_at: number; revoked: number; password_hash: string | null }
       | undefined;
+
+    if (!row) {
+      row = db
+        .prepare(
+          `SELECT fs.expires_at, fs.revoked, fs.password_hash
+           FROM folder_shares fs
+           JOIN folders fo ON fo.id = fs.folder_id
+           WHERE fs.token_hash = ?`,
+        )
+        .get(tokenHash) as
+        | { expires_at: number; revoked: number; password_hash: string | null }
+        | undefined;
+    }
 
     if (!row || row.revoked || row.expires_at <= Date.now()) {
       res.status(410).json({ error: "This share link is no longer active." });
@@ -364,7 +508,86 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
         }
       | undefined;
 
-    if (!row || row.revoked) {
+    if (!row) {
+      const folderRow = db
+        .prepare(
+          `SELECT fs.folder_id, fs.expires_at, fs.max_downloads, fs.download_count, fs.revoked, fs.password_hash,
+                  fo.name
+           FROM folder_shares fs
+           JOIN folders fo ON fo.id = fs.folder_id
+           WHERE fs.token_hash = ?`,
+        )
+        .get(tokenHash) as
+        | {
+            folder_id: number;
+            expires_at: number;
+            max_downloads: number | null;
+            download_count: number;
+            revoked: number;
+            password_hash: string | null;
+            name: string;
+          }
+        | undefined;
+
+      if (!folderRow || folderRow.revoked) {
+        res.status(410).json({ error: "This share link is no longer active." });
+        return;
+      }
+      if (folderRow.expires_at <= Date.now()) {
+        res.status(410).json({ error: "This share link has expired." });
+        return;
+      }
+      if (folderRow.max_downloads !== null && folderRow.download_count >= folderRow.max_downloads) {
+        res.status(410).json({ error: "This share link has reached its download limit." });
+        return;
+      }
+
+      const requiresPassword = Boolean(folderRow.password_hash);
+      const unlocked =
+        !requiresPassword || hasValidShareAuthCookie(req, config.sessionSecret, tokenHash);
+      if (requiresPassword && !unlocked) {
+        res.json({ kind: "folder", requiresPassword: true, unlocked: false });
+        return;
+      }
+
+      const fileRows = db
+        .prepare(
+          `SELECT f.id, f.name, COALESCE(SUM(p.size), 0) AS size, f.mime_type AS mimeType
+           FROM files f
+           JOIN parts p ON p.file_id = f.id
+           WHERE f.folder_id = ? AND f.status = 'saved' AND f.share_blocked = 0
+           GROUP BY f.id
+           ORDER BY f.name ASC`,
+        )
+        .all(folderRow.folder_id) as Array<{
+        id: number;
+        name: string;
+        size: number;
+        mimeType: string | null;
+      }>;
+
+      res.json({
+        kind: "folder",
+        requiresPassword,
+        unlocked: true,
+        folder: {
+          name: folderRow.name,
+          expiresAt: folderRow.expires_at,
+          maxDownloads: folderRow.max_downloads,
+          downloadCount: folderRow.download_count,
+          items: fileRows.map((f) => ({
+            // HMAC-sealed ID scoped to this exact share token — raw DB file_id is never leaked.
+            id: sealFileId(config.sessionSecret, tokenHash, f.id),
+            name: f.name,
+            size: Number(f.size),
+            mimeType: f.mimeType,
+          })),
+        },
+      });
+      return;
+    }
+
+    if (row.revoked) {
       res.status(410).json({ error: "This share link is no longer active." });
       return;
     }
@@ -383,6 +606,7 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
 
     if (requiresPassword && !unlocked) {
       res.json({
+        kind: "file",
         requiresPassword: true,
         unlocked: false,
       });
@@ -390,6 +614,7 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
     }
 
     res.json({
+      kind: "file",
       requiresPassword,
       unlocked: true,
       file: {
@@ -399,6 +624,134 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
         maxDownloads: row.max_downloads,
         downloadCount: row.download_count,
       },
+    });
+  });
+
+  // Download a single item from a shared folder using its HMAC-sealed ID.
+  router.get("/shares/:token/items/:sealedId/download", shareAccessLimiter, async (req, res) => {
+    const token = String(req.params.token);
+    const sealedId = String(req.params.sealedId);
+    if (!token || token.length < 32) {
+      res.status(404).json({ error: "Share link not found." });
+      return;
+    }
+
+    const tokenHash = sha256Hex(token);
+    const openedFileId = openFileId(config.sessionSecret, tokenHash, sealedId);
+    if (openedFileId === null) {
+      res.status(404).json({ error: "Shared file not found." });
+      return;
+    }
+
+    const folderShare = db
+      .prepare(
+        `SELECT folder_id, expires_at, max_downloads, download_count, revoked, password_hash
+         FROM folder_shares
+         WHERE token_hash = ?`,
+      )
+      .get(tokenHash) as
+      | {
+          folder_id: number;
+          expires_at: number;
+          max_downloads: number | null;
+          download_count: number;
+          revoked: number;
+          password_hash: string | null;
+        }
+      | undefined;
+
+    if (!folderShare || folderShare.revoked || folderShare.expires_at <= Date.now()) {
+      res.status(410).json({ error: "This share link is no longer active." });
+      return;
+    }
+    if (
+      folderShare.password_hash &&
+      !hasValidShareAuthCookie(req, config.sessionSecret, tokenHash)
+    ) {
+      res.status(403).json({ error: "Password required to download files from this folder." });
+      return;
+    }
+
+    const fileRow = db
+      .prepare(
+        `SELECT f.id, f.name, f.encrypted, COALESCE(SUM(p.size), 0) AS size
+         FROM files f
+         JOIN parts p ON p.file_id = f.id
+         WHERE f.id = ? AND f.folder_id = ? AND f.status = 'saved' AND f.share_blocked = 0
+         GROUP BY f.id`,
+      )
+      .get(openedFileId, folderShare.folder_id) as
+      | { id: number; name: string; encrypted: number; size: number }
+      | undefined;
+
+    if (!fileRow) {
+      res.status(404).json({ error: "Shared file not found." });
+      return;
+    }
+
+    const totalSize = Number(fileRow.size);
+    const parsedRange = parseSingleRange(req.headers.range, totalSize);
+    if (parsedRange === "invalid") {
+      res.setHeader("Content-Range", `bytes */${totalSize}`);
+      res.status(416).end();
+      return;
+    }
+
+    const part = db
+      .prepare(
+        `SELECT main_message_id, backup_message_id
+         FROM parts
+         WHERE file_id = ?
+         ORDER BY "index" ASC
+         LIMIT 1`,
+      )
+      .get(fileRow.id) as { main_message_id: number; backup_message_id: number } | undefined;
+    if (!part) {
+      res.status(404).json({ error: "File data is missing." });
+      return;
+    }
+
+    db.exec("BEGIN IMMEDIATE");
+    const fresh = db
+      .prepare(
+        "SELECT revoked, expires_at, max_downloads, download_count FROM folder_shares WHERE token_hash = ?",
+      )
+      .get(tokenHash) as
+      | {
+          revoked: number;
+          expires_at: number;
+          max_downloads: number | null;
+          download_count: number;
+        }
+      | undefined;
+
+    if (!fresh || fresh.revoked || fresh.expires_at <= Date.now()) {
+      db.exec("ROLLBACK");
+      res.status(410).json({ error: "This share link is no longer active." });
+      return;
+    }
+    const skipCount = parsedRange !== null && parsedRange.start > 0;
+    if (!skipCount) {
+      if (fresh.max_downloads !== null && fresh.download_count >= fresh.max_downloads) {
+        db.exec("ROLLBACK");
+        res.status(410).json({ error: "This share link has reached its download limit." });
+        return;
+      }
+      db.prepare("UPDATE folder_shares SET download_count = download_count + 1 WHERE token_hash = ?").run(
+        tokenHash,
+      );
+    }
+    db.exec("COMMIT");
+
+    await streamTelegramFile({
+      req,
+      res,
+      config,
+      fileName: fileRow.name,
+      totalSize,
+      part,
+      parsedRange,
+      encrypted: Boolean(fileRow.encrypted),
     });
   });
 

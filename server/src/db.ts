@@ -75,6 +75,17 @@ export function openDatabase(dataDir: string): DatabaseSync {
       created_at INTEGER NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS folder_shares (
+      token_hash TEXT PRIMARY KEY,
+      folder_id INTEGER NOT NULL REFERENCES folders(id) ON DELETE CASCADE,
+      expires_at INTEGER NOT NULL,
+      max_downloads INTEGER,
+      download_count INTEGER NOT NULL DEFAULT 0,
+      revoked INTEGER NOT NULL DEFAULT 0,
+      password_hash TEXT,
+      created_at INTEGER NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS reports (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       share_token_hash TEXT NOT NULL REFERENCES shares(token_hash) ON DELETE CASCADE,
