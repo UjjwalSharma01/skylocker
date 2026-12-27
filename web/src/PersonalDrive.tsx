@@ -24,6 +24,11 @@ import { blobToThumbnailDataUrl } from "./ui/thumbnail.ts";
 import { WorkspaceMenu } from "./ui/WorkspaceMenu.tsx";
 import { RichTextViewer, ZipEntriesViewer, parseZipEntries, type ZipEntryInfo } from "./ui/RichViewer.tsx";
 import { ShortcutsModal } from "./ui/ShortcutsModal.tsx";
+import {
+  getSavedAutoLockMinutes,
+  saveAutoLockMinutes,
+  type AutoLockMinutes,
+} from "./telegram/recovery.ts";
 
 interface PersonalDriveProps {
   cloudSignedIn: boolean;
@@ -144,6 +149,40 @@ export default function PersonalDrive({
       return false;
     }
   });
+  const [autoLockMinutes, setAutoLockMinutes] = useState<AutoLockMinutes>(() =>
+    getSavedAutoLockMinutes(),
+  );
+
+  function handleAutoLockChange(next: AutoLockMinutes) {
+    setAutoLockMinutes(next);
+    saveAutoLockMinutes(next);
+  }
+
+  // Idle auto-lock timer for Vault passphrase (Own Telegram)
+  useEffect(() => {
+    if (!encryptionEnabled || !vaultPassphrase || autoLockMinutes <= 0) return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const ms = autoLockMinutes * 60 * 1000;
+    const reset = () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        setVaultPassphrase("");
+        try {
+          sessionStorage.removeItem(VAULT_PASS_SESSION_KEY);
+        } catch {
+          // ignore
+        }
+        setNotice(`Vault auto-locked after ${autoLockMinutes} min of inactivity.`);
+      }, ms);
+    };
+    reset();
+    const events: Array<keyof WindowEventMap> = ["pointerdown", "keydown", "scroll"];
+    for (const evt of events) window.addEventListener(evt, reset, { passive: true });
+    return () => {
+      if (timer) clearTimeout(timer);
+      for (const evt of events) window.removeEventListener(evt, reset);
+    };
+  }, [encryptionEnabled, vaultPassphrase, autoLockMinutes]);
 
   function handleVaultToggle(next: boolean) {
     setEncryptionEnabled(next);
@@ -1952,6 +1991,8 @@ export default function PersonalDrive({
             onToggle: handleVaultToggle,
             passphrase: vaultPassphrase,
             onPassphraseChange: handleVaultPassphraseChange,
+            autoLockMinutes,
+            onAutoLockChange: handleAutoLockChange,
           }}
         />
       ) : null}
