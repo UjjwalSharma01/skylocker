@@ -43,12 +43,16 @@ import { RollText } from "./ui/RollText.tsx";
 import { PromptModal, type PromptModalState } from "./ui/PromptModal.tsx";
 import { SettingsSheet } from "./ui/SettingsSheet.tsx";
 import { GitHubLink, GitHubSidebarLink } from "./ui/GitHubLink.tsx";
+import { WorkspaceMenu } from "./ui/WorkspaceMenu.tsx";
 
 const DRAG_FILE_MIME = "application/x-skylocker-file-id";
 
 interface DriveProps {
   user: UserProfile;
+  telegramSignedIn: boolean;
   onLogout: () => Promise<void>;
+  onSwitchToTelegram: () => void;
+  onGoHome: () => void;
   onOpenAdmin?: () => void;
   loggingOut: boolean;
 }
@@ -115,7 +119,15 @@ function formatDate(timestamp: number): string {
   return new Date(timestamp).toLocaleString();
 }
 
-export default function Drive({ user, onLogout, onOpenAdmin, loggingOut }: DriveProps) {
+export default function Drive({
+  user,
+  telegramSignedIn,
+  onLogout,
+  onSwitchToTelegram,
+  onGoHome,
+  onOpenAdmin,
+  loggingOut,
+}: DriveProps) {
   const [folders, setFolders] = useState<FolderItem[]>([]);
   const [selectedFolder, setSelectedFolder] = useState<FolderFilter>("all");
   const [files, setFiles] = useState<FileItem[]>([]);
@@ -1001,14 +1013,16 @@ export default function Drive({ user, onLogout, onOpenAdmin, loggingOut }: Drive
                 >
                   Settings
                 </button>
-                <button
-                  type="button"
-                  onClick={() => void onLogout()}
-                  disabled={loggingOut}
-                  className="flex-1 rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-3 py-1.5 text-xs font-medium text-[var(--color-muted)] hover:text-[var(--color-ink)] hover:bg-[#222222] disabled:opacity-50 transition-colors whitespace-nowrap cursor-pointer"
-                >
-                  Log out
-                </button>
+                <WorkspaceMenu
+                  current="cloud"
+                  telegramSignedIn={telegramSignedIn}
+                  cloudSignedIn
+                  onSelectTelegram={onSwitchToTelegram}
+                  onSelectCloud={() => {}}
+                  onGoHome={onGoHome}
+                  onLogout={() => void onLogout()}
+                  loggingOut={loggingOut}
+                />
               </div>
             </div>
           </div>
@@ -1049,14 +1063,17 @@ export default function Drive({ user, onLogout, onOpenAdmin, loggingOut }: Drive
                 Admin
               </button>
             ) : null}
-            <button
-              type="button"
-              onClick={() => void onLogout()}
-              disabled={loggingOut}
-              className="rounded-[10px] border border-[var(--color-border-subtle)] px-2.5 py-1.5 text-xs font-medium text-[var(--color-muted)]"
-            >
-              Log out
-            </button>
+            <WorkspaceMenu
+              current="cloud"
+              telegramSignedIn={telegramSignedIn}
+              cloudSignedIn
+              onSelectTelegram={onSwitchToTelegram}
+              onSelectCloud={() => {}}
+              onGoHome={onGoHome}
+              onLogout={() => void onLogout()}
+              loggingOut={loggingOut}
+              compact
+            />
           </div>
         </header>
 

@@ -21,9 +21,13 @@ import { RollText } from "./ui/RollText.tsx";
 import { SettingsSheet } from "./ui/SettingsSheet.tsx";
 import { GitHubLink, GitHubSidebarLink } from "./ui/GitHubLink.tsx";
 import { blobToThumbnailDataUrl } from "./ui/thumbnail.ts";
+import { WorkspaceMenu } from "./ui/WorkspaceMenu.tsx";
 
 interface PersonalDriveProps {
+  cloudSignedIn: boolean;
   onLoggedOut: () => void;
+  onSwitchToCloud: () => void;
+  onGoHome: () => void;
 }
 
 type FolderFilter = "all" | "root" | string;
@@ -90,7 +94,12 @@ function getPersonalPreviewKind(
   return null;
 }
 
-export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
+export default function PersonalDrive({
+  cloudSignedIn,
+  onLoggedOut,
+  onSwitchToCloud,
+  onGoHome,
+}: PersonalDriveProps) {
   const [files, setFiles] = useState<SavedFileItem[]>([]);
   const [manifest, setManifest] = useState<FolderManifest>(() => loadCachedManifestSync());
   const [manifestRef, setManifestRef] = useState<ManifestRef>({ msgId: null, isDoc: false });
@@ -1129,18 +1138,20 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
               <button
                 type="button"
                 onClick={() => setShowSettings(true)}
-                className="flex-1 rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-3 py-1.5 text-xs font-medium text-[var(--color-ink)] hover:bg-[#222222] transition-colors cursor-pointer"
+                className="flex-1 rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-3 py-1.5 text-xs font-medium text-[var(--color-ink)] hover:bg-[#222222] transition-colors whitespace-nowrap cursor-pointer"
               >
                 Settings
               </button>
-              <button
-                type="button"
-                onClick={() => void handleLogout()}
-                disabled={loggingOut}
-                className="flex-1 rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-3 py-1.5 text-xs font-medium text-[var(--color-muted)] hover:text-[var(--color-ink)] hover:bg-[#222222] disabled:opacity-50 transition-colors cursor-pointer"
-              >
-                Log out
-              </button>
+              <WorkspaceMenu
+                current="telegram"
+                telegramSignedIn
+                cloudSignedIn={cloudSignedIn}
+                onSelectTelegram={() => {}}
+                onSelectCloud={onSwitchToCloud}
+                onGoHome={onGoHome}
+                onLogout={() => void handleLogout()}
+                loggingOut={loggingOut}
+              />
             </div>
           </div>
         </div>
@@ -1171,14 +1182,17 @@ export default function PersonalDrive({ onLoggedOut }: PersonalDriveProps) {
             >
               Settings
             </button>
-            <button
-              type="button"
-              onClick={() => void handleLogout()}
-              disabled={loggingOut}
-              className="rounded-[10px] border border-[var(--color-border-subtle)] px-2.5 py-1.5 text-xs font-medium text-[var(--color-muted)]"
-            >
-              Log out
-            </button>
+            <WorkspaceMenu
+              current="telegram"
+              telegramSignedIn
+              cloudSignedIn={cloudSignedIn}
+              onSelectTelegram={() => {}}
+              onSelectCloud={onSwitchToCloud}
+              onGoHome={onGoHome}
+              onLogout={() => void handleLogout()}
+              loggingOut={loggingOut}
+              compact
+            />
           </div>
         </header>
 

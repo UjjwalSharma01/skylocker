@@ -18,7 +18,28 @@ import { CLOUD_ENABLED } from "./config.ts";
 
 const Landing = lazy(() => import("./Landing.tsx"));
 
-type Mode = "landing" | "login" | "personal-drive";
+type View = "landing" | "login" | "cloud-drive" | "personal-drive";
+type LoginTab = "telegram" | "cloud";
+
+const LAST_VIEW_KEY = "skylocker_last_view";
+
+function saveLastView(v: "cloud-drive" | "personal-drive" | null) {
+  try {
+    if (v) localStorage.setItem(LAST_VIEW_KEY, v);
+    else localStorage.removeItem(LAST_VIEW_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function readLastView(): "cloud-drive" | "personal-drive" | null {
+  try {
+    const raw = localStorage.getItem(LAST_VIEW_KEY);
+    return raw === "cloud-drive" || raw === "personal-drive" ? raw : null;
+  } catch {
+    return null;
+  }
+}
 
 export default function App() {
   const [pathname, setPathname] = useState(() => window.location.pathname);
@@ -51,36 +72,33 @@ export default function App() {
 }
 
 function MainApp({ onNavigate }: { onNavigate: (path: "/" | "/privacy" | "/terms") => void }) {
-  const [mode, setMode] = useState<Mode>("landing");
+  const [view, setView] = useState<View>("landing");
+  const [loginTab, setLoginTab] = useState<LoginTab>("telegram");
   const [user, setUser] = useState<UserProfile | null>(null);
+  const [telegramSignedIn, setTelegramSignedIn] = useState(false);
+  const [showWorkspacePicker, setShowWorkspacePicker] = useState(false);
   const [checkingSession, setCheckingSession] = useState(true);
   const [showAdmin, setShowAdmin] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const [showOpening, setShowOpening] = useState(false);
 
-  // On startup: check Cloud session first; if none, auto-resume saved Telegram session
-  // directly into Drive without asking for phone number again.
+  // On startup: check BOTH Cloud session and saved browser-only Telegram session independently.
+  // Never force-log-out one when the other exists; reopen the last active workspace.
   useEffect(() => {
     let active = true;
 
     async function checkSessions() {
-      let foundUser: UserProfile | null = null;
+      let foundCloudUser: UserProfile | null = null;
+      let foundTelegram = false;
+
       if (CLOUD_ENABLED) {
         try {
-          foundUser = await fetchCurrentUser();
+          foundCloudUser = await fetchCurrentUser();
         } catch {
-          foundUser = null;
+          foundCloudUser = null;
         }
       }
 
-      if (!active) return;
-      if (foundUser) {
-        setUser(foundUser);
-        setCheckingSession(false);
-        return;
-      }
-
-      // Check for a saved browser-only Telegram session.
       try {
         const clientMod = await import("./telegram/client.ts");
         clientMod.clearLegacyBrowserCreds();
@@ -89,26 +107,41 @@ function MainApp({ onNavigate }: { onNavigate: (path: "/" | "/privacy" | "/terms
           const creds = authMod.getBundledApiCreds();
           if (creds) {
             await authMod.resumeBrowserSession(creds);
-            if (!active) return;
-            setMode("personal-drive");
-            setCheckingSession(false);
-            return;
+            foundTelegram = true;
+          } else {
+            clientMod.clearBrowserSessionStorage();
           }
-          // Keys missing — clear stale session and fall back to home.
-          clientMod.clearBrowserSessionStorage();
         }
       } catch {
-        // Session expired / revoked / unreachable — return cleanly to home.
         try {
           const clientMod = await import("./telegram/client.ts");
           clientMod.clearBrowserSessionStorage();
         } catch {
           // ignore
         }
-        if (active) setMode("landing");
+        foundTelegram = false;
       }
 
-      if (active) setCheckingSession(false);
+      if (!active) return;
+      setUser(foundCloudUser);
+      setTelegramSignedIn(foundTelegram);
+
+      const last = readLastView();
+      if (last === "personal-drive" && foundTelegram) {
+        setView("personal-drive");
+      } else if (last === "cloud-drive" && foundCloudUser) {
+        setView("cloud-drive");
+      } else if (foundTelegram && !foundCloudUser) {
+        setView("personal-drive");
+        saveLastView("personal-drive");
+      } else if (foundCloudUser) {
+        setView("cloud-drive");
+        saveLastView("cloud-drive");
+      } else {
+        setView("landing");
+      }
+
+      setCheckingSession(false);
     }
 
     void checkSessions();
@@ -117,20 +150,31 @@ function MainApp({ onNavigate }: { onNavigate: (path: "/" | "/privacy" | "/terms
     };
   }, []);
 
-  // Auto-resume a previously saved browser-only Telegram session when opening Login or switching tabs.
+  // Resume a previously saved browser-only Telegram session without asking for OTP again.
   async function tryResumePersonalSession(): Promise<boolean> {
     try {
       const clientMod = await import("./telegram/client.ts");
       clientMod.clearLegacyBrowserCreds();
+      if (clientMod.getActiveClient()) {
+        setTelegramSignedIn(true);
+        setShowAdmin(false);
+        setView("personal-drive");
+        saveLastView("personal-drive");
+        return true;
+      }
       if (clientMod.hasStoredBrowserSession()) {
         const authMod = await import("./telegram/auth.ts");
         const creds = authMod.getBundledApiCreds();
         if (creds) {
           await authMod.resumeBrowserSession(creds);
-          setMode("personal-drive");
+          setTelegramSignedIn(true);
+          setShowAdmin(false);
+          setView("personal-drive");
+          saveLastView("personal-drive");
           return true;
         }
       }
+      setTelegramSignedIn(false);
       return false;
     } catch {
       try {
@@ -139,28 +183,69 @@ function MainApp({ onNavigate }: { onNavigate: (path: "/" | "/privacy" | "/terms
       } catch {
         // ignore
       }
+      setTelegramSignedIn(false);
       return false;
     }
   }
 
-  async function handleOpenFromLanding() {
+  async function handleSelectTelegram() {
+    setShowWorkspacePicker(false);
+    setShowAdmin(false);
     const resumed = await tryResumePersonalSession();
-    if (!resumed) setMode("login");
+    if (!resumed) {
+      setLoginTab("telegram");
+      setView("login");
+    }
+  }
+
+  function handleSelectCloud() {
+    setShowWorkspacePicker(false);
+    setShowAdmin(false);
+    if (user && CLOUD_ENABLED) {
+      setView("cloud-drive");
+      saveLastView("cloud-drive");
+    } else {
+      setLoginTab("cloud");
+      setView("login");
+    }
+  }
+
+  function handleGoHome() {
+    setShowWorkspacePicker(false);
+    setShowAdmin(false);
+    setView("landing");
+  }
+
+  function handleOpenFromLanding() {
+    // If either workspace is already signed in, ask which one to open.
+    if (telegramSignedIn || user) {
+      setShowWorkspacePicker(true);
+      return;
+    }
+    setLoginTab("telegram");
+    setView("login");
   }
 
   async function handleCloudLogin(email: string, password: string) {
     const signedInUser = await logIn({ email, password });
     setShowOpening(true);
     setUser(signedInUser);
+    setShowAdmin(false);
+    setView("cloud-drive");
+    saveLastView("cloud-drive");
   }
 
   async function handleCloudSignup(email: string, password: string, inviteCode: string) {
     const signedInUser = await signUpWithInvite({ email, password, inviteCode });
     setShowOpening(true);
     setUser(signedInUser);
+    setShowAdmin(false);
+    setView("cloud-drive");
+    saveLastView("cloud-drive");
   }
 
-  async function handleLogout() {
+  // Logs out ONLY SkyLocker Cloud; keeps Telegram session stored locally untouched.
+  async function handleCloudLogout() {
     setLoggingOut(true);
     try {
       if (CLOUD_ENABLED) {
@@ -169,18 +254,17 @@ function MainApp({ onNavigate }: { onNavigate: (path: "/" | "/privacy" | "/terms
     } finally {
       setUser(null);
       setShowAdmin(false);
-      setMode("landing");
+      saveLastView(telegramSignedIn ? "personal-drive" : null);
+      setView("landing");
       setLoggingOut(false);
     }
   }
 
-  if (mode === "personal-drive") {
-    return (
-      <>
-        <PersonalDrive onLoggedOut={() => setMode("landing")} />
-        {showOpening ? <LockerOpening onDone={() => setShowOpening(false)} /> : null}
-      </>
-    );
+  // Called after PersonalDrive logs out Telegram ONLY; keeps Cloud session untouched.
+  function handleTelegramLoggedOut() {
+    setTelegramSignedIn(false);
+    saveLastView(user ? "cloud-drive" : null);
+    setView("landing");
   }
 
   if (checkingSession) {
@@ -194,12 +278,26 @@ function MainApp({ onNavigate }: { onNavigate: (path: "/" | "/privacy" | "/terms
     );
   }
 
-  if (user) {
+  if (view === "personal-drive") {
+    return (
+      <>
+        <PersonalDrive
+          cloudSignedIn={Boolean(user)}
+          onLoggedOut={handleTelegramLoggedOut}
+          onSwitchToCloud={handleSelectCloud}
+          onGoHome={handleGoHome}
+        />
+        {showOpening ? <LockerOpening onDone={() => setShowOpening(false)} /> : null}
+      </>
+    );
+  }
+
+  if (view === "cloud-drive" && user) {
     if (showAdmin && user.role === "owner") {
       return (
         <Admin
           onBack={() => setShowAdmin(false)}
-          onLogout={handleLogout}
+          onLogout={handleCloudLogout}
           loggingOut={loggingOut}
         />
       );
@@ -208,7 +306,10 @@ function MainApp({ onNavigate }: { onNavigate: (path: "/" | "/privacy" | "/terms
       <>
         <Drive
           user={user}
-          onLogout={handleLogout}
+          telegramSignedIn={telegramSignedIn}
+          onLogout={handleCloudLogout}
+          onSwitchToTelegram={() => void handleSelectTelegram()}
+          onGoHome={handleGoHome}
           onOpenAdmin={user.role === "owner" ? () => setShowAdmin(true) : undefined}
           loggingOut={loggingOut}
         />
@@ -217,36 +318,127 @@ function MainApp({ onNavigate }: { onNavigate: (path: "/" | "/privacy" | "/terms
     );
   }
 
-  if (mode === "landing") {
+  if (view === "landing") {
     return (
-      <Suspense
-        fallback={
-          <div className="min-h-screen bg-[var(--color-page)] text-[var(--color-muted)] flex items-center justify-center px-5">
-            <p className="text-sm inline-flex items-center gap-2">
-              <span>Opening your locker</span>
-              <LoadingDots label="Opening your locker" className="text-[#0A66F5]" />
-            </p>
+      <>
+        <Suspense
+          fallback={
+            <div className="min-h-screen bg-[var(--color-page)] text-[var(--color-muted)] flex items-center justify-center px-5">
+              <p className="text-sm inline-flex items-center gap-2">
+                <span>Opening your locker</span>
+                <LoadingDots label="Opening your locker" className="text-[#0A66F5]" />
+              </p>
+            </div>
+          }
+        >
+          <Landing
+            onOpenLogin={handleOpenFromLanding}
+            onOpenLegal={(doc) => onNavigate(doc === "privacy" ? "/privacy" : "/terms")}
+          />
+        </Suspense>
+
+        {showWorkspacePicker ? (
+          <div
+            className="fixed inset-0 z-50 bg-[#0B0B0B]/80 backdrop-blur-xs flex items-center justify-center p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Choose workspace"
+            onClick={() => setShowWorkspacePicker(false)}
+          >
+            <div
+              className="w-full max-w-sm rounded-[24px] border border-[var(--color-border-subtle)] bg-[#161616] p-6 space-y-4 shadow-2xl sl-slide-in"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="space-y-1">
+                <h2 className="font-display font-semibold text-xl text-[#F2F2F2]">
+                  Choose workspace
+                </h2>
+                <p className="text-xs text-[#9A9A9A]">
+                  Switch anytime without logging out of either account.
+                </p>
+              </div>
+
+              <div className="space-y-2.5">
+                <button
+                  type="button"
+                  onClick={() => void handleSelectTelegram()}
+                  className="w-full rounded-[16px] border border-[var(--color-border-subtle)] bg-[#0B0B0B] hover:border-[#3B82F6]/60 px-4 py-3.5 text-left flex items-center justify-between gap-3 transition-colors cursor-pointer"
+                >
+                  <div className="space-y-0.5">
+                    <p className="text-sm font-semibold text-[#F2F2F2]">Your own Telegram</p>
+                    <p className="text-xs text-[#9A9A9A]">
+                      {telegramSignedIn ? "Saved session ready" : "Sign in with phone & OTP"}
+                    </p>
+                  </div>
+                  <span
+                    className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-medium ${
+                      telegramSignedIn
+                        ? "bg-emerald-500/15 text-emerald-300"
+                        : "bg-[#242424] text-[#9A9A9A]"
+                    }`}
+                  >
+                    {telegramSignedIn ? "Open" : "Sign in"}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleSelectCloud}
+                  className="w-full rounded-[16px] border border-[var(--color-border-subtle)] bg-[#0B0B0B] hover:border-[#CFC6FF]/60 px-4 py-3.5 text-left flex items-center justify-between gap-3 transition-colors cursor-pointer"
+                >
+                  <div className="space-y-0.5">
+                    <p className="text-sm font-semibold text-[#F2F2F2]">
+                      {CLOUD_ENABLED ? "SkyLocker Cloud" : "Email / SkyLocker"}
+                    </p>
+                    <p className="text-xs text-[#9A9A9A]">
+                      {!CLOUD_ENABLED
+                        ? "Under development"
+                        : user
+                          ? user.email
+                          : "Sign in with email & password"}
+                    </p>
+                  </div>
+                  <span
+                    className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-medium ${
+                      !CLOUD_ENABLED
+                        ? "bg-[#FFB020]/15 text-[#FFD59A]"
+                        : user
+                          ? "bg-emerald-500/15 text-emerald-300"
+                          : "bg-[#242424] text-[#9A9A9A]"
+                    }`}
+                  >
+                    {!CLOUD_ENABLED ? "Soon" : user ? "Open" : "Sign in"}
+                  </span>
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setShowWorkspacePicker(false)}
+                className="w-full rounded-[12px] border border-[var(--color-border-subtle)] px-4 py-2 text-xs font-medium text-[#9A9A9A] hover:text-[#F2F2F2] cursor-pointer"
+              >
+                Cancel
+              </button>
+            </div>
           </div>
-        }
-      >
-        <Landing
-          onOpenLogin={() => void handleOpenFromLanding()}
-          onOpenLegal={(doc) => onNavigate(doc === "privacy" ? "/privacy" : "/terms")}
-        />
-      </Suspense>
+        ) : null}
+      </>
     );
   }
 
   return (
     <Login
-      initialStorageMode="telegram"
-      onBackToLanding={() => setMode("landing")}
+      key={loginTab}
+      initialStorageMode={loginTab}
+      onBackToLanding={handleGoHome}
       onCloudLogin={handleCloudLogin}
       onCloudSignup={handleCloudSignup}
       onResumeTelegram={tryResumePersonalSession}
       onTelegramSignedIn={() => {
+        setTelegramSignedIn(true);
         setShowOpening(true);
-        setMode("personal-drive");
+        setView("personal-drive");
+        saveLastView("personal-drive");
       }}
     />
   );
