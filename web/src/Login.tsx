@@ -12,14 +12,17 @@ import { CountryPicker } from "./ui/CountryPicker";
 import { GITHUB_REPO_URL, GitHubIcon } from "./ui/GitHubLink";
 import { CLOUD_ENABLED, SUPPORT_UPI_ID, SUPPORT_UPI_URL } from "./config.ts";
 import { QrCode } from "./ui/QrCode.tsx";
+import type { AuthResult } from "./api.ts";
 
 type StorageMode = "telegram" | "cloud";
 type PromptKind = "code" | "password" | "email" | "emailCode";
 
 interface LoginProps {
   onBackToLanding: () => void;
-  onCloudLogin: (email: string, password: string) => Promise<void>;
-  onCloudSignup: (email: string, password: string, inviteCode: string) => Promise<void>;
+  onCloudLogin: (email: string, password: string) => Promise<AuthResult>;
+  onCloudSignup: (email: string, password: string, inviteCode: string) => Promise<AuthResult>;
+  onVerifyEmailOtp: (email: string, code: string) => Promise<void>;
+  onResendEmailOtp: (email: string) => Promise<void>;
   onResumeTelegram: () => Promise<boolean>;
   onTelegramSignedIn: () => void;
   initialStorageMode?: StorageMode;
@@ -80,6 +83,8 @@ export default function Login({
   onBackToLanding,
   onCloudLogin,
   onCloudSignup,
+  onVerifyEmailOtp,
+  onResendEmailOtp,
   onResumeTelegram,
   onTelegramSignedIn,
   initialStorageMode = "telegram",
@@ -99,6 +104,14 @@ export default function Login({
   const [inviteCode, setInviteCode] = useState("");
   const [isNewUser, setIsNewUser] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+
+  // Email OTP verification state
+  const [otpEmail, setOtpEmail] = useState<string | null>(null);
+  const [otpDigits, setOtpDigits] = useState<string[]>(Array(CODE_BOX_COUNT).fill(""));
+  const [otpCooldown, setOtpCooldown] = useState(0);
+  const [otpResending, setOtpResending] = useState(false);
+  const [otpNotice, setOtpNotice] = useState<string | null>(null);
+  const otpRefs = useRef<Array<HTMLInputElement | null>>([]);
 
   // Telegram form state — env keys only (VITE_API_ID / VITE_API_HASH in web/.env.local)
   const [countryCode, setCountryCode] = useState("+91");
@@ -163,15 +176,29 @@ export default function Login({
     }
   }
 
+  useEffect(() => {
+    if (!otpEmail || otpCooldown <= 0) return;
+    const id = window.setInterval(() => {
+      setOtpCooldown((prev) => (prev > 1 ? prev - 1 : 0));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [otpEmail, otpCooldown]);
+
   async function handleCloudSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setError(null);
+    setOtpNotice(null);
     setSubmitting(true);
     try {
-      if (isNewUser) {
-        await onCloudSignup(email, password, inviteCode.trim());
-      } else {
-        await onCloudLogin(email, password);
+      const result = isNewUser
+        ? await onCloudSignup(email, password, inviteCode.trim())
+        : await onCloudLogin(email, password);
+      if (result.requiresOtp) {
+        setOtpEmail(result.email);
+        setOtpDigits(Array(CODE_BOX_COUNT).fill(""));
+        setOtpCooldown(45);
+        setOtpNotice(`We sent a 6-digit code to ${result.email}.`);
+        return;
       }
       setPassword("");
       setInviteCode("");
@@ -179,6 +206,90 @@ export default function Login({
       showError(err instanceof Error ? err.message : "Something went wrong. Please try again.");
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  function handleOtpChange(idx: number, raw: string) {
+    const digits = raw.replace(/\D/g, "");
+    if (!digits) {
+      const next = [...otpDigits];
+      next[idx] = "";
+      setOtpDigits(next);
+      return;
+    }
+    const next = [...otpDigits];
+    if (digits.length > 1) {
+      for (let i = 0; i < digits.length && idx + i < CODE_BOX_COUNT; i += 1) {
+        next[idx + i] = digits[i];
+      }
+      setOtpDigits(next);
+      const focusIdx = Math.min(idx + digits.length, CODE_BOX_COUNT - 1);
+      otpRefs.current[focusIdx]?.focus();
+      return;
+    }
+    next[idx] = digits;
+    setOtpDigits(next);
+    if (idx < CODE_BOX_COUNT - 1) {
+      otpRefs.current[idx + 1]?.focus();
+    }
+  }
+
+  function handleOtpKeyDown(idx: number, e: KeyboardEvent<HTMLInputElement>) {
+    if (e.key === "Backspace" && !otpDigits[idx] && idx > 0) {
+      otpRefs.current[idx - 1]?.focus();
+    }
+  }
+
+  function handleOtpPaste(e: ClipboardEvent<HTMLInputElement>) {
+    const pasted = e.clipboardData.getData("text").replace(/\D/g, "");
+    if (!pasted) return;
+    e.preventDefault();
+    const next = Array(CODE_BOX_COUNT).fill("");
+    for (let i = 0; i < Math.min(pasted.length, CODE_BOX_COUNT); i += 1) {
+      next[i] = pasted[i];
+    }
+    setOtpDigits(next);
+    const focusIdx = Math.min(pasted.length, CODE_BOX_COUNT) - 1;
+    if (focusIdx >= 0) otpRefs.current[focusIdx]?.focus();
+  }
+
+  async function handleOtpSubmit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!otpEmail) return;
+    const code = otpDigits.join("").trim();
+    if (code.length !== CODE_BOX_COUNT) {
+      showError("Enter all 6 digits from your email.");
+      return;
+    }
+    setError(null);
+    setSubmitting(true);
+    try {
+      await onVerifyEmailOtp(otpEmail, code);
+      setPassword("");
+      setInviteCode("");
+      setOtpEmail(null);
+      setOtpDigits(Array(CODE_BOX_COUNT).fill(""));
+    } catch (err) {
+      showError(err instanceof Error ? err.message : "Invalid or expired code.");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleOtpResend() {
+    if (!otpEmail || otpCooldown > 0 || otpResending) return;
+    setError(null);
+    setOtpResending(true);
+    try {
+      await onResendEmailOtp(otpEmail);
+      setOtpCooldown(45);
+      setOtpDigits(Array(CODE_BOX_COUNT).fill(""));
+      setOtpNotice(`A fresh 6-digit code was sent to ${otpEmail}.`);
+      otpRefs.current[0]?.focus();
+    } catch (err) {
+      showError(err instanceof Error ? err.message : "Could not resend code. Please wait a moment.");
+    } finally {
+      setOtpResending(false);
     }
   }
 
@@ -943,6 +1054,98 @@ export default function Login({
                   <RollText>Use Self Host now</RollText>
                 </button>
               </div>
+            </section>
+          ) : otpEmail ? (
+            <section className="space-y-5 sl-slide-in" key="cloud-otp-panel">
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="font-display font-semibold text-xl text-[var(--color-ink)]">
+                    Verify your email
+                  </h2>
+                  <span className="rounded-full border border-[#0A66F5]/35 bg-[#0A66F5]/12 px-2.5 py-1 text-[11px] font-medium text-[#7BAEFF]">
+                    6-digit code
+                  </span>
+                </div>
+                <p className="text-xs text-[var(--color-muted)] leading-relaxed">
+                  {otpNotice ?? `We sent a 6-digit verification code to ${otpEmail}.`} Check your spam folder if you don&apos;t see it.
+                </p>
+              </div>
+
+              <form onSubmit={(e) => void handleOtpSubmit(e)} className="space-y-4">
+                <div className="flex items-center justify-between gap-2.5">
+                  {otpDigits.map((digit, idx) => (
+                    <input
+                      key={idx}
+                      ref={(el) => {
+                        otpRefs.current[idx] = el;
+                      }}
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete={idx === 0 ? "one-time-code" : "off"}
+                      autoFocus={idx === 0}
+                      maxLength={CODE_BOX_COUNT}
+                      aria-label={`Email code digit ${idx + 1}`}
+                      value={digit}
+                      onChange={(e) => handleOtpChange(idx, e.target.value)}
+                      onKeyDown={(e) => handleOtpKeyDown(idx, e)}
+                      onPaste={handleOtpPaste}
+                      className="h-14 w-full rounded-[14px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] text-center text-2xl font-display font-semibold text-[var(--color-ink)] focus:border-[#0A66F5] focus:outline-none transition-colors"
+                    />
+                  ))}
+                </div>
+
+                {error ? (
+                  <div
+                    key={errorKey}
+                    role="alert"
+                    className="sl-shake rounded-[14px] border border-[#FF5C5C]/40 bg-[#FF5C5C]/10 px-4 py-3 text-sm text-[#FF9B9B]"
+                  >
+                    {error}
+                  </div>
+                ) : null}
+
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="w-full rounded-[14px] bg-[#0A66F5] text-[#F2F2F2] px-5 py-3.5 text-base font-medium hover:bg-[#2577F7] disabled:opacity-50 transition-colors cursor-pointer inline-flex items-center justify-center gap-2.5"
+                >
+                  {submitting ? (
+                    <>
+                      <span>Verifying</span>
+                      <LoadingDots label="Verifying code" />
+                    </>
+                  ) : (
+                    <RollText>Verify &amp; sign in</RollText>
+                  )}
+                </button>
+
+                <div className="flex items-center justify-between gap-2 pt-1 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOtpEmail(null);
+                      setOtpDigits(Array(CODE_BOX_COUNT).fill(""));
+                      setError(null);
+                      setOtpNotice(null);
+                    }}
+                    className="text-[var(--color-muted)] hover:text-[var(--color-ink)] transition-colors cursor-pointer"
+                  >
+                    &larr; Back
+                  </button>
+                  <button
+                    type="button"
+                    disabled={otpCooldown > 0 || otpResending}
+                    onClick={() => void handleOtpResend()}
+                    className="text-[#7BAEFF] hover:text-[#9EC5FF] disabled:text-[var(--color-muted)] disabled:cursor-not-allowed transition-colors cursor-pointer"
+                  >
+                    {otpResending
+                      ? "Sending..."
+                      : otpCooldown > 0
+                        ? `Resend code (${otpCooldown}s)`
+                        : "Resend code"}
+                  </button>
+                </div>
+              </form>
             </section>
           ) : (
             <section className="space-y-5 sl-slide-in" key="cloud-panel">

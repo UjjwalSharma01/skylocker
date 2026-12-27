@@ -32,6 +32,8 @@ async function main() {
     sessionSecret: "test-session-secret-for-security-suite",
     dbBackupKey: "test-backup-key",
     ownerEmail: null,
+    resendApiKey: null,
+    emailFrom: "SkyLocker <onboarding@resend.dev>",
     port: 0,
     dataDir: tmp,
     tmpDir: path.join(tmp, "tmp"),

@@ -3,7 +3,10 @@ import {
   fetchCurrentUser,
   logIn,
   logOut,
+  resendEmailOtp,
   signUpWithInvite,
+  verifyEmailOtp,
+  type AuthResult,
   type UserProfile,
 } from "./api.ts";
 import Drive from "./Drive.tsx";
@@ -226,17 +229,38 @@ function MainApp({ onNavigate }: { onNavigate: (path: "/" | "/privacy" | "/terms
     setView("login");
   }
 
-  async function handleCloudLogin(email: string, password: string) {
-    const signedInUser = await logIn({ email, password });
+  async function handleCloudLogin(email: string, password: string): Promise<AuthResult> {
+    const result = await logIn({ email, password });
+    if (result.requiresOtp) {
+      return result;
+    }
     setShowOpening(true);
-    setUser(signedInUser);
+    setUser(result.user);
     setShowAdmin(false);
     setView("cloud-drive");
     saveLastView("cloud-drive");
+    return result;
   }
 
-  async function handleCloudSignup(email: string, password: string, inviteCode: string) {
-    const signedInUser = await signUpWithInvite({ email, password, inviteCode });
+  async function handleCloudSignup(
+    email: string,
+    password: string,
+    inviteCode: string,
+  ): Promise<AuthResult> {
+    const result = await signUpWithInvite({ email, password, inviteCode });
+    if (result.requiresOtp) {
+      return result;
+    }
+    setShowOpening(true);
+    setUser(result.user);
+    setShowAdmin(false);
+    setView("cloud-drive");
+    saveLastView("cloud-drive");
+    return result;
+  }
+
+  async function handleVerifyEmailOtp(email: string, code: string) {
+    const signedInUser = await verifyEmailOtp(email, code);
     setShowOpening(true);
     setUser(signedInUser);
     setShowAdmin(false);
@@ -431,6 +455,8 @@ function MainApp({ onNavigate }: { onNavigate: (path: "/" | "/privacy" | "/terms
       onBackToLanding={handleGoHome}
       onCloudLogin={handleCloudLogin}
       onCloudSignup={handleCloudSignup}
+      onVerifyEmailOtp={handleVerifyEmailOtp}
+      onResendEmailOtp={resendEmailOtp}
       onResumeTelegram={tryResumePersonalSession}
       onTelegramSignedIn={() => {
         setTelegramSignedIn(true);

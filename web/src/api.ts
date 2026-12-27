@@ -56,27 +56,58 @@ export async function fetchCurrentUser(): Promise<UserProfile | null> {
   return data.user;
 }
 
+export type AuthResult =
+  | { user: UserProfile; requiresOtp?: false }
+  | { requiresOtp: true; email: string };
+
 export async function signUpWithInvite(input: {
   email: string;
   password: string;
   inviteCode?: string;
-}): Promise<UserProfile> {
-  const data = await requestJson<{ user: UserProfile }>("/api/auth/signup", {
-    method: "POST",
-    body: JSON.stringify(input),
-  });
-  return data.user;
+}): Promise<AuthResult> {
+  const data = await requestJson<{ user?: UserProfile; requiresOtp?: boolean; email?: string }>(
+    "/api/auth/signup",
+    {
+      method: "POST",
+      body: JSON.stringify(input),
+    },
+  );
+  if (data.requiresOtp && data.email) {
+    return { requiresOtp: true, email: data.email };
+  }
+  return { user: data.user as UserProfile };
 }
 
 export async function logIn(input: {
   email: string;
   password: string;
-}): Promise<UserProfile> {
-  const data = await requestJson<{ user: UserProfile }>("/api/auth/login", {
+}): Promise<AuthResult> {
+  const data = await requestJson<{ user?: UserProfile; requiresOtp?: boolean; email?: string }>(
+    "/api/auth/login",
+    {
+      method: "POST",
+      body: JSON.stringify(input),
+    },
+  );
+  if (data.requiresOtp && data.email) {
+    return { requiresOtp: true, email: data.email };
+  }
+  return { user: data.user as UserProfile };
+}
+
+export async function verifyEmailOtp(email: string, code: string): Promise<UserProfile> {
+  const data = await requestJson<{ user: UserProfile }>("/api/auth/verify-otp", {
     method: "POST",
-    body: JSON.stringify(input),
+    body: JSON.stringify({ email, code }),
   });
   return data.user;
+}
+
+export async function resendEmailOtp(email: string): Promise<void> {
+  await requestJson<{ ok: boolean }>("/api/auth/resend-otp", {
+    method: "POST",
+    body: JSON.stringify({ email }),
+  });
 }
 
 export async function logOut(): Promise<void> {

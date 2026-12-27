@@ -121,6 +121,14 @@ export function openDatabase(dataDir: string): DatabaseSync {
       target_name TEXT NOT NULL,
       created_at INTEGER NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS email_otps (
+      email TEXT PRIMARY KEY COLLATE NOCASE,
+      code_hash TEXT NOT NULL,
+      expires_at INTEGER NOT NULL,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL
+    );
   `);
 
   // Safe migrations for existing Phase 3 databases.
@@ -211,6 +219,10 @@ export function openDatabase(dataDir: string): DatabaseSync {
   );
   if (!userCols.has("default_folders_seeded")) {
     db.exec("ALTER TABLE users ADD COLUMN default_folders_seeded INTEGER NOT NULL DEFAULT 0");
+  }
+  if (!userCols.has("email_verified")) {
+    // Existing users stay verified (DEFAULT 1) so nobody gets locked out when enabling Email OTP.
+    db.exec("ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 1");
   }
 
   const folderCols = new Set(

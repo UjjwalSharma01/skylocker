@@ -25,6 +25,8 @@ export interface AppConfig {
   sessionSecret: string;
   dbBackupKey: string;
   ownerEmail: string | null;
+  resendApiKey: string | null;
+  emailFrom: string;
   port: number;
   dataDir: string;
   tmpDir: string;
@@ -75,6 +77,8 @@ export function loadConfig(): AppConfig {
     sessionSecret: process.env.SESSION_SECRET!.trim(),
     dbBackupKey: process.env.DB_BACKUP_KEY!.trim(),
     ownerEmail: process.env.OWNER_EMAIL?.trim().toLowerCase() || null,
+    resendApiKey: process.env.RESEND_API_KEY?.trim() || null,
+    emailFrom: process.env.EMAIL_FROM?.trim() || "SkyLocker <onboarding@resend.dev>",
     port,
     dataDir: path.resolve(rootDir, "data"),
     tmpDir: path.resolve(rootDir, "tmp"),

@@ -23,6 +23,7 @@ import {
 } from "./files.js";
 import { createSharesRouter } from "./shares.js";
 import { createAdminRouter } from "./admin.js";
+import { issueAndSendOtp, verifyOtpCode } from "./emailOtp.js";
 import { runDatabaseBackup } from "./backup.js";
 import { retryPendingDeletes } from "./deleteFile.js";
 
@@ -137,11 +138,14 @@ app.post("/api/auth/signup", authLimiter, async (req, res) => {
     }
     const now = Date.now();
 
+    const requireEmailOtp = Boolean(config.resendApiKey) && email !== config.ownerEmail;
+    const emailVerified = requireEmailOtp ? 0 : 1;
+
     const inserted = db
       .prepare(
-        "INSERT INTO users (email, password_hash, role, created_at) VALUES (?, ?, ?, ?)",
+        "INSERT INTO users (email, password_hash, role, email_verified, created_at) VALUES (?, ?, ?, ?, ?)",
       )
-      .run(email, passwordHash, role, now);
+      .run(email, passwordHash, role, emailVerified, now);
     const userId = Number(inserted.lastInsertRowid);
 
     if (codeHash) {
@@ -155,6 +159,12 @@ app.post("/api/auth/signup", authLimiter, async (req, res) => {
       .get(userId) as { quota_bytes: number };
 
     db.exec("COMMIT");
+
+    if (requireEmailOtp) {
+      await issueAndSendOtp(db, config, email);
+      res.status(201).json({ requiresOtp: true, email });
+      return;
+    }
 
     const session = createSession(db, userId);
     setSessionCookie(req, res, session.token);
@@ -189,7 +199,7 @@ app.post("/api/auth/login", authLimiter, async (req, res) => {
 
   const row = db
     .prepare(
-      "SELECT id, email, password_hash, role, quota_bytes, blocked FROM users WHERE email = ?",
+      "SELECT id, email, password_hash, role, quota_bytes, blocked, email_verified FROM users WHERE email = ?",
     )
     .get(email) as
     | {
@@ -199,6 +209,7 @@ app.post("/api/auth/login", authLimiter, async (req, res) => {
         role: "owner" | "user";
         quota_bytes: number;
         blocked: number;
+        email_verified: number;
       }
     | undefined;
 
@@ -218,6 +229,16 @@ app.post("/api/auth/login", authLimiter, async (req, res) => {
     return;
   }
 
+  if (config.resendApiKey && !row.email_verified && row.role !== "owner") {
+    try {
+      await issueAndSendOtp(db, config, row.email, { enforceCooldown: true });
+    } catch {
+      // Even if on cooldown, still prompt for the existing valid OTP.
+    }
+    res.json({ requiresOtp: true, email: row.email });
+    return;
+  }
+
   const session = createSession(db, row.id);
   setSessionCookie(req, res, session.token);
 
@@ -229,6 +250,84 @@ app.post("/api/auth/login", authLimiter, async (req, res) => {
       quotaBytes: row.quota_bytes,
     },
   });
+});
+
+app.post("/api/auth/verify-otp", authLimiter, (req, res) => {
+  const email = typeof req.body?.email === "string" ? req.body.email.trim().toLowerCase() : "";
+  const code = typeof req.body?.code === "string" ? req.body.code.trim() : "";
+
+  if (!email || !code) {
+    res.status(400).json({ error: "Please enter your email and 6-digit code." });
+    return;
+  }
+
+  const row = db
+    .prepare("SELECT id, email, role, quota_bytes, blocked FROM users WHERE email = ?")
+    .get(email) as
+    | { id: number; email: string; role: "owner" | "user"; quota_bytes: number; blocked: number }
+    | undefined;
+
+  if (!row) {
+    res.status(400).json({ error: "Invalid verification request." });
+    return;
+  }
+  if (row.blocked) {
+    res.status(403).json({ error: "This account has been blocked by the owner." });
+    return;
+  }
+
+  const result = verifyOtpCode(db, email, code);
+  if (!result.ok) {
+    res.status(400).json({ error: result.error });
+    return;
+  }
+
+  db.prepare("UPDATE users SET email_verified = 1 WHERE id = ?").run(row.id);
+
+  const session = createSession(db, row.id);
+  setSessionCookie(req, res, session.token);
+
+  res.json({
+    user: {
+      id: row.id,
+      email: row.email,
+      role: row.role,
+      quotaBytes: row.quota_bytes,
+    },
+  });
+});
+
+app.post("/api/auth/resend-otp", authLimiter, async (req, res) => {
+  const email = typeof req.body?.email === "string" ? req.body.email.trim().toLowerCase() : "";
+  if (!email || !config.resendApiKey) {
+    res.status(400).json({ error: "Cannot resend code right now." });
+    return;
+  }
+
+  const row = db
+    .prepare("SELECT id, email_verified, blocked FROM users WHERE email = ?")
+    .get(email) as { id: number; email_verified: number; blocked: number } | undefined;
+
+  if (!row || row.blocked || row.email_verified) {
+    // Always return neutral response so callers can't enumerate accounts.
+    res.json({ ok: true });
+    return;
+  }
+
+  try {
+    const sent = await issueAndSendOtp(db, config, email, { enforceCooldown: true });
+    if (!sent.ok) {
+      res.status(429).json({
+        error: `Please wait ${sent.retryAfterSec}s before requesting a new code.`,
+      });
+      return;
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : "Could not resend verification code.",
+    });
+  }
 });
 
 app.post("/api/auth/logout", (req, res) => {
