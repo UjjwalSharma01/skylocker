@@ -8,93 +8,123 @@
 
 <a href="https://skylocker.pages.dev"><img src="https://img.shields.io/badge/Open%20SkyLocker%20%E2%86%92-0A66F5?style=for-the-badge&logo=cloudflare&logoColor=F2F2F2" alt="Open SkyLocker" /></a>
 <a href="https://github.com/tanmayxverma/skylocker"><img src="https://img.shields.io/badge/Star%20on%20GitHub-161616?style=for-the-badge&logo=github&logoColor=F2F2F2" alt="Star on GitHub" /></a>
+<a href="https://bookieupi.lovable.app"><img src="https://img.shields.io/badge/Support%20via%20UPI-FF8A2A?style=for-the-badge" alt="Support via UPI" /></a>
 
-<img src="https://img.shields.io/badge/React%2019-0A66F5?style=flat-square&logo=react&logoColor=white" alt="React 19" /> <img src="https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript" /> <img src="https://img.shields.io/badge/Node.js-339933?style=flat-square&logo=nodedotjs&logoColor=white" alt="Node.js" /> <img src="https://img.shields.io/badge/Telegram%20API-26A5E4?style=flat-square&logo=telegram&logoColor=white" alt="Telegram API" /> <img src="https://img.shields.io/badge/Cloudflare%20Pages-F38020?style=flat-square&logo=cloudflarepages&logoColor=white" alt="Cloudflare Pages" />
+<img src="https://img.shields.io/badge/React%2019-0A66F5?style=flat-square&logo=react&logoColor=white" alt="React 19" /> <img src="https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript" /> <img src="https://img.shields.io/badge/Node.js%2022.5%2B-339933?style=flat-square&logo=nodedotjs&logoColor=white" alt="Node.js 22.5+" /> <img src="https://img.shields.io/badge/SQLite-003B57?style=flat-square&logo=sqlite&logoColor=white" alt="SQLite" /> <img src="https://img.shields.io/badge/Telegram%20API-26A5E4?style=flat-square&logo=telegram&logoColor=white" alt="Telegram API" /> <img src="https://img.shields.io/badge/Cloudflare%20Pages-F38020?style=flat-square&logo=cloudflarepages&logoColor=white" alt="Cloudflare Pages" />
 
 <a href="https://skylocker.pages.dev"><img src="docs/hero.jpg" alt="SkyLocker landing page" width="100%" /></a>
 
-[Modes](#two-ways-to-store) · [Features](#features) · [Quick start](#quick-start) · [Deploy](#deploy) · [Support](#support)
+[Why](#why-this-exists) · [How it works](#how-it-works) · [Modes](#two-ways-to-store) · [Features](#features) · [Architecture](#architecture) · [Quick start](#quick-start) · [Deploy](#deploy) · [Support](#support)
 
 </div>
 
-## 💡 What is SkyLocker?
+## What is SkyLocker?
 
-SkyLocker turns Telegram into a drive you can actually browse. Telegram keeps the files; SkyLocker adds folders, previews, search and a clean interface.
+SkyLocker turns Telegram into a fast, structured drive you can actually browse. Telegram stores the bytes; SkyLocker handles folders, instant previews, encryption, notes, search, and sharing.
 
-- 📦 **No storage bill.** Your files sit in a private channel in your own account.
-- 🔒 **No middleman.** In the live mode, files go straight from your browser to Telegram.
-- 🧭 **Easy to find things.** Folders, previews and search instead of scrolling a chat.
+- **No storage bill.** Your files sit in a private channel inside your own Telegram account.
+- **No middleman.** In the live mode, MTProto traffic goes straight from your browser to Telegram.
+- **Built like a real drive.** Folders, thumbnails, Markdown notes, video seeking, and keyboard search instead of scrolling a chat thread.
 
-## ⚙️ How it works
+<a id="why-this-exists"></a>
+
+## Why this exists
+
+We saw this meme floating around on X. **So we took it literally and built a whole drive.**
+
+<div align="center">
+  <img src="docs/tg-meme.png" alt="Parody tweet meme joking about Telegram being free storage" width="520" />
+  <br />
+  <p align="center"><sub><a href="https://x.com/telegram/status/2136470771820093480">Source: the post on X</a></sub></p>
+</div>
+
+<a id="how-it-works"></a>
+
+## How it works
 
 ```mermaid
 flowchart LR
-  A[Your browser] -->|Your own Telegram| B[Your private channel]
-  A -->|SkyLocker Cloud| C[SkyLocker server] --> D[Main + backup channels]
+  A["Your browser"] -->|"Your own Telegram (MTProto)"| B["Private SkyLocker Drive channel"]
+  A -->|"SkyLocker Cloud (HTTPS)"| C["Express 5 + SQLite API"]
+  C -->|"AES-256-GCM chunks"| D["Main + Backup channels"]
 ```
 
 <a id="two-ways-to-store"></a>
 
-## 🗂️ Two ways to store
+## Two ways to store
 
-One drive, two storage sources. **Switch** between them without logging out.
+One drive interface, two completely separate storage sources. **Switch** between them anytime without logging out.
 
-| | **Your own Telegram** · Live | **SkyLocker Cloud** · In development, VPS-ready |
+| | **Your own Telegram** · *Live* | **SkyLocker Cloud** · *In development, VPS-ready* |
 |---|---|---|
-| Files live in | A private `SkyLocker Drive` channel in your account | The owner's two private channels (main + backup) |
-| Sign in | QR code, or phone → code → 2FA | Email, password, invite code |
-| Server | None. Browser talks straight to Telegram | Express + SQLite |
-| Encryption | Optional Vault and encrypted folders | Server AES-256-GCM, plus optional browser encryption |
-| Large uploads | Up to 8 GB, split into 1.9 GB parts | Up to 8 GB, rolling 1.9 GB buffer |
-| Sharing | Download, forward, or send to SkyCloud | File and folder links |
+| **Where files live** | A private `SkyLocker Drive` channel in your account | Owner's two private channels (main + backup) |
+| **Sign in** | QR code, or phone → code → 2FA | Email, password, one-time invite code |
+| **Server** | **None.** Browser talks straight to Telegram | Express 5 + `node:sqlite` |
+| **Encryption** | Optional Vault & encrypted folders (AES-256-GCM in browser) | Server chunked AES-256-GCM + optional browser E2EE |
+| **Large uploads** | Up to **8 GB**, auto-split into 1.9 GB parts | Up to **8 GB**, rolling 1.9 GB server buffer |
+| **Sharing** | Download, forward, or send to SkyCloud | Customizable file & folder share links |
 
-> The live site runs **Your own Telegram** only. Files over 1.9 GB are split and rejoined automatically. With Vault encryption on, the limit is 1.9 GB.
+> The public site at [skylocker.pages.dev](https://skylocker.pages.dev) runs **Your own Telegram** only (`VITE_CLOUD_ENABLED` defaults to `false`). Files over 1.9 GB are split and rejoined automatically; with browser Vault encryption enabled, the single-file cap is 1.9 GB.
 
 <a id="features"></a>
 
-## ✨ Features
+## Features
 
-### 📁 Your drive
-Everything in one place, sorted for you.
-- Illustrated folder cards, pinned favourites, list and grid views
-- Auto-folders for photos, videos, documents and music
-- Right-click menus, drag and drop, bulk actions, `/` to search
-- Storage overview with 7-day uploads
+### Drive & organization
+- Layered illustrated folder cards with pinned favourites in `My Drive`
+- Compact 5-column preview grid with extension badges (`JPG`, `MP4`, `PDF`, `MD`, `ENC`) plus List view
+- Auto-routed default folders for `Photos`, `Videos`, `Documents`, and `Music`
+- Right-click context menus, compact `•••` menus, nested `Move to ▸`, drag-and-drop moves, multi-select bulk actions, and `/` search
+- Storage donut breakdown and rolling 7-day Uploads bar chart (no quota/limit bars)
 
-### 👀 Preview and write
-Open most files without downloading them.
-- Image thumbnails, video posters, ZIP, Markdown and code viewers
-- Video player with speed control, subtitles and Picture-in-Picture
-- Built-in notes, saved as `.md` files
+### Previews, video & notes
+- Progressive image thumbnails, video poster capture, PDF, ZIP archive listing, Markdown, and code viewers
+- Browser-side video player with playback speed (`0.75×`–`2×`), local `.srt`/`.vtt` subtitles, Picture-in-Picture, and VLC / stream URL fallback
+- Built-in **Notes** tab with `Write | Preview` Markdown editor, live word/character counter, folder picker, and optional auto-expiry in Cloud mode (saved as `.md` files)
 
-### 🔗 Share *(Cloud)*
-Send one file or folder without exposing the rest of your drive.
-- Links for files or whole folders
-- Expiry, download limits, passwords, preview and download toggles
-- One dashboard to search and revoke links
+### Sharing *(Cloud)*
+- Share individual files or **entire folders** with custom titles, `Hours | Days | Date | Never` expiry, download limits, optional link passwords, and preview/download toggles
+- Encrypted folder share links prompt recipients for the folder's passphrase directly in the browser
+- Dedicated **Links** dashboard with status filter pills (`All`, `Active`, `Expired`, `Revoked`, `Restricted`, `Limit reached`, `Password`), search, instant revoke, and bulk revoke
 
-### 🛡️ Privacy and safety
-You choose how locked your locker is.
-- Vault and encrypted folders, with a 12-word and `.json` recovery kit
-- Links auto-disable after 5 unique reporters *(Cloud)*
-- Retry-safe deletes across both channels *(Cloud)*
+### Privacy & safety
+- Optional **Vault** and per-folder **Encrypted folders** with 12-word recovery phrase and `.json` recovery kit, plus stealth **Hide encrypted folders**
+- Links auto-disable after **5 unique reporters** (HMAC-hashed IPs) with neutral responses *(Cloud)*
+- Retry-safe dual-channel deletes across main and backup channels *(Cloud)*
 
-> **Keep your recovery kit.** Without it and your passphrase, encrypted files cannot be opened. In Cloud mode the server holds its own key, so the owner can access files that were not also encrypted in your browser.
+> **Keep your recovery kit.** Without it and your passphrase, browser-encrypted files cannot be opened. In Cloud mode, unencrypted-in-browser files are encrypted with the server's key so abuse/legal takedowns remain possible.
+
+<a id="architecture"></a>
+
+## Architecture & security
+
+Designed to keep server disk, CPU, and attack surface minimal:
+
+| Layer | Implementation |
+|---|---|
+| **Client E2EE (`SLB1`)** | `PBKDF2-SHA256` (200,000 iterations) + random 16-byte salt & 12-byte IV + `AES-256-GCM` over `[metaLen][metaJSON][bytes]`. File names, MIME types, and contents are opaque before upload. |
+| **Encrypted folders** | Independent in-memory passphrase map verified locally against an encrypted `SL_FOLDER_OK` sentinel. Passphrases never touch `localStorage` or the server. |
+| **Server encryption** | Chunked `AES-256-GCM` with `HKDF`-derived per-file keys, allowing HTTP `Range` video seeking to decrypt only the requested byte slice in RAM. |
+| **Multipart streaming** | Files up to 8 GB are sliced into `1,900 MiB` parts (below Telegram's 2,000 MiB bot cap). Rolling buffers cap temp disk to one slice; cross-part `Range` reads stitch transparently on download. |
+| **Share isolation** | Folder shares expose only HMAC-sealed file IDs scoped to that exact share token (raw DB IDs never leak). Share passwords exchange for short-lived signed `HttpOnly` cookies (never passed in URLs). |
+| **Atomic limits & reports** | Download limits enforce inside SQLite `BEGIN IMMEDIATE` transactions even on `Range` requests, with signed resume cookies valid strictly for `byte > 0`. |
+| **Auth & sessions** | `scrypt` (`N=16384`) + `timingSafeEqual` verification, SHA-256-hashed 7-day `HttpOnly; SameSite=Lax; Secure` sessions, rate limiting, and optional `OWNER_EMAIL` admin pinning. |
+| **Resilience** | Dual-channel writes (main + backup), retryable delete state machine, AES-256-GCM encrypted SQLite backups to Telegram, and `no-store` headers on `index.html` with guarded stale-chunk recovery. |
 
 <a id="quick-start"></a>
 
-## 🚀 Quick start
+## Quick start
 
-You need **Node.js 22.5+** and API credentials from [my.telegram.org](https://my.telegram.org).
+Requires **Node.js 22.5+** (built-in `node:sqlite`) and Telegram API credentials from [my.telegram.org](https://my.telegram.org).
 
 ```bash
 cd server && npm install
 cd ../web && npm install
 ```
 
-### Your own Telegram
+### Your own Telegram (browser-only)
 
-Create `web/.env.local` (never commit it):
+Create `web/.env.local` (gitignored — never commit it):
 
 ```env
 VITE_API_ID=your_api_id
@@ -105,18 +135,18 @@ VITE_API_HASH=your_api_hash
 cd web && npm run dev
 ```
 
-### SkyLocker Cloud
+### SkyLocker Cloud (local or VPS)
 
-Copy `.env.example` to `.env` and fill it in:
+Copy `.env.example` to `.env` in the repo root and fill in:
 
 | Variable | Value |
 |---|---|
-| `API_ID`, `API_HASH` | From my.telegram.org |
+| `API_ID`, `API_HASH` | From [my.telegram.org](https://my.telegram.org) |
 | `BOT_TOKEN` | From `@BotFather` |
 | `MAIN_CHANNEL_ID`, `BACKUP_CHANNEL_ID` | Private channels where the bot can post and delete |
-| `SESSION_SECRET`, `DB_BACKUP_KEY` | Two different random 32-byte hex strings |
-| `OWNER_EMAIL` *(optional)* | Pins the owner role to this email |
-| `FILE_ENC_KEY` *(optional)* | Separate file encryption key |
+| `SESSION_SECRET`, `DB_BACKUP_KEY` | Two different random 32-byte hex strings (`openssl rand -hex 32`) |
+| `OWNER_EMAIL` *(optional)* | Pins the owner/Admin role to this email |
+| `FILE_ENC_KEY` *(optional)* | Separate 32-byte hex key for server-side file encryption |
 
 ```bash
 cd server && npm run invite:create
@@ -124,59 +154,59 @@ cd ../web && VITE_CLOUD_ENABLED=true npm run build
 cd ../server && npm run build && npm start
 ```
 
-Open `http://localhost:3000`. In PowerShell, run `$env:VITE_CLOUD_ENABLED="true"` first, then the build.
+Open `http://localhost:3000`. On PowerShell, set `$env:VITE_CLOUD_ENABLED="true"` before running `npm run build`.
 
 <a id="scripts"></a>
 
-## 🧰 Scripts
+## Scripts
 
-Run inside `server/`.
+Run inside `server/`:
 
-| Command | Does |
+| Command | Purpose |
 |---|---|
-| `npm run test:security` | Runs the security suites |
-| `npm run test:transfer -- --size-mb 100 --cleanup` | Verifies an upload and download round trip |
-| `npm run invite:create` | Creates a one-time invite |
-| `npm run backup:now` | Sends an encrypted database backup to Telegram |
-| `npm run backup:restore -- --message-id <id>` | Restores to a separate file for checking |
+| `npm run test:security` | Runs all 6 security suites (Range limits, 5-reporter threshold, two-account isolation, retry-safe delete, password shares/Trash, chunked AES-256-GCM) |
+| `npm run test:transfer -- --size-mb 100 --cleanup` | End-to-end upload, backup copy, download, and hash verification |
+| `npm run invite:create` | Generates a one-time invite code (only its hash is stored) |
+| `npm run backup:now` | Uploads an encrypted SQLite snapshot to `BACKUP_CHANNEL_ID` |
+| `npm run backup:restore -- --message-id <id>` | Downloads, decrypts, and verifies a backup into a separate file |
 
 <a id="layout"></a>
 
-## 🧱 Project layout
+## Project layout
 
 ```text
 skylocker/
 ├── server/     Express 5 · TypeScript · node:sqlite · teleproto
 ├── web/        React 19 · Vite 8 · Tailwind 4 · GSAP · Lenis
-├── deploy/     systemd service, update script, VPS guide
-├── docs/       README assets
-└── Caddyfile   HTTPS reverse proxy
+│   └── src/
+│       ├── telegram/   Lazy-loaded MTProto client, browser E2EE, recovery kits
+│       └── ui/         FolderCardArt, StorageOverview, NotesView, LinksView, ShareModal, SmartVideoPlayer
+├── deploy/     systemd unit, update.sh, and VPS_SETUP.md
+├── docs/       README assets (logo, hero screenshot, meme)
+└── Caddyfile   Auto-HTTPS reverse proxy config
 ```
 
 <a id="deploy"></a>
 
-## ☁️ Deploy
+## Deploy
 
-**Static site (live now):** Cloudflare Pages, root `web`, build `npm run build`, output `dist`. Leave `VITE_CLOUD_ENABLED` unset.
-
-**Cloud on a VPS:** follow [`deploy/VPS_SETUP.md`](deploy/VPS_SETUP.md).
+- **Static site (live now):** Cloudflare Pages — root `web`, build `npm run build`, output `dist`. Leave `VITE_CLOUD_ENABLED` unset.
+- **Cloud on a VPS (ready for later):** Follow [`deploy/VPS_SETUP.md`](deploy/VPS_SETUP.md) for Ubuntu + `systemd` + Caddy or Cloudflare Tunnel.
 
 <a id="support"></a>
 
-## 💙 Support
+## Support SkyLocker
 
-A solo indie project, built on a small budget.
-
-- **Contribute:** help with Cloud hosting and testing. See [CONTRIBUTING.md](CONTRIBUTING.md).
-- **Licence:** [MIT](LICENSE) · Copyright (c) 2026 Tanmay Verma
-
-> ### ☕ Support SkyLocker via UPI
-> Enjoying it? Optional support helps with hosting and new features. *(India)*
+> [!TIP]
+> ### Support the server & development via UPI (India)
+> SkyLocker is a **solo indie project** running on a tight budget. Optional support goes straight toward VPS hosting so **SkyLocker Cloud** can go live for everyone faster.
 >
-> ```text
-> xtanmay@fam
-> ```
+> **UPI ID:** `xtanmay@fam`
+>
 > <a href="https://bookieupi.lovable.app"><img src="https://img.shields.io/badge/Support%20via%20UPI-FF8A2A?style=for-the-badge" alt="Support via UPI" /></a>
+
+- **Contribute:** help with Cloud hosting, testing, or code — see [CONTRIBUTING.md](CONTRIBUTING.md).
+- **Licence:** [MIT](LICENSE) · Copyright (c) 2026 Tanmay Verma
 
 <div align="center">
 <br />
