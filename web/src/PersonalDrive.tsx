@@ -26,7 +26,6 @@ import { RichTextViewer, ZipEntriesViewer, parseZipEntries, type ZipEntryInfo } 
 import { ShortcutsModal } from "./ui/ShortcutsModal.tsx";
 import { SmartVideoPlayer } from "./ui/SmartVideoPlayer.tsx";
 import { captureCanvasThumb, getCachedThumb, setCachedThumb } from "./ui/thumbCache.ts";
-import { MarqueeBox, useMarqueeSelect } from "./ui/MarqueeSelect.tsx";
 import {
   getSavedAutoLockMinutes,
   saveAutoLockMinutes,
@@ -244,8 +243,6 @@ export default function PersonalDrive({
   const transferAbortRef = useRef<AbortController | null>(null);
   const dragDepthRef = useRef(0);
   const startUploadRef = useRef<(file: File) => Promise<void>>(async () => {});
-  const mainRef = useRef<HTMLElement>(null);
-  const marqueeBoxRef = useRef<HTMLDivElement>(null);
   const visibleIdsRef = useRef<number[]>([]);
 
   const canStreamToDisk =
@@ -667,18 +664,6 @@ export default function PersonalDrive({
   useEffect(() => {
     startUploadRef.current = startUpload;
     visibleIdsRef.current = visibleFiles.map((f) => f.id);
-  });
-
-  useMarqueeSelect({
-    surfaceRef: mainRef,
-    boxRef: marqueeBoxRef,
-    onSelect: (ids, additive) => {
-      if (additive) {
-        setSelectedIds((prev) => Array.from(new Set([...prev, ...ids])));
-      } else {
-        setSelectedIds(ids);
-      }
-    },
   });
 
   const totalBytes = useMemo(() => files.reduce((sum, f) => sum + f.size, 0), [files]);
@@ -1440,9 +1425,9 @@ export default function PersonalDrive({
           </div>
         </header>
 
-        <main ref={mainRef} className="flex-1 max-w-[1160px] w-full mx-auto px-4 sm:px-8 py-6 sm:py-8 space-y-6 pb-28">
+        <main className="flex-1 max-w-[1160px] w-full mx-auto px-4 sm:px-8 py-6 sm:py-8 space-y-6 pb-28">
           {/* Heading + Upload */}
-          <section data-no-marquee className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+          <section className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
             <div className="space-y-1 min-w-0">
               <h1 className="font-display font-semibold text-3xl sm:text-4xl text-[var(--color-ink)] truncate">
                 {viewTitle}
@@ -1560,7 +1545,7 @@ export default function PersonalDrive({
           </section>
 
           {/* Slim static cobalt-dominant sandy gradient storage card */}
-          <section data-no-marquee className="relative rounded-[20px] border border-[#3B82F6]/30 sl-storage-gradient overflow-hidden p-5">
+          <section className="relative rounded-[20px] border border-[#3B82F6]/30 sl-storage-gradient overflow-hidden p-5">
             <div
               aria-hidden="true"
               className="sl-grain absolute inset-0 pointer-events-none opacity-80"
@@ -1659,7 +1644,7 @@ export default function PersonalDrive({
           ) : null}
 
           {/* Search, sort, view mode */}
-          <section data-no-marquee className="flex flex-wrap items-center gap-2.5">
+          <section className="flex flex-wrap items-center gap-2.5">
             <div className="relative flex-1 min-w-[180px]">
               <input
                 ref={searchInputRef}
@@ -1810,7 +1795,6 @@ export default function PersonalDrive({
                 return (
                   <div
                     key={item.id}
-                    data-selectable-id={item.id}
                     draggable
                     onDragStart={(e) => startFileDrag(e, item)}
                     onDragEnd={endFileDrag}
@@ -1946,7 +1930,6 @@ export default function PersonalDrive({
                       return (
                         <tr
                           key={item.id}
-                          data-selectable-id={item.id}
                           draggable
                           onDragStart={(e) => startFileDrag(e, item)}
                           onDragEnd={endFileDrag}
@@ -2299,7 +2282,6 @@ export default function PersonalDrive({
 
       {modal ? <PromptModal state={modal} onClose={() => setModal(null)} /> : null}
       {showShortcuts ? <ShortcutsModal onClose={() => setShowShortcuts(false)} /> : null}
-      <MarqueeBox boxRef={marqueeBoxRef} />
     </div>
   );
 }

@@ -51,7 +51,6 @@ import { WorkspaceMenu } from "./ui/WorkspaceMenu.tsx";
 import { ShortcutsModal } from "./ui/ShortcutsModal.tsx";
 import { QrCode } from "./ui/QrCode.tsx";
 import { ProgressiveImageThumb, VideoPosterThumb } from "./ui/MediaThumb.tsx";
-import { MarqueeBox, useMarqueeSelect } from "./ui/MarqueeSelect.tsx";
 
 const DRAG_FILE_MIME = "application/x-skylocker-file-id";
 
@@ -180,8 +179,6 @@ export default function Drive({
   const [fileShares, setFileShares] = useState<ShareSummary[]>([]);
   const [shareBusy, setShareBusy] = useState(false);
   const [bulkShares, setBulkShares] = useState<Array<{ name: string; url: string }> | null>(null);
-  const mainRef = useRef<HTMLElement>(null);
-  const marqueeBoxRef = useRef<HTMLDivElement>(null);
   const visibleIdsRef = useRef<number[]>([]);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -302,18 +299,6 @@ export default function Drive({
   useEffect(() => {
     startUploadRef.current = startUploadFile;
     visibleIdsRef.current = visibleFiles.map((f) => f.id);
-  });
-
-  useMarqueeSelect({
-    surfaceRef: mainRef,
-    boxRef: marqueeBoxRef,
-    onSelect: (ids, additive) => {
-      if (additive) {
-        setSelectedIds((prev) => Array.from(new Set([...prev, ...ids])));
-      } else {
-        setSelectedIds(ids);
-      }
-    },
   });
 
   const visibleFiles = useMemo(() => {
@@ -1263,9 +1248,9 @@ export default function Drive({
           </div>
         </header>
 
-        <main ref={mainRef} className="flex-1 max-w-[1160px] w-full mx-auto px-4 sm:px-8 py-6 sm:py-8 space-y-6 pb-28">
+        <main className="flex-1 max-w-[1160px] w-full mx-auto px-4 sm:px-8 py-6 sm:py-8 space-y-6 pb-28">
           {/* Top greeting + actions bar */}
-          <section data-no-marquee className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+          <section className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
             <div className="space-y-1 min-w-0">
               <h1 className="font-display font-semibold text-3xl sm:text-4xl text-[var(--color-ink)] truncate">
                 {viewTitle}
@@ -1376,7 +1361,7 @@ export default function Drive({
           </section>
 
           {/* Slim static cobalt-dominant sandy gradient storage card */}
-          <section data-no-marquee className="relative rounded-[20px] border border-[#3B82F6]/30 sl-storage-gradient overflow-hidden p-5">
+          <section className="relative rounded-[20px] border border-[#3B82F6]/30 sl-storage-gradient overflow-hidden p-5">
             <div
               aria-hidden="true"
               className="sl-grain absolute inset-0 pointer-events-none opacity-80"
@@ -1426,7 +1411,7 @@ export default function Drive({
           </section>
 
           {/* Search, sort, view mode */}
-          <section data-no-marquee className="flex flex-wrap items-center gap-2.5">
+          <section className="flex flex-wrap items-center gap-2.5">
             <div className="relative flex-1 min-w-[180px]">
               <input
                 ref={searchInputRef}
@@ -1798,7 +1783,6 @@ export default function Drive({
                 return (
                   <div
                     key={file.id}
-                    data-selectable-id={file.id}
                     draggable={!isTrashView}
                     onDragStart={(e) => startFileDrag(e, file)}
                     onDragEnd={endFileDrag}
@@ -1930,7 +1914,6 @@ export default function Drive({
                       return (
                         <tr
                           key={file.id}
-                          data-selectable-id={file.id}
                           draggable={!isTrashView}
                           onDragStart={(e) => startFileDrag(e, file)}
                           onDragEnd={endFileDrag}
@@ -2045,7 +2028,7 @@ export default function Drive({
           )}
 
           {/* Recent activity */}
-          <section data-no-marquee className="rounded-[20px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] overflow-hidden">
+          <section className="rounded-[20px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] overflow-hidden">
             <button
               type="button"
               onClick={() => setShowActivity((prev) => !prev)}
@@ -2239,7 +2222,6 @@ export default function Drive({
 
       {modal ? <PromptModal state={modal} onClose={() => setModal(null)} /> : null}
       {showShortcuts ? <ShortcutsModal onClose={() => setShowShortcuts(false)} /> : null}
-      <MarqueeBox boxRef={marqueeBoxRef} />
 
       {bulkShares ? (
         <div

@@ -8,7 +8,6 @@ const SHORTCUTS: Array<{ keys: string; desc: string }> = [
   { keys: "/", desc: "Focus search bar" },
   { keys: "Ctrl + K", desc: "Focus search bar (quick jump)" },
   { keys: "Ctrl + A", desc: "Select all visible files" },
-  { keys: "Drag empty area", desc: "Box-select multiple files" },
   { keys: "Ctrl + V", desc: "Paste a screenshot or file to upload" },
   { keys: "← / →", desc: "Previous / next file inside Preview" },
   { keys: "Esc", desc: "Clear selection or close modal / preview" },
