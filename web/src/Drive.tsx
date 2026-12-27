@@ -54,7 +54,7 @@ import { DriveMenu, type DriveMenuItem } from "./ui/DriveMenu.tsx";
 import { RollText } from "./ui/RollText.tsx";
 import { PromptModal, type PromptModalState } from "./ui/PromptModal.tsx";
 import { SettingsSheet } from "./ui/SettingsSheet.tsx";
-import { GitHubLink, GitHubSidebarLink } from "./ui/GitHubLink.tsx";
+import { GitHubLink } from "./ui/GitHubLink.tsx";
 import { WorkspaceMenu } from "./ui/WorkspaceMenu.tsx";
 import { ShortcutsModal } from "./ui/ShortcutsModal.tsx";
 import { ShareModal, type ShareTarget } from "./ui/ShareModal.tsx";
@@ -2094,7 +2094,6 @@ export default function Drive({
 
         {/* Bottom storage + account */}
         <div className="shrink-0 pt-3 space-y-3">
-          <GitHubSidebarLink />
           <div className="space-y-4 pt-4 border-t border-[var(--color-border-subtle)]">
             <div className="space-y-1 px-1">
               <div className="flex justify-between text-xs">

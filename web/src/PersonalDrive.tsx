@@ -19,7 +19,7 @@ import { EmptyState } from "./ui/EmptyState.tsx";
 import { DriveMenu, type DriveMenuItem } from "./ui/DriveMenu.tsx";
 import { RollText } from "./ui/RollText.tsx";
 import { SettingsSheet } from "./ui/SettingsSheet.tsx";
-import { GitHubLink, GitHubSidebarLink } from "./ui/GitHubLink.tsx";
+import { GitHubLink } from "./ui/GitHubLink.tsx";
 import { blobToThumbnailDataUrl } from "./ui/thumbnail.ts";
 import { WorkspaceMenu } from "./ui/WorkspaceMenu.tsx";
 import { RichTextViewer, ZipEntriesViewer, parseZipEntries, type ZipEntryInfo } from "./ui/RichViewer.tsx";
@@ -1892,7 +1892,6 @@ export default function PersonalDrive({
 
         {/* Bottom storage + actions */}
         <div className="shrink-0 pt-3 space-y-3">
-          <GitHubSidebarLink />
           <div className="space-y-3.5 pt-3.5 border-t border-[#1F1F23]">
             <div className="space-y-1 px-1">
               <div className="flex justify-between text-xs">
