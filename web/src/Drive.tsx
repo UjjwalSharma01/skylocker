@@ -1370,30 +1370,56 @@ export default function Drive({
                 ?
               </button>
             </div>
-            <select
-              aria-label="Sort files"
-              value={sortMode}
-              onChange={(e) => setSortMode(e.target.value as SortMode)}
-              className="rounded-[14px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] px-3 py-2.5 text-xs font-medium text-[var(--color-ink)] focus:border-[#0A66F5] focus:outline-none"
-            >
-              <option value="newest" className="bg-[#161616]">Newest</option>
-              <option value="oldest" className="bg-[#161616]">Oldest</option>
-              <option value="name" className="bg-[#161616]">Name A–Z</option>
-              <option value="largest" className="bg-[#161616]">Largest</option>
-            </select>
-            <select
-              aria-label="Auto-delete timer for next upload"
-              title="Self-destruct timer for new uploads"
-              value={uploadExpiresHours}
-              onChange={(e) => setUploadExpiresHours(e.target.value)}
-              className="rounded-[14px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] px-3 py-2.5 text-xs font-medium text-[var(--color-ink)] focus:border-[#0A66F5] focus:outline-none"
-            >
-              <option value="" className="bg-[#161616]">Keep forever</option>
-              <option value="1" className="bg-[#161616]">Auto-delete: 1h</option>
-              <option value="24" className="bg-[#161616]">Auto-delete: 24h</option>
-              <option value="168" className="bg-[#161616]">Auto-delete: 7d</option>
-              <option value="720" className="bg-[#161616]">Auto-delete: 30d</option>
-            </select>
+            <div className="relative">
+              <select
+                aria-label="Sort files"
+                value={sortMode}
+                onChange={(e) => setSortMode(e.target.value as SortMode)}
+                className="appearance-none rounded-[14px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] pl-3.5 pr-8 py-2.5 text-xs font-medium text-[var(--color-ink)] focus:border-[#0A66F5] focus:outline-none cursor-pointer transition-colors"
+              >
+                <option value="newest" className="bg-[#161616]">Newest</option>
+                <option value="oldest" className="bg-[#161616]">Oldest</option>
+                <option value="name" className="bg-[#161616]">Name A–Z</option>
+                <option value="largest" className="bg-[#161616]">Largest</option>
+              </select>
+              <svg
+                viewBox="0 0 20 20"
+                fill="currentColor"
+                aria-hidden="true"
+                className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[var(--color-muted)]"
+              >
+                <path fillRule="evenodd" d="M5.23 7.21a.75.75 0 0 1 1.06.02L10 11.168l3.71-3.938a.75.75 0 1 1 1.08 1.04l-4.25 4.5a.75.75 0 0 1-1.08 0l-4.25-4.5a.75.75 0 0 1 .02-1.06Z" clipRule="evenodd" />
+              </svg>
+            </div>
+            <div className="relative">
+              <select
+                aria-label="Auto-delete timer for next upload"
+                title="Self-destruct timer for new uploads"
+                value={uploadExpiresHours}
+                onChange={(e) => setUploadExpiresHours(e.target.value)}
+                className={`appearance-none rounded-[14px] border pl-3.5 pr-8 py-2.5 text-xs font-medium focus:outline-none cursor-pointer transition-colors ${
+                  uploadExpiresHours
+                    ? "border-[#FFB020]/50 bg-[#FFB020]/10 text-[#FFD59A] focus:border-[#FFB020]"
+                    : "border-[var(--color-border-subtle)] bg-[var(--color-panel)] text-[var(--color-ink)] focus:border-[#0A66F5]"
+                }`}
+              >
+                <option value="" className="bg-[#161616] text-[#F2F2F2]">Keep forever</option>
+                <option value="1" className="bg-[#161616] text-[#F2F2F2]">Auto-delete: 1h</option>
+                <option value="24" className="bg-[#161616] text-[#F2F2F2]">Auto-delete: 24h</option>
+                <option value="168" className="bg-[#161616] text-[#F2F2F2]">Auto-delete: 7d</option>
+                <option value="720" className="bg-[#161616] text-[#F2F2F2]">Auto-delete: 30d</option>
+              </select>
+              <svg
+                viewBox="0 0 20 20"
+                fill="currentColor"
+                aria-hidden="true"
+                className={`pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 ${
+                  uploadExpiresHours ? "text-[#FFD59A]" : "text-[var(--color-muted)]"
+                }`}
+              >
+                <path fillRule="evenodd" d="M5.23 7.21a.75.75 0 0 1 1.06.02L10 11.168l3.71-3.938a.75.75 0 1 1 1.08 1.04l-4.25 4.5a.75.75 0 0 1-1.08 0l-4.25-4.5a.75.75 0 0 1 .02-1.06Z" clipRule="evenodd" />
+              </svg>
+            </div>
             <div className="inline-flex rounded-[14px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] p-1">
               <button
                 type="button"

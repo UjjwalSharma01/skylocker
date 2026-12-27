@@ -38,6 +38,13 @@ export function applyTheme(choice: ThemeChoice): void {
   }
 }
 
+const AUTO_LOCK_OPTIONS: Array<{ value: AutoLockMinutes; label: string }> = [
+  { value: 0, label: "Off" },
+  { value: 5, label: "5m" },
+  { value: 15, label: "15m" },
+  { value: 30, label: "30m" },
+];
+
 interface SettingsSheetProps {
   onClose: () => void;
   storageLabel: string;
@@ -72,6 +79,7 @@ export function SettingsSheet({
     phrase: string;
     file: VaultRecoveryFile;
   } | null>(null);
+  const [downloadedFile, setDownloadedFile] = useState(false);
   const [copiedPhrase, setCopiedPhrase] = useState(false);
   const [showRestore, setShowRestore] = useState(false);
   const [restorePhrase, setRestorePhrase] = useState("");
@@ -79,15 +87,53 @@ export function SettingsSheet({
   const [restoreFileName, setRestoreFileName] = useState<string | null>(null);
   const recoveryInputRef = useRef<HTMLInputElement>(null);
 
+  function resetRecoveryPanels(keepNotice = false) {
+    setGeneratedBackup(null);
+    setDownloadedFile(false);
+    setCopiedPhrase(false);
+    setShowRestore(false);
+    setRestorePhrase("");
+    setRestoreJson(null);
+    setRestoreFileName(null);
+    setRecoveryError(null);
+    if (!keepNotice) setRecoveryNotice(null);
+  }
+
+  function handleVaultToggleInternal(next: boolean) {
+    if (!vault) return;
+    if (!next) {
+      resetRecoveryPanels(false);
+    }
+    vault.onToggle(next);
+  }
+
+  function handlePassphraseInput(next: string) {
+    if (!vault) return;
+    // Clear stale recovery cards/notices whenever the user edits the passphrase.
+    if (generatedBackup || recoveryNotice || recoveryError) {
+      setGeneratedBackup(null);
+      setDownloadedFile(false);
+      setCopiedPhrase(false);
+      setRecoveryNotice(null);
+      setRecoveryError(null);
+    }
+    vault.onPassphraseChange(next);
+  }
+
   async function handleCreateBackup() {
     if (!vault?.passphrase) {
       setRecoveryError("Enter your Vault passphrase first.");
       return;
     }
     setRecoveryBusy(true);
+    setShowRestore(false);
+    setRestorePhrase("");
+    setRestoreJson(null);
+    setRestoreFileName(null);
     setRecoveryError(null);
     setRecoveryNotice(null);
     setCopiedPhrase(false);
+    setDownloadedFile(false);
     try {
       const backup = await createRecoveryBackup(vault.passphrase);
       setGeneratedBackup(backup);
@@ -109,7 +155,8 @@ export function SettingsSheet({
     a.download = `skylocker-vault-recovery-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
-    setRecoveryNotice("Recovery file downloaded. Save both the file and your 12 words safely.");
+    setDownloadedFile(true);
+    setRecoveryNotice("Recovery file downloaded. Store both the .json file and your 12 words safely.");
   }
 
   async function handleCopyPhrase() {
@@ -149,10 +196,8 @@ export function SettingsSheet({
       const recovered = await restoreFromRecoveryBackup(restoreJson, restorePhrase);
       vault.onToggle(true);
       vault.onPassphraseChange(recovered);
-      setShowRestore(false);
-      setRestorePhrase("");
-      setRestoreJson(null);
-      setRestoreFileName(null);
+      // Clear any old backup creation card so UI state stays clean and unambiguous.
+      resetRecoveryPanels(true);
       setRecoveryNotice("Vault unlocked from recovery backup.");
     } catch (err) {
       setRecoveryError(err instanceof Error ? err.message : "Could not restore Vault.");
@@ -174,6 +219,8 @@ export function SettingsSheet({
     applyTheme(next);
   }
 
+  const recoveryWords = generatedBackup ? generatedBackup.phrase.split(" ") : [];
+
   return (
     <div
       role="dialog"
@@ -184,9 +231,9 @@ export function SettingsSheet({
     >
       <aside
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[380px] h-full bg-[var(--color-panel)] border-l border-[var(--color-border-subtle)] p-6 flex flex-col justify-between overflow-y-auto shadow-2xl sl-slide-in"
+        className="w-full max-w-[400px] h-full bg-[var(--color-panel)] border-l border-[var(--color-border-subtle)] p-5 sm:p-6 flex flex-col justify-between overflow-y-auto overflow-x-hidden shadow-2xl sl-slide-in"
       >
-        <div className="space-y-6">
+        <div className="space-y-6 min-w-0">
           <div className="flex items-center justify-between gap-3">
             <h2 className="font-display font-semibold text-2xl text-[var(--color-ink)]">
               Settings
@@ -194,7 +241,7 @@ export function SettingsSheet({
             <button
               type="button"
               onClick={onClose}
-              className="rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-3 py-1.5 text-xs font-medium text-[var(--color-muted)] hover:text-[var(--color-ink)] cursor-pointer"
+              className="shrink-0 rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-3 py-1.5 text-xs font-medium text-[var(--color-muted)] hover:text-[var(--color-ink)] cursor-pointer transition-colors"
             >
               Done
             </button>
@@ -214,7 +261,8 @@ export function SettingsSheet({
                   {
                     id: "system",
                     label: "System",
-                    swatch: "bg-gradient-to-br from-[#0B0B0B] from-50% to-[#F7F7F5] to-50% border-[#2A2A2A]",
+                    swatch:
+                      "bg-gradient-to-br from-[#0B0B0B] from-50% to-[#F7F7F5] to-50% border-[#2A2A2A]",
                   },
                 ] as const
               ).map((opt) => (
@@ -228,7 +276,10 @@ export function SettingsSheet({
                       : "border-[var(--color-border-subtle)] bg-[var(--color-page)] hover:border-[#3A3A3A]"
                   }`}
                 >
-                  <span className={`block h-8 w-full rounded-[8px] border ${opt.swatch}`} aria-hidden="true" />
+                  <span
+                    className={`block h-8 w-full rounded-[8px] border ${opt.swatch}`}
+                    aria-hidden="true"
+                  />
                   <span className="block text-xs font-medium text-[var(--color-ink)]">
                     {opt.label}
                   </span>
@@ -239,13 +290,13 @@ export function SettingsSheet({
 
           {/* Vault (Own Telegram only) */}
           {vault ? (
-            <div className="space-y-3 pb-5 border-b border-[var(--color-border-subtle)]">
+            <div className="space-y-4 pb-5 border-b border-[var(--color-border-subtle)] min-w-0">
               <div className="flex items-start justify-between gap-3">
-                <div className="space-y-0.5">
+                <div className="space-y-0.5 min-w-0">
                   <p className="text-sm font-medium text-[var(--color-ink)]">
                     Vault (encrypt with your passphrase)
                   </p>
-                  <p className="text-xs text-[var(--color-muted)]">
+                  <p className="text-xs text-[var(--color-muted)] leading-relaxed">
                     Encrypts names and files in your browser before Telegram.
                   </p>
                 </div>
@@ -253,8 +304,8 @@ export function SettingsSheet({
                   type="button"
                   role="switch"
                   aria-checked={vault.enabled}
-                  onClick={() => vault.onToggle(!vault.enabled)}
-                  className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                  onClick={() => handleVaultToggleInternal(!vault.enabled)}
+                  className={`relative mt-0.5 inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
                     vault.enabled ? "bg-[#0A66F5]" : "bg-[#2A2A2A]"
                   }`}
                 >
@@ -267,104 +318,163 @@ export function SettingsSheet({
               </div>
 
               {vault.enabled ? (
-                <div className="space-y-2.5 pt-1">
-                  <div className="flex gap-2">
+                <div className="space-y-3.5 min-w-0">
+                  {/* Passphrase input */}
+                  <div className="flex items-stretch gap-2 min-w-0">
                     <input
                       type={showKey ? "text" : "password"}
                       value={vault.passphrase}
-                      onChange={(e) => vault.onPassphraseChange(e.target.value)}
+                      onChange={(e) => handlePassphraseInput(e.target.value)}
                       placeholder="Enter Vault passphrase"
                       autoComplete="off"
-                      className="flex-1 rounded-[12px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-3 py-2 text-sm text-[var(--color-ink)] focus:border-[#0A66F5] focus:outline-none"
+                      className="flex-1 min-w-0 rounded-[12px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-3 py-2 text-sm text-[var(--color-ink)] placeholder:text-[var(--color-muted)]/70 focus:border-[#0A66F5] focus:outline-none transition-colors"
                     />
                     <button
                       type="button"
                       onClick={() => setShowKey((v) => !v)}
-                      className="rounded-[12px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-3 py-2 text-xs text-[var(--color-muted)] hover:text-[var(--color-ink)] cursor-pointer"
+                      className="shrink-0 rounded-[12px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-3 py-2 text-xs font-medium text-[var(--color-muted)] hover:text-[var(--color-ink)] hover:border-[#3A3A3A] cursor-pointer transition-colors"
                     >
                       {showKey ? "Hide" : "Show"}
                     </button>
                   </div>
-                  <p className="rounded-[12px] border border-[#FFB020]/30 bg-[#FFB020]/10 px-3 py-2 text-xs text-[#FFD59A]">
+
+                  <p className="rounded-[12px] border border-[#FFB020]/30 bg-[#FFB020]/10 px-3 py-2.5 text-xs leading-relaxed text-[#FFD59A]">
                     If you forget this password, you won&rsquo;t be able to open these files again.
                   </p>
 
-                  {/* Auto-lock timer */}
-                  <div className="space-y-1.5 pt-1">
+                  {/* Auto-lock segmented timer bar */}
+                  <div className="space-y-2 pt-0.5">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-medium text-[var(--color-ink)]">
                         Auto-lock when idle
                       </span>
-                      <select
-                        aria-label="Vault auto-lock timer"
-                        value={vault.autoLockMinutes}
-                        onChange={(e) =>
-                          vault.onAutoLockChange(Number(e.target.value) as AutoLockMinutes)
-                        }
-                        className="rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-2.5 py-1 text-xs text-[var(--color-ink)] focus:border-[#0A66F5] focus:outline-none"
-                      >
-                        <option value={0} className="bg-[#161616]">Off</option>
-                        <option value={5} className="bg-[#161616]">5 min</option>
-                        <option value={15} className="bg-[#161616]">15 min</option>
-                        <option value={30} className="bg-[#161616]">30 min</option>
-                      </select>
+                      <span className="text-[11px] text-[var(--color-muted)] tabular-nums">
+                        {vault.autoLockMinutes === 0
+                          ? "Disabled"
+                          : `After ${vault.autoLockMinutes} min`}
+                      </span>
                     </div>
-                    <p className="text-[11px] text-[var(--color-muted)]">
+                    <div
+                      role="group"
+                      aria-label="Vault auto-lock timer"
+                      className="grid grid-cols-4 gap-1 rounded-[12px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] p-1"
+                    >
+                      {AUTO_LOCK_OPTIONS.map((opt) => {
+                        const active = vault.autoLockMinutes === opt.value;
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => vault.onAutoLockChange(opt.value)}
+                            className={`rounded-[9px] py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                              active
+                                ? "bg-[#0A66F5] text-white shadow-xs"
+                                : "text-[var(--color-muted)] hover:text-[var(--color-ink)] hover:bg-[#222222]"
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <p className="text-[11px] text-[var(--color-muted)] leading-relaxed">
                       Clears your Vault passphrase from memory after inactivity.
                     </p>
                   </div>
 
                   {/* Recovery backup actions */}
-                  <div className="flex flex-wrap gap-2 pt-1">
+                  <div className="grid grid-cols-2 gap-2 pt-0.5">
                     <button
                       type="button"
                       disabled={recoveryBusy || !vault.passphrase}
                       onClick={() => void handleCreateBackup()}
-                      className="flex-1 rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-3 py-2 text-xs font-medium text-[var(--color-ink)] hover:bg-[#222222] disabled:opacity-50 cursor-pointer"
+                      className="min-w-0 rounded-[12px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-3 py-2 text-xs font-medium text-[var(--color-ink)] hover:bg-[#222222] disabled:opacity-45 disabled:hover:bg-[var(--color-page)] cursor-pointer disabled:cursor-not-allowed transition-colors"
                     >
-                      {recoveryBusy ? "Working..." : "Create recovery kit"}
+                      {recoveryBusy && !showRestore ? "Working..." : "Create backup"}
                     </button>
                     <button
                       type="button"
                       onClick={() => {
-                        setShowRestore((v) => !v);
+                        const next = !showRestore;
+                        setShowRestore(next);
+                        if (next) {
+                          setGeneratedBackup(null);
+                          setDownloadedFile(false);
+                          setCopiedPhrase(false);
+                          setRecoveryNotice(null);
+                        }
                         setRecoveryError(null);
                       }}
-                      className="rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-3 py-2 text-xs text-[var(--color-muted)] hover:text-[var(--color-ink)] cursor-pointer"
+                      className={`min-w-0 rounded-[12px] border px-3 py-2 text-xs font-medium cursor-pointer transition-colors ${
+                        showRestore
+                          ? "border-[#0A66F5]/60 bg-[#0A66F5]/15 text-[#9CC2FF]"
+                          : "border-[var(--color-border-subtle)] bg-[var(--color-page)] text-[var(--color-muted)] hover:text-[var(--color-ink)] hover:bg-[#222222]"
+                      }`}
                     >
-                      Restore
+                      {showRestore ? "Cancel restore" : "Restore backup"}
                     </button>
                   </div>
 
+                  {/* 12-word generated recovery kit */}
                   {generatedBackup ? (
-                    <div className="rounded-[14px] border border-[#0A66F5]/40 bg-[#0A66F5]/10 p-3 space-y-2.5">
-                      <p className="text-xs font-medium text-[#F2F2F2]">
-                        Save these 12 words + download the recovery file:
-                      </p>
-                      <p className="rounded-[10px] border border-[var(--color-border-subtle)] bg-[#0B0B0B] p-2.5 font-mono text-[11px] leading-relaxed text-[#CFC6FF] break-words select-all">
-                        {generatedBackup.phrase}
-                      </p>
-                      <div className="flex gap-2">
+                    <div className="rounded-[16px] border border-[#0A66F5]/40 bg-[#0A66F5]/10 p-3.5 space-y-3 min-w-0">
+                      <div className="flex items-start justify-between gap-2">
+                        <p className="text-xs font-medium text-[#F2F2F2] leading-snug">
+                          Save these 12 words and download the recovery file:
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setGeneratedBackup(null);
+                            setDownloadedFile(false);
+                            setCopiedPhrase(false);
+                          }}
+                          aria-label="Close recovery kit"
+                          className="shrink-0 rounded-[8px] px-1.5 py-0.5 text-xs text-[#9A9A9A] hover:text-[#F2F2F2] hover:bg-white/10 cursor-pointer transition-colors"
+                        >
+                          ×
+                        </button>
+                      </div>
+
+                      <ol className="grid grid-cols-3 gap-1.5 rounded-[12px] border border-[var(--color-border-subtle)] bg-[#0B0B0B] p-2.5">
+                        {recoveryWords.map((word, idx) => (
+                          <li
+                            key={`${idx}-${word}`}
+                            className="flex items-center gap-1 rounded-[7px] bg-[#161616] px-2 py-1 text-[11px] min-w-0"
+                          >
+                            <span className="text-[#6E6E6E] tabular-nums shrink-0 text-[10px]">
+                              {idx + 1}.
+                            </span>
+                            <span className="font-mono text-[#CFC6FF] truncate select-all">
+                              {word}
+                            </span>
+                          </li>
+                        ))}
+                      </ol>
+
+                      <div className="grid grid-cols-2 gap-2">
                         <button
                           type="button"
                           onClick={() => void handleCopyPhrase()}
-                          className="rounded-[10px] border border-[var(--color-border-subtle)] bg-[#0B0B0B] px-3 py-1.5 text-xs text-[#F2F2F2] hover:bg-[#222222] cursor-pointer"
+                          className="rounded-[10px] border border-[var(--color-border-subtle)] bg-[#0B0B0B] px-3 py-2 text-xs font-medium text-[#F2F2F2] hover:bg-[#222222] cursor-pointer transition-colors"
                         >
-                          {copiedPhrase ? "Copied" : "Copy words"}
+                          {copiedPhrase ? "Copied ✓" : "Copy words"}
                         </button>
                         <button
                           type="button"
                           onClick={handleDownloadRecoveryFile}
-                          className="flex-1 rounded-[10px] bg-[#0A66F5] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#0854cc] cursor-pointer"
+                          className="rounded-[10px] bg-[#0A66F5] px-3 py-2 text-xs font-medium text-white hover:bg-[#0854cc] cursor-pointer transition-colors"
                         >
-                          Download .json
+                          {downloadedFile ? "Downloaded ✓" : "Download .json"}
                         </button>
                       </div>
                     </div>
                   ) : null}
 
+                  {/* Restore panel */}
                   {showRestore ? (
-                    <div className="rounded-[14px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] p-3 space-y-2">
+                    <div className="rounded-[16px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] p-3.5 space-y-2.5 min-w-0">
                       <input
                         ref={recoveryInputRef}
                         type="file"
@@ -375,34 +485,43 @@ export function SettingsSheet({
                       <button
                         type="button"
                         onClick={() => recoveryInputRef.current?.click()}
-                        className="w-full rounded-[10px] border border-dashed border-[var(--color-border-subtle)] px-3 py-2 text-xs text-[var(--color-muted)] hover:text-[var(--color-ink)] cursor-pointer truncate"
+                        className="w-full rounded-[10px] border border-dashed border-[var(--color-border-subtle)] bg-[#0B0B0B]/60 px-3 py-2.5 text-xs text-[var(--color-muted)] hover:text-[var(--color-ink)] hover:border-[#3A3A3A] cursor-pointer truncate transition-colors"
                       >
-                        {restoreFileName ? `Selected: ${restoreFileName}` : "Choose recovery .json file"}
+                        {restoreFileName
+                          ? `Selected: ${restoreFileName}`
+                          : "Choose recovery .json file"}
                       </button>
                       <input
                         type="text"
                         value={restorePhrase}
                         onChange={(e) => setRestorePhrase(e.target.value)}
-                        placeholder="Enter 12-word recovery phrase"
+                        placeholder="Paste or type your 12-word phrase"
                         autoComplete="off"
-                        className="w-full rounded-[10px] border border-[var(--color-border-subtle)] bg-[#0B0B0B] px-3 py-2 text-xs text-[var(--color-ink)] focus:border-[#0A66F5] focus:outline-none"
+                        className="w-full min-w-0 rounded-[10px] border border-[var(--color-border-subtle)] bg-[#0B0B0B] px-3 py-2 text-xs text-[var(--color-ink)] placeholder:text-[var(--color-muted)]/70 focus:border-[#0A66F5] focus:outline-none"
                       />
                       <button
                         type="button"
                         disabled={recoveryBusy || !restoreJson || !restorePhrase.trim()}
                         onClick={() => void handleRestoreBackup()}
-                        className="w-full rounded-[10px] bg-[#0A66F5] px-3 py-2 text-xs font-medium text-white hover:bg-[#0854cc] disabled:opacity-50 cursor-pointer"
+                        className="w-full rounded-[10px] bg-[#0A66F5] px-3 py-2 text-xs font-medium text-white hover:bg-[#0854cc] disabled:opacity-45 cursor-pointer disabled:cursor-not-allowed transition-colors"
                       >
-                        Unlock Vault from backup
+                        {recoveryBusy ? "Unlocking..." : "Unlock Vault from backup"}
                       </button>
                     </div>
                   ) : null}
 
                   {recoveryError ? (
-                    <p className="text-xs text-[#FF8A8A]">{recoveryError}</p>
+                    <p
+                      role="alert"
+                      className="rounded-[10px] border border-[#FF5C5C]/35 bg-[#FF5C5C]/10 px-3 py-2 text-xs text-[#FF9B9B]"
+                    >
+                      {recoveryError}
+                    </p>
                   ) : null}
                   {recoveryNotice ? (
-                    <p className="text-xs text-[#6EE7B7]">{recoveryNotice}</p>
+                    <p className="rounded-[10px] border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-300">
+                      {recoveryNotice}
+                    </p>
                   ) : null}
                 </div>
               ) : null}
@@ -418,7 +537,7 @@ export function SettingsSheet({
         </div>
 
         {/* Sign out + Open source */}
-        <div className="pt-6 border-t border-[var(--color-border-subtle)] space-y-3">
+        <div className="pt-6 mt-6 border-t border-[var(--color-border-subtle)] space-y-3">
           <a
             href={GITHUB_REPO_URL}
             target="_blank"
