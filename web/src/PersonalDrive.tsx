@@ -132,9 +132,13 @@ export default function PersonalDrive({
   const [isDragging, setIsDragging] = useState(false);
   const [draggedFileId, setDraggedFileId] = useState<number | null>(null);
   const [dropTargetKey, setDropTargetKey] = useState<string | null>(null);
-  const [thumbs, setThumbs] = useState<Record<number, string>>({});
-  const thumbAttemptedRef = useRef<Set<number>>(new Set());
+  const [thumbs, setThumbs] = useState<Record<string, string>>({});
+  const thumbAttemptedRef = useRef<Set<string>>(new Set());
   const thumbPassKeyRef = useRef<string>("");
+  const thumbAbortRef = useRef<AbortController | null>(null);
+  const previewAbortRef = useRef<AbortController | null>(null);
+  const itemKey = (f: { id: number; source?: "saved" | "channel" }) =>
+    `${f.source ?? "saved"}:${f.id}`;
   const [vaultPassphrase, setVaultPassphrase] = useState<string>(() => {
     try {
       return sessionStorage.getItem(VAULT_PASS_SESSION_KEY) ?? "";
@@ -214,6 +218,8 @@ export default function PersonalDrive({
     text: string | null;
     zipEntries?: ZipEntryInfo[] | null;
     loading: boolean;
+    loadedBytes?: number;
+    totalBytes?: number;
     error: string | null;
   } | null>(null);
 
@@ -370,6 +376,8 @@ export default function PersonalDrive({
   }, [loadFiles]);
 
   const closePreview = useCallback(() => {
+    previewAbortRef.current?.abort();
+    previewAbortRef.current = null;
     setPreview((prev) => {
       if (prev?.url) URL.revokeObjectURL(prev.url);
       return null;
@@ -377,6 +385,10 @@ export default function PersonalDrive({
   }, []);
 
   const openPreview = useCallback(async (item: SavedFileItem) => {
+    if (item.parts) {
+      setError("Split files over 1.9 GB can't be previewed in browser memory. Use Download instead.");
+      return;
+    }
     const initialKind = item.encrypted ? "image" : getPersonalPreviewKind(item.name);
     if (!initialKind) return;
     if (item.encrypted && !vaultPassphrase) {
@@ -384,6 +396,13 @@ export default function PersonalDrive({
       setError("Enter your Vault passphrase in Settings to open this encrypted file.");
       return;
     }
+
+    // Prioritize preview: pause background thumbnail downloads and cancel any previous preview.
+    thumbAbortRef.current?.abort();
+    previewAbortRef.current?.abort();
+    const controller = new AbortController();
+    previewAbortRef.current = controller;
+
     setPreview((prev) => {
       if (prev?.url) URL.revokeObjectURL(prev.url);
       return {
@@ -392,15 +411,27 @@ export default function PersonalDrive({
         url: null,
         text: null,
         loading: true,
+        loadedBytes: 0,
+        totalBytes: item.size,
         error: null,
       };
     });
     try {
       const mod = await import("./telegram/files.ts");
       const { blob, name } = await mod.fetchSavedFileBlob(item, {
+        signal: controller.signal,
         passphrase: vaultPassphrase || undefined,
         onFloodWait: (sec) => setFloodWaitSec(sec),
+        onProgress: (loadedBytes, totalBytes) => {
+          if (controller.signal.aborted) return;
+          setPreview((prev) =>
+            prev && prev.item.id === item.id && prev.loading
+              ? { ...prev, loadedBytes, totalBytes }
+              : prev,
+          );
+        },
       });
+      if (controller.signal.aborted) return;
       const resolvedKind = getPersonalPreviewKind(name) ?? initialKind;
       const displayItem = item.encrypted ? { ...item, name } : item;
       if (resolvedKind === "text") {
@@ -417,6 +448,7 @@ export default function PersonalDrive({
         setPreview({ item: displayItem, kind: resolvedKind, url, text: null, loading: false, error: null });
       }
     } catch (err) {
+      if (controller.signal.aborted) return;
       setPreview({
         item,
         kind: initialKind,
@@ -426,6 +458,9 @@ export default function PersonalDrive({
         error: err instanceof Error ? err.message : "Could not load preview.",
       });
     } finally {
+      if (previewAbortRef.current === controller) {
+        previewAbortRef.current = null;
+      }
       setFloodWaitSec(0);
     }
   }, [vaultPassphrase]);
@@ -483,13 +518,14 @@ export default function PersonalDrive({
       thumbPassKeyRef.current = passKey;
       for (const f of files) {
         if (f.encrypted) {
-          thumbAttemptedRef.current.delete(f.id);
+          thumbAttemptedRef.current.delete(itemKey(f));
         }
       }
       setThumbs((prev) => {
-        const next: Record<number, string> = {};
+        const next: Record<string, string> = {};
         for (const f of files) {
-          if (!f.encrypted && prev[f.id]) next[f.id] = prev[f.id];
+          const k = itemKey(f);
+          if (!f.encrypted && prev[k]) next[k] = prev[k];
         }
         return next;
       });
@@ -497,19 +533,22 @@ export default function PersonalDrive({
   }, [activePassphrase, files]);
 
   // Lazy sequential thumbnail loader for BOTH Grid and List views (1 Telegram fetch at a time).
-  // Reuses persistent thumbCache so reloads paint instantly in 0ms.
+  // Pauses whenever the Preview modal is open so user clicks get full Telegram bandwidth immediately.
+  const isPreviewOpen = preview !== null;
   useEffect(() => {
+    if (isPreviewOpen) return;
     const MAX_IMG_THUMB_BYTES = 10 * 1024 * 1024;
     const MAX_VID_THUMB_BYTES = 15 * 1024 * 1024;
 
     // Hydrate any cached thumbnails immediately (no Telegram fetch needed).
-    const hydrated: Record<number, string> = {};
+    const hydrated: Record<string, string> = {};
     let foundAny = false;
     for (const f of visibleFiles) {
-      if (thumbs[f.id] || f.encrypted) continue;
-      const hit = getCachedThumb(`tg:${f.source ?? "saved"}:${f.id}:${f.size}`);
+      const k = itemKey(f);
+      if (thumbs[k] || f.encrypted) continue;
+      const hit = getCachedThumb(`tg:${k}:${f.size}`);
       if (hit) {
-        hydrated[f.id] = hit;
+        hydrated[k] = hit;
         foundAny = true;
       }
     }
@@ -519,7 +558,8 @@ export default function PersonalDrive({
 
     const queue = visibleFiles.filter((f) => {
       if (f.parts) return false;
-      if (thumbAttemptedRef.current.has(f.id) || thumbs[f.id] || hydrated[f.id]) return false;
+      const k = itemKey(f);
+      if (thumbAttemptedRef.current.has(k) || thumbs[k] || hydrated[k]) return false;
       if (f.encrypted) {
         return f.size <= MAX_IMG_THUMB_BYTES && Boolean(activePassphrase);
       }
@@ -531,6 +571,7 @@ export default function PersonalDrive({
     if (queue.length === 0) return;
 
     const controller = new AbortController();
+    thumbAbortRef.current = controller;
     let cancelled = false;
 
     async function captureVideoPosterFromBlob(blob: Blob): Promise<string | null> {
@@ -539,23 +580,33 @@ export default function PersonalDrive({
         const video = document.createElement("video");
         video.muted = true;
         video.playsInline = true;
-        video.preload = "metadata";
-        const cleanup = (result: string | null) => {
+        video.preload = "auto";
+        let done = false;
+        const finish = (result: string | null) => {
+          if (done) return;
+          done = true;
+          window.clearTimeout(timer);
+          video.onloadeddata = null;
+          video.onseeked = null;
+          video.onerror = null;
+          video.pause();
           video.removeAttribute("src");
           video.load();
           URL.revokeObjectURL(url);
           resolve(result);
         };
-        const timer = window.setTimeout(() => cleanup(null), 8000);
+        const timer = window.setTimeout(() => finish(null), 12_000);
+        const grab = () => finish(captureCanvasThumb(video, video.videoWidth, video.videoHeight, 320));
         video.onloadeddata = () => {
-          window.clearTimeout(timer);
-          cleanup(captureCanvasThumb(video, video.videoWidth, video.videoHeight, 320));
+          if (video.duration && video.duration > 1) {
+            video.onseeked = grab;
+            video.currentTime = Math.min(0.5, video.duration * 0.1);
+          } else {
+            grab();
+          }
         };
-        video.onerror = () => {
-          window.clearTimeout(timer);
-          cleanup(null);
-        };
-        video.src = `${url}#t=0.5`;
+        video.onerror = () => finish(null);
+        video.src = url;
       });
     }
 
@@ -563,12 +614,14 @@ export default function PersonalDrive({
       const mod = await import("./telegram/files.ts");
       for (const item of queue) {
         if (cancelled || controller.signal.aborted) break;
-        thumbAttemptedRef.current.add(item.id);
+        const k = itemKey(item);
         try {
           const { blob, mime } = await mod.fetchSavedFileBlob(item, {
             signal: controller.signal,
             passphrase: item.encrypted ? activePassphrase : undefined,
           });
+          if (cancelled || controller.signal.aborted) break;
+          thumbAttemptedRef.current.add(k);
           let dataUrl: string | null = null;
           if (mime.startsWith("image/")) {
             dataUrl = await blobToThumbnailDataUrl(blob, 320);
@@ -577,12 +630,16 @@ export default function PersonalDrive({
           }
           if (dataUrl && !cancelled) {
             if (!item.encrypted) {
-              setCachedThumb(`tg:${item.source ?? "saved"}:${item.id}:${item.size}`, dataUrl);
+              setCachedThumb(`tg:${k}:${item.size}`, dataUrl);
             }
-            setThumbs((prev) => ({ ...prev, [item.id]: dataUrl! }));
+            setThumbs((prev) => ({ ...prev, [k]: dataUrl! }));
           }
-        } catch {
-          // Keep clean FileIcon fallback on error/cancel/wrong passphrase.
+        } catch (err) {
+          // Only mark permanently attempted if NOT aborted (so cancelled queues retry cleanly!).
+          const isAbort =
+            controller.signal.aborted ||
+            (err instanceof DOMException && err.name === "AbortError");
+          if (!isAbort) thumbAttemptedRef.current.add(k);
         }
       }
     }
@@ -591,8 +648,9 @@ export default function PersonalDrive({
     return () => {
       cancelled = true;
       controller.abort();
+      if (thumbAbortRef.current === controller) thumbAbortRef.current = null;
     };
-  }, [viewMode, visibleFiles, activePassphrase]);
+  }, [viewMode, visibleFiles, activePassphrase, isPreviewOpen]);
 
   useEffect(() => {
     startUploadRef.current = startUpload;
@@ -1722,10 +1780,10 @@ export default function PersonalDrive({
                         aria-label={`Preview ${item.name}`}
                         className="relative block w-full h-40 bg-[#0B0B0B]/70 overflow-hidden cursor-pointer"
                       >
-                        {thumbs[item.id] ? (
+                        {thumbs[itemKey(item)] ? (
                           <>
                             <img
-                              src={thumbs[item.id]}
+                              src={thumbs[itemKey(item)]}
                               alt={item.name}
                               loading="lazy"
                               decoding="async"
@@ -1865,10 +1923,10 @@ export default function PersonalDrive({
                           </td>
                           <td className="px-3 py-2.5 max-w-[220px] sm:max-w-[360px]">
                             <div className="flex items-center gap-3 min-w-0">
-                              {thumbs[item.id] ? (
+                              {thumbs[itemKey(item)] ? (
                                 <div className="relative h-10 w-10 shrink-0 rounded-[10px] overflow-hidden border border-[var(--color-border-subtle)] bg-[#121212]">
                                   <img
-                                    src={thumbs[item.id]}
+                                    src={thumbs[itemKey(item)]}
                                     alt={item.name}
                                     decoding="async"
                                     className="w-full h-full object-cover"
@@ -2133,7 +2191,21 @@ export default function PersonalDrive({
             </div>
             <div className="flex-1 overflow-auto bg-[#0B0B0B] flex items-center justify-center p-4 min-h-[260px]">
               {preview.loading ? (
-                <p className="text-sm text-[#9A9A9A]">Loading preview...</p>
+                <div className="flex flex-col items-center gap-3 text-center">
+                  {preview.kind === "image" && thumbs[itemKey(preview.item)] ? (
+                    <img
+                      src={thumbs[itemKey(preview.item)]}
+                      alt={preview.item.name}
+                      className="max-w-full max-h-[60vh] object-contain rounded-[12px] blur-[3px] opacity-80"
+                    />
+                  ) : null}
+                  <p className="text-xs text-[#9A9A9A] tabular-nums">
+                    Loading preview
+                    {preview.totalBytes && preview.totalBytes > 0
+                      ? ` · ${Math.min(100, Math.round(((preview.loadedBytes ?? 0) / preview.totalBytes) * 100))}% (${formatSize(preview.loadedBytes ?? 0)} / ${formatSize(preview.totalBytes)})`
+                      : "..."}
+                  </p>
+                </div>
               ) : preview.error ? (
                 <p className="text-sm text-[#FF9B9B]">{preview.error}</p>
               ) : preview.kind === "image" && preview.url ? (

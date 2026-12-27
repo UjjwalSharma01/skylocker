@@ -1540,6 +1540,7 @@ export async function fetchSavedFileBlob(
   options?: {
     signal?: AbortSignal;
     onFloodWait?: (secondsLeft: number) => void;
+    onProgress?: (loadedBytes: number, totalBytes: number) => void;
     passphrase?: string;
   },
 ): Promise<{ blob: Blob; mime: string; name: string }> {
@@ -1547,7 +1548,7 @@ export async function fetchSavedFileBlob(
   if (!client) throw new Error("Not signed in to Telegram.");
 
   if (item.encrypted && !options?.passphrase) {
-    throw new Error("Enter your Vault passphrase above to preview this encrypted file.");
+    throw new Error("Enter your Vault passphrase in Settings to preview this encrypted file.");
   }
 
   if (!item.encrypted) {
@@ -1557,31 +1558,46 @@ export async function fetchSavedFileBlob(
     }
   }
 
-  const peer = await getPeerForSource(
-    client,
-    item.source,
-    options?.onFloodWait,
-    options?.signal,
-  );
-  const freshMsg = await withFloodWaitCountdown(
-    options?.onFloodWait,
-    options?.signal,
-    async () => {
-      const fetched = await client.getMessages(peer, { ids: [item.id] });
-      return fetched[0];
-    },
-  );
-  if (!freshMsg || !freshMsg.media) {
-    throw new Error("Could not find this file in Saved Messages.");
+  let freshMsg: Api.Message | undefined;
+  try {
+    const peer = await getPeerForSource(
+      client,
+      item.source,
+      options?.onFloodWait,
+      options?.signal,
+    );
+    freshMsg = await withFloodWaitCountdown(
+      options?.onFloodWait,
+      options?.signal,
+      async () => {
+        const fetched = await client.getMessages(peer, { ids: [item.id] });
+        return fetched[0];
+      },
+    );
+  } catch {
+    freshMsg = undefined;
+  }
+
+  const targetMsg = freshMsg && freshMsg.media ? freshMsg : item.message;
+  if (!targetMsg || !targetMsg.media) {
+    throw new Error(
+      item.source === "channel"
+        ? "Could not find this file in SkyLocker Drive."
+        : "Could not find this file in Saved Messages.",
+    );
   }
 
   const chunks: Uint8Array[] = [];
-  for await (const chunk of client.iterDownload(freshMsg, { signal: options?.signal })) {
+  let loadedBytes = 0;
+  options?.onProgress?.(0, item.size);
+  for await (const chunk of client.iterDownload(targetMsg, { signal: options?.signal })) {
     if (options?.signal?.aborted) {
       throw new DOMException("Preview canceled", "AbortError");
     }
     const bytes = new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength);
     chunks.push(bytes.slice());
+    loadedBytes += bytes.byteLength;
+    options?.onProgress?.(loadedBytes, item.size);
   }
 
   if (item.encrypted) {
