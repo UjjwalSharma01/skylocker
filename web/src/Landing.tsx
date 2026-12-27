@@ -671,21 +671,22 @@ export default function Landing({ onOpenLogin, onOpenLegal }: LandingProps) {
           <div className="grid gap-5 md:grid-cols-2">
             <div className="rounded-[24px] bg-[#161616] border border-[#2A2A2A] p-7 sm:p-9 space-y-3">
               <h3 className="font-display font-semibold text-2xl text-[#CFC6FF]">
-                SkyLocker Cloud
+                Email
               </h3>
               <p className="text-base text-[#F2F2F2]/90 leading-relaxed">
-                Cloud files are encrypted before they reach Telegram. The server
-                holds the key, so the site owner can access them.
+                Files are encrypted server-side with AES-256-GCM before reaching
+                our dual private channels, with optional browser-side encryption
+                for zero-knowledge privacy.
               </p>
             </div>
             <div className="rounded-[24px] bg-[#161616] border border-[#2A2A2A] p-7 sm:p-9 space-y-3">
               <h3 className="font-display font-semibold text-2xl text-[#FFD59A]">
-                Your own Telegram
+                Self Host
               </h3>
               <p className="text-base text-[#F2F2F2]/90 leading-relaxed">
-                Own Telegram mode has an optional Vault: encrypted in your
-                browser with your passphrase. Forget it and the files cannot be
-                opened.
+                Browser-only mode straight to your private SkyLocker Drive
+                channel, with optional Vault &amp; encrypted folders locked by
+                your own passphrase.
               </p>
             </div>
           </div>
@@ -696,7 +697,7 @@ export default function Landing({ onOpenLogin, onOpenLegal }: LandingProps) {
           <div className="rounded-[24px] bg-[#161616] border border-[#2A2A2A] p-7 space-y-4">
             <div className="flex items-center justify-between gap-2">
               <h2 className="font-display font-semibold text-xl text-[#F2F2F2]">
-                Available now
+                Self Host
               </h2>
               <span className="rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-300">
                 Live
@@ -705,15 +706,15 @@ export default function Landing({ onOpenLogin, onOpenLegal }: LandingProps) {
             <ul className="space-y-2.5 text-sm text-[#F2F2F2]/85 leading-relaxed">
               <li className="flex items-start gap-2.5">
                 <span aria-hidden="true" className="mt-1.5 h-1.5 w-1.5 rounded-full bg-emerald-400 shrink-0" />
-                <span>Free storage in your own Telegram</span>
+                <span>Private SkyLocker Drive channel in your Telegram</span>
               </li>
               <li className="flex items-start gap-2.5">
                 <span aria-hidden="true" className="mt-1.5 h-1.5 w-1.5 rounded-full bg-emerald-400 shrink-0" />
-                <span>Upload, preview and download</span>
+                <span>Upload, preview and download straight from browser</span>
               </li>
               <li className="flex items-start gap-2.5">
                 <span aria-hidden="true" className="mt-1.5 h-1.5 w-1.5 rounded-full bg-emerald-400 shrink-0" />
-                <span>Optional Vault encryption</span>
+                <span>Optional Vault &amp; encrypted folders</span>
               </li>
             </ul>
           </div>
@@ -721,20 +722,24 @@ export default function Landing({ onOpenLogin, onOpenLegal }: LandingProps) {
           <div className="rounded-[24px] bg-[#161616] border border-[#2A2A2A] p-7 space-y-4">
             <div className="flex items-center justify-between gap-2">
               <h2 className="font-display font-semibold text-xl text-[#F2F2F2]">
-                Coming soon
+                Email mode
               </h2>
-              <span className="rounded-full bg-[#FFB020]/10 border border-[#FFB020]/30 px-2.5 py-0.5 text-[10px] font-semibold text-[#FFD59A]">
-                Under development
+              <span className="rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-300">
+                Live
               </span>
             </div>
-            <ul className="space-y-2.5 text-sm text-[#9A9A9A] leading-relaxed">
+            <ul className="space-y-2.5 text-sm text-[#F2F2F2]/85 leading-relaxed">
               <li className="flex items-start gap-2.5">
-                <span aria-hidden="true" className="mt-1.5 h-1.5 w-1.5 rounded-full bg-[#FFD59A]/80 shrink-0" />
-                <span>Free cloud storage with email login, no Telegram needed</span>
+                <span aria-hidden="true" className="mt-1.5 h-1.5 w-1.5 rounded-full bg-emerald-400 shrink-0" />
+                <span>Free verified email sign-up (6-digit OTP), no Telegram needed</span>
               </li>
               <li className="flex items-start gap-2.5">
-                <span aria-hidden="true" className="mt-1.5 h-1.5 w-1.5 rounded-full bg-[#FFD59A]/80 shrink-0" />
-                <span>Share links</span>
+                <span aria-hidden="true" className="mt-1.5 h-1.5 w-1.5 rounded-full bg-emerald-400 shrink-0" />
+                <span>Customizable file &amp; folder share links</span>
+              </li>
+              <li className="flex items-start gap-2.5">
+                <span aria-hidden="true" className="mt-1.5 h-1.5 w-1.5 rounded-full bg-emerald-400 shrink-0" />
+                <span>Dual-channel backup &amp; AES-256-GCM encryption</span>
               </li>
             </ul>
           </div>
@@ -805,7 +810,7 @@ export default function Landing({ onOpenLogin, onOpenLegal }: LandingProps) {
           </div>
           <p className="text-base text-[#9A9A9A] max-w-md mx-auto">
             {CLOUD_ENABLED
-              ? "Sign in with your invite account, or connect your own Telegram right from the browser."
+              ? "Sign in with your verified email account, or connect your own Telegram right from the browser."
               : "Connect your own Telegram right from the browser. No server required."}
           </p>
           <div className="flex flex-wrap items-center justify-center gap-3">

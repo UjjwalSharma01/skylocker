@@ -14,7 +14,7 @@ your-domain.example {
     }
 
     request_body {
-        max_size 10MB
+        max_size 32MB
     }
 
     reverse_proxy localhost:3000
