@@ -50,6 +50,7 @@ import { GitHubLink, GitHubSidebarLink } from "./ui/GitHubLink.tsx";
 import { WorkspaceMenu } from "./ui/WorkspaceMenu.tsx";
 import { ShortcutsModal } from "./ui/ShortcutsModal.tsx";
 import { QrCode } from "./ui/QrCode.tsx";
+import { ProgressiveImageThumb, VideoPosterThumb } from "./ui/MediaThumb.tsx";
 
 const DRAG_FILE_MIME = "application/x-skylocker-file-id";
 
@@ -177,7 +178,6 @@ export default function Drive({
   const [createdShare, setCreatedShare] = useState<CreatedShare | null>(null);
   const [fileShares, setFileShares] = useState<ShareSummary[]>([]);
   const [shareBusy, setShareBusy] = useState(false);
-  const [failedThumbIds, setFailedThumbIds] = useState<Record<number, true>>({});
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -1735,22 +1735,33 @@ export default function Drive({
                         : "border-[var(--color-border-subtle)]"
                     }`}
                   >
-                    {previewKind === "image" && !failedThumbIds[file.id] ? (
+                    {previewKind ? (
                       <button
                         type="button"
                         onClick={() => setPreviewFile(file)}
-                        className="block w-full h-40 bg-[#0B0B0B] overflow-hidden cursor-pointer"
+                        aria-label={`Preview ${file.name}`}
+                        className="block w-full h-40 bg-[#0B0B0B]/70 overflow-hidden cursor-pointer text-left"
                       >
-                        <img
-                          src={`/api/files/${file.id}/preview`}
-                          alt={file.name}
-                          loading="lazy"
-                          decoding="async"
-                          onError={() =>
-                            setFailedThumbIds((prev) => ({ ...prev, [file.id]: true }))
-                          }
-                          className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
-                        />
+                        {previewKind === "image" ? (
+                          <ProgressiveImageThumb
+                            cacheKey={`cloud:img:${file.id}:${file.size}`}
+                            src={`/api/files/${file.id}/preview`}
+                            alt={file.name}
+                            variant="grid"
+                          />
+                        ) : previewKind === "video" ? (
+                          <VideoPosterThumb
+                            cacheKey={`cloud:vid:${file.id}:${file.size}`}
+                            src={`/api/files/${file.id}/preview`}
+                            name={file.name}
+                            mimeType={file.mimeType}
+                            variant="grid"
+                          />
+                        ) : (
+                          <div className="w-full h-40 flex items-center justify-center">
+                            <FileIcon name={file.name} mimeType={file.mimeType} size="lg" />
+                          </div>
+                        )}
                       </button>
                     ) : (
                       <div className="h-40 bg-[#0B0B0B]/60 flex items-center justify-center">
@@ -1790,20 +1801,11 @@ export default function Drive({
 
                       {!isTrashView ? (
                         <div className="flex items-center gap-2">
-                          {previewKind ? (
-                            <button
-                              type="button"
-                              onClick={() => setPreviewFile(file)}
-                              className="flex-1 rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-3 py-1.5 text-xs font-medium text-[var(--color-ink)] hover:bg-[#242424] cursor-pointer"
-                            >
-                              Preview
-                            </button>
-                          ) : null}
                           <button
                             type="button"
                             disabled={download !== null}
                             onClick={() => void handleDownloadFile(file)}
-                            className="flex-1 rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-3 py-1.5 text-xs font-medium text-[var(--color-ink)] hover:bg-[#242424] disabled:opacity-50 cursor-pointer"
+                            className="w-full rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-3 py-1.5 text-xs font-medium text-[var(--color-ink)] hover:bg-[#242424] disabled:opacity-50 cursor-pointer"
                           >
                             Download
                           </button>
@@ -1854,8 +1856,18 @@ export default function Drive({
                           draggable={!isTrashView}
                           onDragStart={(e) => startFileDrag(e, file)}
                           onDragEnd={endFileDrag}
+                          onClick={(e) => {
+                            if (!previewKind) return;
+                            const target = e.target as HTMLElement | null;
+                            if (target?.closest("button, a, input, [role='menu']")) return;
+                            setPreviewFile(file);
+                          }}
                           className={`transition-colors ${
-                            !isTrashView ? "cursor-grab active:cursor-grabbing" : ""
+                            previewKind
+                              ? "cursor-pointer"
+                              : !isTrashView
+                                ? "cursor-grab active:cursor-grabbing"
+                                : ""
                           } ${
                             draggedFileId === file.id ? "opacity-45" : ""
                           } ${
@@ -1871,9 +1883,26 @@ export default function Drive({
                               onChange={() => toggleSelected(file.id)}
                             />
                           </td>
-                          <td className="px-3 py-3 max-w-[200px] sm:max-w-[320px]">
+                          <td className="px-3 py-2.5 max-w-[220px] sm:max-w-[360px]">
                             <div className="flex items-center gap-3 min-w-0">
-                              <FileIcon name={file.name} mimeType={file.mimeType} size="sm" showExt />
+                              {previewKind === "image" ? (
+                                <ProgressiveImageThumb
+                                  cacheKey={`cloud:img:${file.id}:${file.size}`}
+                                  src={`/api/files/${file.id}/preview`}
+                                  alt={file.name}
+                                  variant="list"
+                                />
+                              ) : previewKind === "video" ? (
+                                <VideoPosterThumb
+                                  cacheKey={`cloud:vid:${file.id}:${file.size}`}
+                                  src={`/api/files/${file.id}/preview`}
+                                  name={file.name}
+                                  mimeType={file.mimeType}
+                                  variant="list"
+                                />
+                              ) : (
+                                <FileIcon name={file.name} mimeType={file.mimeType} size="sm" showExt />
+                              )}
                               {previewKind ? (
                                 <button
                                   type="button"
@@ -1906,15 +1935,6 @@ export default function Drive({
                           </td>
                           <td className="px-4 py-3 text-right whitespace-nowrap">
                             <div className="inline-flex items-center justify-end gap-1.5">
-                              {!isTrashView && previewKind ? (
-                                <button
-                                  type="button"
-                                  onClick={() => setPreviewFile(file)}
-                                  className="hidden sm:inline-flex rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-2.5 py-1.5 text-xs font-medium text-[var(--color-ink)] hover:bg-[#242424] cursor-pointer"
-                                >
-                                  Preview
-                                </button>
-                              ) : null}
                               {!isTrashView ? (
                                 <button
                                   type="button"

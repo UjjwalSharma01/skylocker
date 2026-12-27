@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { FileItem } from "./api.ts";
 import { RichTextViewer, ZipEntriesViewer, parseZipEntries, type ZipEntryInfo } from "./ui/RichViewer.tsx";
 import { SmartVideoPlayer } from "./ui/SmartVideoPlayer.tsx";
+import { captureCanvasThumb, getCachedThumb, setCachedThumb } from "./ui/thumbCache.ts";
 
 interface PreviewModalProps {
   file: FileItem;
@@ -63,6 +64,14 @@ export default function PreviewModal({
   const [textError, setTextError] = useState<string | null>(null);
   const [zipEntries, setZipEntries] = useState<ZipEntryInfo[] | null>(null);
   const [zipError, setZipError] = useState<string | null>(null);
+  const imgCacheKey = `cloud:img:${file.id}:${file.size}`;
+  const [cachedImg, setCachedImg] = useState<string | null>(() => getCachedThumb(imgCacheKey));
+  const [fullImgLoaded, setFullImgLoaded] = useState(false);
+
+  useEffect(() => {
+    setCachedImg(getCachedThumb(imgCacheKey));
+    setFullImgLoaded(false);
+  }, [imgCacheKey]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -178,11 +187,38 @@ export default function PreviewModal({
 
         <div className="flex-1 overflow-auto bg-[#0B0B0B] flex flex-col items-center justify-center p-4 min-h-[260px]">
           {kind === "image" ? (
-            <img
-              src={previewUrl}
-              alt={file.name}
-              className="max-w-full max-h-[72vh] object-contain rounded-[12px]"
-            />
+            <div className="relative flex items-center justify-center w-full max-h-[72vh] overflow-hidden rounded-[12px]">
+              {cachedImg && !fullImgLoaded ? (
+                <img
+                  src={cachedImg}
+                  alt={file.name}
+                  className="max-w-full max-h-[72vh] object-contain rounded-[12px] blur-[3px] scale-[1.01]"
+                />
+              ) : null}
+              <img
+                src={previewUrl}
+                alt={file.name}
+                decoding="async"
+                onLoad={(e) => {
+                  setFullImgLoaded(true);
+                  if (!cachedImg) {
+                    const img = e.currentTarget;
+                    const thumb = captureCanvasThumb(img, img.naturalWidth, img.naturalHeight, 320);
+                    if (thumb) {
+                      setCachedThumb(imgCacheKey, thumb);
+                      setCachedImg(thumb);
+                    }
+                  }
+                }}
+                className={`max-w-full max-h-[72vh] object-contain rounded-[12px] transition-opacity duration-300 ${
+                  fullImgLoaded
+                    ? "opacity-100"
+                    : cachedImg
+                      ? "opacity-0 absolute inset-0 m-auto"
+                      : "opacity-100"
+                }`}
+              />
+            </div>
           ) : kind === "video" ? (
             <SmartVideoPlayer
               src={previewUrl}

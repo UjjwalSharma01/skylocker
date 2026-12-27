@@ -25,6 +25,7 @@ import { WorkspaceMenu } from "./ui/WorkspaceMenu.tsx";
 import { RichTextViewer, ZipEntriesViewer, parseZipEntries, type ZipEntryInfo } from "./ui/RichViewer.tsx";
 import { ShortcutsModal } from "./ui/ShortcutsModal.tsx";
 import { SmartVideoPlayer } from "./ui/SmartVideoPlayer.tsx";
+import { captureCanvasThumb, getCachedThumb, setCachedThumb } from "./ui/thumbCache.ts";
 import {
   getSavedAutoLockMinutes,
   saveAutoLockMinutes,
@@ -495,20 +496,68 @@ export default function PersonalDrive({
     }
   }, [activePassphrase, files]);
 
-  // Lazy sequential thumbnail loader for Grid view (1 Telegram fetch at a time, <= 10 MB images).
+  // Lazy sequential thumbnail loader for BOTH Grid and List views (1 Telegram fetch at a time).
+  // Reuses persistent thumbCache so reloads paint instantly in 0ms.
   useEffect(() => {
-    if (viewMode !== "grid") return;
-    const MAX_THUMB_SOURCE_BYTES = 10 * 1024 * 1024;
+    const MAX_IMG_THUMB_BYTES = 10 * 1024 * 1024;
+    const MAX_VID_THUMB_BYTES = 15 * 1024 * 1024;
+
+    // Hydrate any cached thumbnails immediately (no Telegram fetch needed).
+    const hydrated: Record<number, string> = {};
+    let foundAny = false;
+    for (const f of visibleFiles) {
+      if (thumbs[f.id] || f.encrypted) continue;
+      const hit = getCachedThumb(`tg:${f.id}:${f.size}`);
+      if (hit) {
+        hydrated[f.id] = hit;
+        foundAny = true;
+      }
+    }
+    if (foundAny) {
+      setThumbs((prev) => ({ ...prev, ...hydrated }));
+    }
+
     const queue = visibleFiles.filter((f) => {
-      if (f.size > MAX_THUMB_SOURCE_BYTES) return false;
-      if (thumbAttemptedRef.current.has(f.id) || thumbs[f.id]) return false;
-      if (f.encrypted) return Boolean(activePassphrase);
-      return getPersonalPreviewKind(f.name) === "image";
+      if (f.parts) return false;
+      if (thumbAttemptedRef.current.has(f.id) || thumbs[f.id] || hydrated[f.id]) return false;
+      if (f.encrypted) {
+        return f.size <= MAX_IMG_THUMB_BYTES && Boolean(activePassphrase);
+      }
+      const kind = getPersonalPreviewKind(f.name);
+      if (kind === "image") return f.size <= MAX_IMG_THUMB_BYTES;
+      if (kind === "video") return f.size <= MAX_VID_THUMB_BYTES;
+      return false;
     });
     if (queue.length === 0) return;
 
     const controller = new AbortController();
     let cancelled = false;
+
+    async function captureVideoPosterFromBlob(blob: Blob): Promise<string | null> {
+      return new Promise((resolve) => {
+        const url = URL.createObjectURL(blob);
+        const video = document.createElement("video");
+        video.muted = true;
+        video.playsInline = true;
+        video.preload = "metadata";
+        const cleanup = (result: string | null) => {
+          video.removeAttribute("src");
+          video.load();
+          URL.revokeObjectURL(url);
+          resolve(result);
+        };
+        const timer = window.setTimeout(() => cleanup(null), 8000);
+        video.onloadeddata = () => {
+          window.clearTimeout(timer);
+          cleanup(captureCanvasThumb(video, video.videoWidth, video.videoHeight, 320));
+        };
+        video.onerror = () => {
+          window.clearTimeout(timer);
+          cleanup(null);
+        };
+        video.src = `${url}#t=0.5`;
+      });
+    }
 
     async function runQueue() {
       const mod = await import("./telegram/files.ts");
@@ -520,10 +569,17 @@ export default function PersonalDrive({
             signal: controller.signal,
             passphrase: item.encrypted ? activePassphrase : undefined,
           });
-          if (!mime.startsWith("image/")) continue;
-          const dataUrl = await blobToThumbnailDataUrl(blob, 360);
-          if (!cancelled) {
-            setThumbs((prev) => ({ ...prev, [item.id]: dataUrl }));
+          let dataUrl: string | null = null;
+          if (mime.startsWith("image/")) {
+            dataUrl = await blobToThumbnailDataUrl(blob, 320);
+          } else if (mime.startsWith("video/") && !item.encrypted) {
+            dataUrl = await captureVideoPosterFromBlob(blob);
+          }
+          if (dataUrl && !cancelled) {
+            if (!item.encrypted) {
+              setCachedThumb(`tg:${item.id}:${item.size}`, dataUrl);
+            }
+            setThumbs((prev) => ({ ...prev, [item.id]: dataUrl! }));
           }
         } catch {
           // Keep clean FileIcon fallback on error/cancel/wrong passphrase.
@@ -1659,19 +1715,40 @@ export default function PersonalDrive({
                         : "border-[var(--color-border-subtle)]"
                     }`}
                   >
-                    {thumbs[item.id] ? (
+                    {previewKind ? (
                       <button
                         type="button"
                         onClick={() => void openPreview(item)}
-                        className="block w-full h-40 bg-[#0B0B0B] overflow-hidden cursor-pointer"
+                        aria-label={`Preview ${item.name}`}
+                        className="relative block w-full h-40 bg-[#0B0B0B]/70 overflow-hidden cursor-pointer"
                       >
-                        <img
-                          src={thumbs[item.id]}
-                          alt={item.name}
-                          loading="lazy"
-                          decoding="async"
-                          className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
-                        />
+                        {thumbs[item.id] ? (
+                          <>
+                            <img
+                              src={thumbs[item.id]}
+                              alt={item.name}
+                              loading="lazy"
+                              decoding="async"
+                              className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+                            />
+                            {previewKind === "video" ? (
+                              <span
+                                aria-hidden="true"
+                                className="absolute inset-0 flex items-center justify-center"
+                              >
+                                <span className="h-10 w-10 rounded-full bg-[#0B0B0B]/70 border border-white/25 text-white flex items-center justify-center backdrop-blur-[2px]">
+                                  <svg viewBox="0 0 24 24" fill="currentColor" className="h-4 w-4 ml-0.5">
+                                    <path d="M8 5.14v14l11-7-11-7Z" />
+                                  </svg>
+                                </span>
+                              </span>
+                            ) : null}
+                          </>
+                        ) : (
+                          <div className="w-full h-40 flex items-center justify-center">
+                            <FileIcon name={item.name} size="lg" />
+                          </div>
+                        )}
                       </button>
                     ) : (
                       <div className="h-40 bg-[#0B0B0B]/60 flex items-center justify-center">
@@ -1711,20 +1788,11 @@ export default function PersonalDrive({
                         <DriveMenu items={buildMenuItems(item)} label={`More actions for ${item.name}`} />
                       </div>
                       <div className="flex items-center gap-2">
-                        {previewKind ? (
-                          <button
-                            type="button"
-                            onClick={() => void openPreview(item)}
-                            className="flex-1 rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-3 py-1.5 text-xs font-medium text-[var(--color-ink)] hover:bg-[#242424] cursor-pointer"
-                          >
-                            Preview
-                          </button>
-                        ) : null}
                         <button
                           type="button"
                           disabled={uploadState !== null || downloadState !== null}
                           onClick={() => void handleDownload(item)}
-                          className="flex-1 rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-3 py-1.5 text-xs font-medium text-[var(--color-ink)] hover:bg-[#242424] disabled:opacity-50 cursor-pointer"
+                          className="w-full rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-3 py-1.5 text-xs font-medium text-[var(--color-ink)] hover:bg-[#242424] disabled:opacity-50 cursor-pointer"
                         >
                           Download
                         </button>
@@ -1774,7 +1842,15 @@ export default function PersonalDrive({
                           draggable
                           onDragStart={(e) => startFileDrag(e, item)}
                           onDragEnd={endFileDrag}
-                          className={`transition-colors cursor-grab active:cursor-grabbing ${
+                          onClick={(e) => {
+                            if (!previewKind) return;
+                            const target = e.target as HTMLElement | null;
+                            if (target?.closest("button, a, input, [role='menu']")) return;
+                            void openPreview(item);
+                          }}
+                          className={`transition-colors ${
+                            previewKind ? "cursor-pointer" : "cursor-grab active:cursor-grabbing"
+                          } ${
                             draggedFileId === item.id ? "opacity-45" : ""
                           } ${isSelected ? "bg-[#0A66F5]/12" : "hover:bg-[#1E1E1E]"}`}
                         >
@@ -1787,9 +1863,32 @@ export default function PersonalDrive({
                               onChange={() => toggleSelected(item.id)}
                             />
                           </td>
-                          <td className="px-3 py-3 max-w-[200px] sm:max-w-[340px]">
+                          <td className="px-3 py-2.5 max-w-[220px] sm:max-w-[360px]">
                             <div className="flex items-center gap-3 min-w-0">
-                              <FileIcon name={item.name} size="sm" showExt />
+                              {thumbs[item.id] ? (
+                                <div className="relative h-10 w-10 shrink-0 rounded-[10px] overflow-hidden border border-[var(--color-border-subtle)] bg-[#121212]">
+                                  <img
+                                    src={thumbs[item.id]}
+                                    alt={item.name}
+                                    decoding="async"
+                                    className="w-full h-full object-cover"
+                                  />
+                                  {previewKind === "video" ? (
+                                    <span
+                                      aria-hidden="true"
+                                      className="absolute inset-0 flex items-center justify-center"
+                                    >
+                                      <span className="h-5 w-5 rounded-full bg-[#0B0B0B]/70 border border-white/25 text-white flex items-center justify-center">
+                                        <svg viewBox="0 0 24 24" fill="currentColor" className="h-2.5 w-2.5 ml-0.5">
+                                          <path d="M8 5.14v14l11-7-11-7Z" />
+                                        </svg>
+                                      </span>
+                                    </span>
+                                  ) : null}
+                                </div>
+                              ) : (
+                                <FileIcon name={item.name} size="sm" showExt />
+                              )}
                               <div className="min-w-0">
                                 {previewKind ? (
                                   <button
@@ -1821,15 +1920,6 @@ export default function PersonalDrive({
                           </td>
                           <td className="px-4 py-3 text-right whitespace-nowrap">
                             <div className="inline-flex items-center justify-end gap-1.5">
-                              {previewKind ? (
-                                <button
-                                  type="button"
-                                  onClick={() => void openPreview(item)}
-                                  className="hidden sm:inline-flex rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-2.5 py-1.5 text-xs font-medium text-[var(--color-ink)] hover:bg-[#242424] cursor-pointer"
-                                >
-                                  Preview
-                                </button>
-                              ) : null}
                               <button
                                 type="button"
                                 disabled={uploadState !== null || downloadState !== null}
