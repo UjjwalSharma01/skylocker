@@ -93,6 +93,70 @@ export async function signInBrowser(options: {
   }
 }
 
+function tokenToBase64Url(token: Uint8Array): string {
+  let bin = "";
+  for (let i = 0; i < token.length; i++) bin += String.fromCharCode(token[i]);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+/**
+ * Signs in directly from the browser using Telegram's QR login flow (auth.exportLoginToken).
+ * Zero server involvement; supports optional 2FA password and cancellation via abortSignal.
+ */
+export async function signInBrowserWithQr(options: {
+  apiId: number;
+  apiHash: string;
+  staySignedIn: boolean;
+  abortSignal: AbortSignal;
+  onQrUrl: (url: string) => void;
+  password: (hint?: string) => Promise<string>;
+}): Promise<TelegramClient> {
+  clearLegacyBrowserCreds();
+
+  const existing = getActiveClient();
+  if (existing) {
+    try {
+      await existing.disconnect();
+    } catch {
+      // ignore
+    }
+    setActiveClient(null);
+  }
+
+  const client = createBrowserClient({
+    apiId: options.apiId,
+    apiHash: options.apiHash,
+    staySignedIn: options.staySignedIn,
+  });
+
+  try {
+    await client.connect();
+    await client.signInUserWithQrCode(
+      { apiId: options.apiId, apiHash: options.apiHash },
+      {
+        abortSignal: options.abortSignal,
+        qrCode: async (code) => {
+          const url = `tg://login?token=${tokenToBase64Url(code.token)}`;
+          options.onQrUrl(url);
+        },
+        password: async (hint) => options.password(hint),
+        onError: async (err) => {
+          throw err;
+        },
+      },
+    );
+    setActiveClient(client);
+    return client;
+  } catch (err) {
+    try {
+      await client.destroy();
+    } catch {
+      // ignore
+    }
+    throw err;
+  }
+}
+
 /**
  * Resumes a previously saved browser session (StoreSession in localStorage).
  */

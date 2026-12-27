@@ -11,6 +11,7 @@ import { LoadingDots } from "./ui/LoadingDots";
 import { CountryPicker } from "./ui/CountryPicker";
 import { GITHUB_REPO_URL, GitHubIcon } from "./ui/GitHubLink";
 import { CLOUD_ENABLED, SUPPORT_UPI_ID, SUPPORT_UPI_URL } from "./config.ts";
+import { QrCode } from "./ui/QrCode.tsx";
 
 type StorageMode = "telegram" | "cloud";
 type PromptKind = "code" | "password" | "email" | "emailCode";
@@ -104,6 +105,10 @@ export default function Login({
   const [phoneNumber, setPhoneNumber] = useState("");
   const [staySignedIn, setStaySignedIn] = useState(true);
   const [resumingTg, setResumingTg] = useState(false);
+  const [tgMethod, setTgMethod] = useState<"phone" | "qr">("phone");
+  const [qrUrl, setQrUrl] = useState<string | null>(null);
+  const [qrBusy, setQrBusy] = useState(false);
+  const qrAbortRef = useRef<AbortController | null>(null);
 
   // Telegram multi-step prompt state (stays inside the same card)
   const [promptKind, setPromptKind] = useState<PromptKind | null>(null);
@@ -186,6 +191,58 @@ export default function Login({
     return new Promise<string>((resolve) => {
       resolverRef.current = resolve;
     });
+  }
+
+  function stopQr() {
+    qrAbortRef.current?.abort();
+    qrAbortRef.current = null;
+    setQrUrl(null);
+    setQrBusy(false);
+  }
+
+  useEffect(() => {
+    return () => {
+      qrAbortRef.current?.abort();
+    };
+  }, []);
+
+  async function startQrLogin() {
+    if (!hasBundledKeys) return;
+    stopQr();
+    setError(null);
+    setQrBusy(true);
+    setTgMethod("qr");
+    const controller = new AbortController();
+    qrAbortRef.current = controller;
+
+    try {
+      const { signInBrowserWithQr } = await import("./telegram/auth.ts");
+      await signInBrowserWithQr({
+        apiId: bundledApiId,
+        apiHash: bundledApiHash,
+        staySignedIn,
+        abortSignal: controller.signal,
+        onQrUrl: (url) => {
+          if (!controller.signal.aborted) {
+            setQrUrl(url);
+            setQrBusy(false);
+          }
+        },
+        password: (hint) => ask("password", hint),
+      });
+      if (!controller.signal.aborted) {
+        onTelegramSignedIn();
+      }
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      const raw = err instanceof Error ? err.message : String(err);
+      showError(raw || "QR sign-in failed. Try again or use your phone number.");
+      setQrBusy(false);
+    } finally {
+      if (qrAbortRef.current === controller) {
+        qrAbortRef.current = null;
+      }
+    }
   }
 
   function submitPrompt(e: FormEvent<HTMLFormElement>) {
@@ -591,79 +648,169 @@ export default function Login({
                 </form>
               ) : (
                 <form onSubmit={(e) => void startTelegramLogin(e)} className="space-y-4">
-                  {/* 2-step indicator by default (3. 2FA appears only if Telegram asks) */}
-                  <div className="space-y-1.5" aria-label="Step 1 of 2: Phone">
-                    <div className="flex items-center gap-2">
-                      <span className="h-1.5 flex-1 rounded-full bg-[#0A66F5]" />
-                      <span className="h-1.5 flex-1 rounded-full bg-[#2A2A2A]" />
-                    </div>
-                    <div className="flex justify-between text-[11px] text-[var(--color-muted)]">
-                      <span className="text-[var(--color-ink)] font-medium">1. Phone</span>
-                      <span>2. OTP code</span>
+                  <div className="flex items-center justify-between gap-2 pb-1">
+                    <span className="text-xs text-[var(--color-muted)]">Sign in method</span>
+                    <div className="inline-flex rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] p-0.5 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          stopQr();
+                          setTgMethod("phone");
+                          setError(null);
+                        }}
+                        className={`rounded-[8px] px-2.5 py-1 font-medium cursor-pointer transition-colors ${
+                          tgMethod === "phone"
+                            ? "bg-[#242424] text-[#F2F2F2]"
+                            : "text-[var(--color-muted)] hover:text-[var(--color-ink)]"
+                        }`}
+                      >
+                        Phone
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!hasBundledKeys}
+                        onClick={() => void startQrLogin()}
+                        className={`rounded-[8px] px-2.5 py-1 font-medium cursor-pointer transition-colors disabled:opacity-45 ${
+                          tgMethod === "qr"
+                            ? "bg-[#242424] text-[#F2F2F2]"
+                            : "text-[var(--color-muted)] hover:text-[var(--color-ink)]"
+                        }`}
+                      >
+                        QR code
+                      </button>
                     </div>
                   </div>
 
-                  <div className="space-y-1.5">
-                    <label htmlFor="tg-phone" className="block text-sm font-medium text-[var(--color-ink)]">
-                      Phone number
-                    </label>
-                    <div className="flex items-stretch gap-2">
-                      <CountryPicker value={countryCode} onChange={setCountryCode} />
-                      <input
-                        id="tg-phone"
-                        name="phone"
-                        type="tel"
-                        inputMode="tel"
-                        required
-                        autoComplete="tel-national"
-                        value={phoneNumber}
-                        onChange={(e) => setPhoneNumber(e.target.value)}
-                        placeholder={countryCode === "+" ? "+44 7700 900077" : "98765 43210"}
-                        className="w-full min-w-0 rounded-[14px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] px-4 py-3 text-base text-[var(--color-ink)] placeholder:text-[var(--color-muted)]/70 focus:border-[#0A66F5] focus:outline-none transition-colors"
-                      />
+                  {tgMethod === "qr" ? (
+                    <div className="rounded-[18px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] p-5 flex flex-col items-center text-center gap-4">
+                      {qrUrl ? (
+                        <QrCode value={qrUrl} size={192} label="Telegram QR login code" />
+                      ) : (
+                        <div className="h-[204px] w-[204px] rounded-[16px] bg-[#0B0B0B] border border-[var(--color-border-subtle)] flex items-center justify-center text-xs text-[var(--color-muted)] gap-2">
+                          {qrBusy ? (
+                            <>
+                              <span>Generating QR</span>
+                              <LoadingDots label="Generating QR" className="text-[#0A66F5]" />
+                            </>
+                          ) : (
+                            <span>Click refresh below</span>
+                          )}
+                        </div>
+                      )}
+                      <div className="space-y-1">
+                        <p className="text-sm font-medium text-[var(--color-ink)]">
+                          Scan with Telegram
+                        </p>
+                        <p className="text-xs text-[var(--color-muted)] max-w-xs leading-relaxed">
+                          Open Telegram on your phone &rarr; <strong>Settings &rarr; Devices &rarr; Link Desktop Device</strong>.
+                        </p>
+                      </div>
+                      {error ? (
+                        <div
+                          key={errorKey}
+                          role="alert"
+                          className="w-full sl-shake rounded-[12px] border border-[#FF5C5C]/40 bg-[#FF5C5C]/10 px-3.5 py-2.5 text-xs text-[#FF9B9B]"
+                        >
+                          {error}
+                        </div>
+                      ) : null}
+                      <div className="flex items-center gap-2 w-full">
+                        <button
+                          type="button"
+                          onClick={() => void startQrLogin()}
+                          className="flex-1 rounded-[12px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-3 py-2 text-xs font-medium text-[var(--color-ink)] hover:bg-[#222222] cursor-pointer"
+                        >
+                          Refresh QR
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            stopQr();
+                            setTgMethod("phone");
+                            setError(null);
+                          }}
+                          className="flex-1 rounded-[12px] bg-[#F2F2F2] text-[#0B0B0B] px-3 py-2 text-xs font-medium hover:bg-[#CFC6FF] cursor-pointer"
+                        >
+                          Use phone
+                        </button>
+                      </div>
                     </div>
-                    <p className="text-xs text-[var(--color-muted)]">
-                      Works worldwide. Pick a country code or type a full <span className="font-mono">+</span> number.
-                    </p>
-                  </div>
+                  ) : (
+                    <>
+                      <div className="space-y-1.5" aria-label="Step 1 of 2">
+                        <div className="flex items-center gap-2">
+                          <span className="h-1.5 flex-1 rounded-full bg-[#0A66F5]" />
+                          <span className="h-1.5 flex-1 rounded-full bg-[#2A2A2A]" />
+                        </div>
+                        <div className="flex justify-between text-[11px] text-[var(--color-muted)]">
+                          <span className="text-[var(--color-ink)] font-medium">1. Phone</span>
+                          <span>2. OTP code</span>
+                        </div>
+                      </div>
 
-                  <label className="flex items-start gap-2.5 text-xs text-[var(--color-muted)] cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={staySignedIn}
-                      onChange={(e) => setStaySignedIn(e.target.checked)}
-                      className="mt-0.5 accent-[#0A66F5]"
-                    />
-                    <span>
-                      <strong className="text-[var(--color-ink)] font-medium">Stay signed in</strong>{" "}
-                      on this device (uncheck on shared computers).
-                    </span>
-                  </label>
+                      <div className="space-y-1.5">
+                        <label htmlFor="tg-phone" className="block text-sm font-medium text-[var(--color-ink)]">
+                          Phone number
+                        </label>
+                        <div className="flex items-stretch gap-2">
+                          <CountryPicker value={countryCode} onChange={setCountryCode} />
+                          <input
+                            id="tg-phone"
+                            name="phone"
+                            type="tel"
+                            inputMode="tel"
+                            required
+                            autoComplete="tel-national"
+                            value={phoneNumber}
+                            onChange={(e) => setPhoneNumber(e.target.value)}
+                            placeholder={countryCode === "+" ? "+44 7700 900077" : "98765 43210"}
+                            className="w-full min-w-0 rounded-[14px] border border-[var(--color-border-subtle)] bg-[var(--color-panel)] px-4 py-3 text-base text-[var(--color-ink)] placeholder:text-[var(--color-muted)]/70 focus:border-[#0A66F5] focus:outline-none transition-colors"
+                          />
+                        </div>
+                        <p className="text-xs text-[var(--color-muted)]">
+                          Works worldwide. Pick a country code or type a full <span className="font-mono">+</span> number.
+                        </p>
+                      </div>
 
-                  {error ? (
-                    <div
-                      key={errorKey}
-                      role="alert"
-                      className="sl-shake rounded-[14px] border border-[#FF5C5C]/40 bg-[#FF5C5C]/10 px-4 py-3 text-sm text-[#FF9B9B]"
-                    >
-                      {error}
-                    </div>
-                  ) : null}
+                      <label className="flex items-start gap-2.5 text-xs text-[var(--color-muted)] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={staySignedIn}
+                          onChange={(e) => setStaySignedIn(e.target.checked)}
+                          className="mt-0.5 accent-[#0A66F5]"
+                        />
+                        <span>
+                          <strong className="text-[var(--color-ink)] font-medium">Stay signed in</strong>{" "}
+                          on this device (uncheck on shared computers).
+                        </span>
+                      </label>
 
-                  <button
-                    type="submit"
-                    disabled={submitting || !hasBundledKeys}
-                    className="w-full rounded-[14px] bg-[#F2F2F2] text-[#0B0B0B] px-5 py-3.5 text-base font-medium hover:bg-[#CFC6FF] disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer inline-flex items-center justify-center gap-2.5"
-                  >
-                    {submitting ? (
-                      <>
-                        <span>Sending code</span>
-                        <LoadingDots label="Sending Telegram code" />
-                      </>
-                    ) : (
-                      <RollText>Send code</RollText>
-                    )}
-                  </button>
+                      {error ? (
+                        <div
+                          key={errorKey}
+                          role="alert"
+                          className="sl-shake rounded-[14px] border border-[#FF5C5C]/40 bg-[#FF5C5C]/10 px-4 py-3 text-sm text-[#FF9B9B]"
+                        >
+                          {error}
+                        </div>
+                      ) : null}
+
+                      <button
+                        type="submit"
+                        disabled={submitting || !hasBundledKeys}
+                        className="w-full rounded-[14px] bg-[#F2F2F2] text-[#0B0B0B] px-5 py-3.5 text-base font-medium hover:bg-[#CFC6FF] disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer inline-flex items-center justify-center gap-2.5"
+                      >
+                        {submitting ? (
+                          <>
+                            <span>Sending code</span>
+                            <LoadingDots label="Sending Telegram code" />
+                          </>
+                        ) : (
+                          <RollText>Send code</RollText>
+                        )}
+                      </button>
+                    </>
+                  )}
                 </form>
               )}
             </section>
