@@ -56,6 +56,7 @@ import { QrCode } from "./ui/QrCode.tsx";
 import { ProgressiveImageThumb, VideoPosterThumb } from "./ui/MediaThumb.tsx";
 import { DEFAULT_FOLDER_NAMES, matchAutoFolderName } from "./ui/autoFolders.ts";
 import { ContextMenu, type ContextMenuState } from "./ui/ContextMenu.tsx";
+import { LoadingDots } from "./ui/LoadingDots.tsx";
 
 const DRAG_FILE_MIME = "application/x-skylocker-file-id";
 
@@ -2984,8 +2985,18 @@ export default function Drive({
                   <FileIcon name={download.file.name} mimeType={download.file.mimeType} size="sm" />
                   <div className="min-w-0">
                     <p className="text-xs font-medium text-[#F2F2F2] truncate">{download.file.name}</p>
-                    <p className="text-[11px] text-[#9A9A9A]">
-                      Downloading {downloadPct}% · {formatSize(download.downloadedBytes)} / {formatSize(download.totalBytes)}
+                    <p className="text-[11px] text-[#9A9A9A] inline-flex items-center gap-1">
+                      {download.file.clientEncrypted ? (
+                        <>
+                          <span>Decrypting</span>
+                          <LoadingDots label="Decrypting" className="text-[#0A66F5]" />
+                          <span className="tabular-nums">{downloadPct}%</span>
+                        </>
+                      ) : (
+                        <span>
+                          Downloading {downloadPct}% · {formatSize(download.downloadedBytes)} / {formatSize(download.totalBytes)}
+                        </span>
+                      )}
                     </p>
                   </div>
                 </div>

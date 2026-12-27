@@ -8,6 +8,7 @@ import {
 } from "./api.ts";
 import { FileIcon } from "./ui/FileIcon.tsx";
 import { RollText } from "./ui/RollText.tsx";
+import { LoadingDots } from "./ui/LoadingDots.tsx";
 import { CLOUD_ENABLED } from "./config.ts";
 
 interface SharePageProps {
@@ -197,17 +198,9 @@ export default function SharePage({ token }: SharePageProps) {
           <span>SkyLocker</span>
         </a>
 
-        {/* Centred blue-dominant gradient card */}
-        <div className="relative rounded-[28px] border border-[#0A66F5]/30 bg-[#0D1320] overflow-hidden shadow-[0_24px_80px_rgba(10,102,245,0.22)]">
-          <div
-            aria-hidden="true"
-            className="absolute inset-0 pointer-events-none"
-            style={{
-              background:
-                "radial-gradient(110% 80% at 15% 0%, rgba(10, 102, 245, 0.42) 0%, rgba(10, 102, 245, 0.14) 48%, rgba(13, 19, 32, 0.96) 100%)",
-            }}
-          />
-          <div className="sl-grain absolute inset-0 pointer-events-none opacity-25" aria-hidden="true" />
+        {/* Clean matte card with crisp blue top accent */}
+        <div className="relative rounded-[20px] border border-[#262626] bg-[#141414] overflow-hidden shadow-2xl">
+          <div className="h-[2px] w-full bg-[#0A66F5]" aria-hidden="true" />
 
           <div className="relative z-10 p-7 sm:p-9 space-y-6">
             {!CLOUD_ENABLED ? (
@@ -344,8 +337,8 @@ export default function SharePage({ token }: SharePageProps) {
                 <div className="text-center space-y-4">
                   <div className="flex justify-center">
                     {info.clientEncrypted ? (
-                      <span className="inline-flex h-14 w-14 items-center justify-center rounded-[18px] border border-[#0A66F5]/40 bg-[#0A66F5]/18 text-[#6BA5FF] shadow-inner">
-                        <svg viewBox="0 0 24 24" fill="currentColor" className="h-6 w-6" aria-hidden="true">
+                      <span className="inline-flex h-12 w-12 items-center justify-center rounded-[14px] border border-[#0A66F5]/25 bg-[#0A66F5]/12 text-[#3B82F6]">
+                        <svg viewBox="0 0 24 24" fill="currentColor" className="h-5 w-5" aria-hidden="true">
                           <path d="M12 2a5 5 0 0 0-5 5v3H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-1V7a5 5 0 0 0-5-5Zm-3 8V7a3 3 0 1 1 6 0v3H9Z" />
                         </svg>
                       </span>
@@ -353,15 +346,12 @@ export default function SharePage({ token }: SharePageProps) {
                       <FileIcon name={info.name} size="lg" />
                     )}
                   </div>
-                  <div className="space-y-1.5">
-                    <h1 className="font-display font-semibold text-2xl text-[#F2F2F2] break-words">
+                  <div className="space-y-1">
+                    <h1 className="font-display font-semibold text-xl text-[#F2F2F2] break-words">
                       {info.clientEncrypted ? "Locked file" : info.name}
                     </h1>
-                    <p className="text-sm text-[#B8C7E0]/85 tabular-nums">
-                      {formatSize(info.size)}
-                    </p>
-                    <p className="text-xs text-[#9AB0D1]/75">
-                      Expires {new Date(info.expiresAt).toLocaleString()}
+                    <p className="text-xs text-[#9A9A9A] tabular-nums">
+                      {formatSize(info.size)} · Expires {new Date(info.expiresAt).toLocaleString()}
                       {info.maxDownloads !== null
                         ? ` · ${info.downloadCount} / ${info.maxDownloads} downloads`
                         : ""}
@@ -370,8 +360,8 @@ export default function SharePage({ token }: SharePageProps) {
                 </div>
 
                 {info.clientEncrypted ? (
-                  <form onSubmit={(e) => void handleE2eeDownload(e)} className="space-y-3.5">
-                    <p className="text-xs text-[#B8C7E0] text-center">
+                  <form onSubmit={(e) => void handleE2eeDownload(e)} className="space-y-3">
+                    <p className="text-xs text-[#9A9A9A] text-center">
                       Enter the passphrase from the sender to unlock this file.
                     </p>
                     <div className="flex items-center gap-2">
@@ -385,12 +375,12 @@ export default function SharePage({ token }: SharePageProps) {
                         placeholder="Passphrase"
                         minLength={4}
                         required
-                        className="flex-1 min-w-0 rounded-[14px] border border-[#0A66F5]/30 bg-[#090D16]/85 px-4 py-3 text-sm text-[#F2F2F2] placeholder:text-[#7E92B5] focus:border-[#0A66F5] focus:ring-2 focus:ring-[#0A66F5]/30 focus:outline-none"
+                        className="flex-1 min-w-0 rounded-[12px] border border-[#2A2A2A] bg-[#0B0B0B] px-3.5 py-2.5 text-sm text-[#F2F2F2] placeholder:text-[#666] focus:border-[#0A66F5] focus:outline-none"
                       />
                       <button
                         type="button"
                         onClick={() => setE2eeShow((v) => !v)}
-                        className="shrink-0 rounded-[14px] border border-[#24324A] bg-[#090D16]/85 px-3.5 py-3 text-xs font-medium text-[#D0DCF0] hover:bg-[#172235] cursor-pointer transition-colors"
+                        className="shrink-0 rounded-[12px] border border-[#2A2A2A] bg-[#0B0B0B] px-3.5 py-2.5 text-xs font-medium text-[#D4D4D4] hover:bg-[#1F1F1F] cursor-pointer transition-colors"
                       >
                         {e2eeShow ? "Hide" : "Show"}
                       </button>
@@ -398,17 +388,31 @@ export default function SharePage({ token }: SharePageProps) {
                     <button
                       type="submit"
                       disabled={e2eeBusy || e2eePass.length < 4}
-                      className="flex w-full items-center justify-center rounded-[14px] bg-[#0A66F5] text-[#F2F2F2] px-5 py-3.5 text-sm font-semibold hover:bg-[#1E75FF] disabled:opacity-50 shadow-[0_8px_24px_rgba(10,102,245,0.35)] transition-colors cursor-pointer"
+                      className="flex w-full items-center justify-center gap-1.5 rounded-[12px] bg-[#0A66F5] text-[#F2F2F2] px-5 py-3 text-sm font-medium hover:bg-[#1E75FF] disabled:opacity-50 transition-colors cursor-pointer"
                     >
-                      <RollText>
-                        {e2eeBusy ? `Unlocking… ${e2eeProgress}%` : "Unlock & download"}
-                      </RollText>
+                      {e2eeBusy ? (
+                        <>
+                          <span>Decrypting</span>
+                          <LoadingDots label="Decrypting" className="text-[#F2F2F2]" />
+                          <span className="tabular-nums">{e2eeProgress}%</span>
+                        </>
+                      ) : (
+                        <RollText>Unlock &amp; download</RollText>
+                      )}
                     </button>
+                    {e2eeBusy ? (
+                      <div className="h-1 w-full rounded-full bg-[#242424] overflow-hidden">
+                        <div
+                          className="h-full bg-[#0A66F5] transition-all"
+                          style={{ width: `${e2eeProgress}%` }}
+                        />
+                      </div>
+                    ) : null}
                   </form>
                 ) : (
                   <a
                     href={`/api/shares/${encodeURIComponent(token)}/download`}
-                    className="flex w-full items-center justify-center rounded-[14px] bg-[#0A66F5] text-[#F2F2F2] px-5 py-3.5 text-sm font-semibold hover:bg-[#1E75FF] shadow-[0_8px_24px_rgba(10,102,245,0.35)] transition-colors"
+                    className="flex w-full items-center justify-center rounded-[12px] bg-[#0A66F5] text-[#F2F2F2] px-5 py-3 text-sm font-medium hover:bg-[#1E75FF] transition-colors"
                   >
                     <RollText>Download</RollText>
                   </a>
