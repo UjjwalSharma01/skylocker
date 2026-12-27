@@ -280,7 +280,7 @@ export default function Drive({
   const refresh = useCallback(async (filter: FolderFilter) => {
     try {
       const [fileData, folderData, pendingData, activityData] = await Promise.all([
-        fetchFiles(filter),
+        fetchFiles(filter === "root" ? "all" : filter),
         fetchFolders(),
         fetchPendingUploads().catch(() => [] as PendingUploadItem[]),
         fetchActivity().catch(() => [] as ActivityItem[]),
@@ -661,7 +661,7 @@ export default function Drive({
       mode: "confirm",
       title: `Delete "${folder.name}"?`,
       description:
-        'By default, only the folder is removed and its files move safely to "No folder".',
+        'By default, only the folder is removed and its files move safely to "All files".',
       confirmLabel: "Delete folder",
       danger: true,
       checkbox: {
@@ -676,7 +676,7 @@ export default function Drive({
           setNotice(
             deleteFiles
               ? `Deleted folder "${folder.name}" and moved ${res.trashedCount ?? 0} ${res.trashedCount === 1 ? "file" : "files"} to Trash.`
-              : `Deleted folder "${folder.name}". Files were moved to "No folder".`,
+              : `Deleted folder "${folder.name}". Files were moved to "All files".`,
           );
           setSelectedFolder("all");
           await refresh("all");
@@ -1269,7 +1269,7 @@ export default function Drive({
     if (folders.length > 0 || file.folderId !== null) {
       const moveTargets: DriveMenuItem[] = [];
       if (file.folderId !== null) {
-        moveTargets.push({ label: "No folder", onClick: () => void handleMoveFile(file, "") });
+        moveTargets.push({ label: "All files", onClick: () => void handleMoveFile(file, "") });
       }
       folders.forEach((folder) => {
         if (folder.id !== file.folderId) {
@@ -1297,8 +1297,8 @@ export default function Drive({
     : activeFolder
       ? activeFolder.name
       : selectedFolder === "root"
-        ? "No folder"
-        : "My files";
+        ? "All files"
+        : "My Drive";
 
   return (
     <div
@@ -1316,7 +1316,7 @@ export default function Drive({
               Drop file to upload
             </p>
             <p className="text-xs text-[#9A9A9A]">
-              Max {formatSize(maxFileSize)} · saved to {activeFolder ? activeFolder.name : "My files"}
+              Max {formatSize(maxFileSize)} · saved to {activeFolder ? activeFolder.name : "My Drive"}
             </p>
           </div>
         </div>
@@ -1354,7 +1354,7 @@ export default function Drive({
                   : "text-[var(--color-muted)] hover:bg-[#222222] hover:text-[var(--color-ink)]"
               }`}
             >
-              <span>My files</span>
+              <span>My Drive</span>
               <span className="text-xs opacity-70 tabular-nums">{fileCount}</span>
             </button>
             <button
@@ -1362,7 +1362,7 @@ export default function Drive({
               onClick={() => setSelectedFolder("root")}
               onDragOver={(e) => handleFolderDragOver(e, "sidebar-root")}
               onDragLeave={() => setDropTargetKey((k) => (k === "sidebar-root" ? null : k))}
-              onDrop={(e) => void handleFolderDrop(e, null, "No folder")}
+              onDrop={(e) => void handleFolderDrop(e, null, "All files")}
               className={`w-full flex items-center justify-between rounded-[12px] px-3 py-2 font-medium transition-all cursor-pointer ${
                 dropTargetKey === "sidebar-root"
                   ? "bg-[#0A66F5]/25 text-[#F2F2F2] ring-2 ring-[#0A66F5]"
@@ -1371,7 +1371,7 @@ export default function Drive({
                     : "text-[var(--color-muted)] hover:bg-[#222222] hover:text-[var(--color-ink)]"
               }`}
             >
-              <span>No folder</span>
+              <span>All files</span>
             </button>
             <button
               type="button"
@@ -1627,7 +1627,7 @@ export default function Drive({
                   : "bg-[var(--color-panel)] text-[var(--color-muted)] border-[var(--color-border-subtle)]"
               }`}
             >
-              My files
+              My Drive
             </button>
             <button
               type="button"
@@ -1638,7 +1638,7 @@ export default function Drive({
                   : "bg-[var(--color-panel)] text-[var(--color-muted)] border-[var(--color-border-subtle)]"
               }`}
             >
-              No folder
+              All files
             </button>
             {folders.map((folder) => (
               <button
@@ -2484,7 +2484,7 @@ export default function Drive({
                 className="rounded-full border border-[var(--color-border-subtle)] bg-[#0B0B0B] px-3 py-1 text-xs text-[#F2F2F2]"
               >
                 <option value="">Move to...</option>
-                <option value="__root__">No folder</option>
+                <option value="__root__">All files</option>
                 {folders.map((folder) => (
                   <option key={folder.id} value={String(folder.id)}>
                     {folder.name}

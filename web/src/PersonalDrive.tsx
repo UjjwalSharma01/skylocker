@@ -527,11 +527,9 @@ export default function PersonalDrive({
 
   const visibleFiles = useMemo(() => {
     const inFolder =
-      selectedFolder === "all"
+      selectedFolder === "all" || selectedFolder === "root"
         ? files
-        : selectedFolder === "root"
-          ? files.filter((f) => !fileFolderMap[f.id])
-          : files.filter((f) => fileFolderMap[f.id] === selectedFolder);
+        : files.filter((f) => fileFolderMap[f.id] === selectedFolder);
     const q = searchQuery.trim().toLowerCase();
     const filtered = q ? inFolder.filter((f) => f.name.toLowerCase().includes(q)) : inFolder;
     const sorted = [...filtered];
@@ -809,7 +807,7 @@ export default function PersonalDrive({
           setManifest(saved.manifest);
           setManifestRef(saved.ref);
         } catch {
-          // Upload itself succeeded; file stays safe in "No folder" if manifest edit fails.
+          // Upload itself succeeded; file stays safe in "All files" if manifest edit fails.
         }
       }
       setNotice(
@@ -926,7 +924,7 @@ export default function PersonalDrive({
       setManifestRef(saved.ref);
       const label = targetFolderId
         ? folders.find((f) => f.id === targetFolderId)?.name ?? "folder"
-        : "No folder";
+        : "All files";
       setNotice(
         ids.length === 1
           ? `Moved file to "${label}".`
@@ -943,7 +941,7 @@ export default function PersonalDrive({
 
   function handleCreateFolder() {
     if (manifestCorrupt) {
-      setError("Folder data in SkyLocker Drive could not be read. Existing files are safe in No folder.");
+      setError("Folder data in SkyLocker Drive could not be read. Existing files are safe in All files.");
       return;
     }
     setModal({
@@ -1053,7 +1051,7 @@ export default function PersonalDrive({
       mode: "confirm",
       title: `Delete "${folder.name}"?`,
       description:
-        'By default, only the folder is removed and its files move safely to "No folder".',
+        'By default, only the folder is removed and its files move safely to "All files".',
       confirmLabel: "Delete folder",
       danger: true,
       checkbox:
@@ -1086,7 +1084,7 @@ export default function PersonalDrive({
             );
             await loadFiles();
           } else {
-            setNotice(`Deleted folder "${folder.name}". Files were moved to "No folder".`);
+            setNotice(`Deleted folder "${folder.name}". Files were moved to "All files".`);
           }
         } catch (err) {
           setError(err instanceof Error ? err.message : "Could not delete folder.");
@@ -1507,7 +1505,7 @@ export default function PersonalDrive({
     const moveTargets: DriveMenuItem[] = [];
     if (currentFolderId) {
       moveTargets.push({
-        label: "No folder",
+        label: "All files",
         onClick: () => void moveItemsToFolder([item.id], null),
         disabled: busy,
       });
@@ -1534,10 +1532,10 @@ export default function PersonalDrive({
       : null;
   const viewTitle =
     selectedFolder === "all"
-      ? "My files"
+      ? "My Drive"
       : selectedFolder === "root"
-        ? "No folder"
-        : activeFolder?.name ?? "My files";
+        ? "All files"
+        : activeFolder?.name ?? "My Drive";
 
   const uploadPct =
     uploadState && uploadState.total > 0
@@ -1600,7 +1598,7 @@ export default function PersonalDrive({
                   : "text-[var(--color-muted)] hover:bg-[#222222] hover:text-[var(--color-ink)]"
               }`}
             >
-              <span>My files</span>
+              <span>My Drive</span>
               <span className="text-xs opacity-70 tabular-nums">{files.length}</span>
             </button>
             <button
@@ -1617,7 +1615,7 @@ export default function PersonalDrive({
                     : "text-[var(--color-muted)] hover:bg-[#222222] hover:text-[var(--color-ink)]"
               }`}
             >
-              <span>No folder</span>
+              <span>All files</span>
             </button>
           </nav>
 
@@ -1851,7 +1849,7 @@ export default function PersonalDrive({
                   : "bg-[var(--color-panel)] text-[var(--color-muted)] border-[var(--color-border-subtle)]"
               }`}
             >
-              My files
+              My Drive
             </button>
             <button
               type="button"
@@ -1862,7 +1860,7 @@ export default function PersonalDrive({
                   : "bg-[var(--color-panel)] text-[var(--color-muted)] border-[var(--color-border-subtle)]"
               }`}
             >
-              No folder
+              All files
             </button>
             {folders.map((folder) => (
               <button
@@ -2061,7 +2059,7 @@ export default function PersonalDrive({
             </div>
           </section>
 
-          {/* Pinned folder cards inside My files (sidebar handles all folders) */}
+          {/* Pinned folder cards inside My Drive (sidebar handles all folders) */}
           {selectedFolder === "all" && !searchQuery.trim() && folders.some((f) => f.pinned) ? (
             <section className="space-y-2.5">
               <div className="flex items-center justify-between px-1">
@@ -2477,7 +2475,7 @@ export default function PersonalDrive({
             className="rounded-full border border-[var(--color-border-subtle)] bg-[#0B0B0B] px-3 py-1 text-xs text-[#F2F2F2]"
           >
             <option value="">Move to...</option>
-            <option value="__root__">No folder</option>
+            <option value="__root__">All files</option>
             {folders.map((folder) => (
               <option key={folder.id} value={folder.id}>
                 {folder.name}
