@@ -81,11 +81,14 @@ export function parseEncHeader(headerBuf: Buffer): EncHeader {
 }
 
 /**
- * Streams a plaintext file on disk into an AES-256-GCM chunked encrypted file.
- * Memory usage stays bounded to ~1 MiB regardless of file size.
+ * Streams a byte range [startOffset, startOffset + rangeLength) of a file on disk
+ * into a self-contained SLF1 AES-256-GCM chunked encrypted file.
+ * Memory usage stays bounded to ~1 MiB regardless of part or file size.
  */
-export async function encryptFileChunked(
+export async function encryptFileRangeChunked(
   inputPath: string,
+  startOffset: number,
+  rangeLength: number,
   outputPath: string,
   masterSecret: string,
   chunkPlainSize = ENC_CHUNK_PLAIN_SIZE,
@@ -118,7 +121,7 @@ export async function encryptFileChunked(
       out.once("error", onErr);
     });
 
-  let plainSize = 0;
+  let writtenPlain = 0;
   let encryptedSize = 0;
   let chunkIndex = 0;
   const readBuf = Buffer.allocUnsafe(chunkPlainSize);
@@ -127,14 +130,15 @@ export async function encryptFileChunked(
     await writeAll(header);
     encryptedSize += header.length;
 
-    while (true) {
+    while (writtenPlain < rangeLength) {
+      const targetLen = Math.min(chunkPlainSize, rangeLength - writtenPlain);
       let filled = 0;
-      while (filled < chunkPlainSize) {
+      while (filled < targetLen) {
         const { bytesRead } = await inHandle.read(
           readBuf,
           filled,
-          chunkPlainSize - filled,
-          plainSize + filled,
+          targetLen - filled,
+          startOffset + writtenPlain + filled,
         );
         if (bytesRead === 0) break;
         filled += bytesRead;
@@ -155,7 +159,7 @@ export async function encryptFileChunked(
       await writeAll(tag);
       await writeAll(ciphertext);
 
-      plainSize += filled;
+      writtenPlain += filled;
       encryptedSize += tag.length + ciphertext.length;
       chunkIndex++;
     }
@@ -165,13 +169,34 @@ export async function encryptFileChunked(
       out.once("error", reject);
     });
 
-    return { plainSize, encryptedSize };
+    return { plainSize: writtenPlain, encryptedSize };
   } catch (err) {
     out.destroy();
     throw err;
   } finally {
     await inHandle.close().catch(() => {});
   }
+}
+
+/**
+ * Streams a plaintext file on disk into an AES-256-GCM chunked encrypted file.
+ * Memory usage stays bounded to ~1 MiB regardless of file size.
+ */
+export async function encryptFileChunked(
+  inputPath: string,
+  outputPath: string,
+  masterSecret: string,
+  chunkPlainSize = ENC_CHUNK_PLAIN_SIZE,
+): Promise<{ plainSize: number; encryptedSize: number }> {
+  const st = await fsp.stat(inputPath);
+  return encryptFileRangeChunked(
+    inputPath,
+    0,
+    st.size,
+    outputPath,
+    masterSecret,
+    chunkPlainSize,
+  );
 }
 
 export function decryptChunk(

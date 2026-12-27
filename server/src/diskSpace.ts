@@ -23,8 +23,9 @@ interface Claim {
 const GB = 1024 * 1024 * 1024;
 const MB = 1024 * 1024;
 
-const DEFAULT_PER_USER_BYTES = Number(process.env.TEMP_DISK_PER_USER_GB || 4) * GB;
-const DEFAULT_TOTAL_BYTES = Number(process.env.TEMP_DISK_MAX_GB || 10) * GB;
+const DEFAULT_MAX_FILE_GB = Math.max(8, Number(process.env.MAX_FILE_SIZE_GB || 8));
+const DEFAULT_PER_USER_BYTES = Number(process.env.TEMP_DISK_PER_USER_GB || DEFAULT_MAX_FILE_GB) * GB;
+const DEFAULT_TOTAL_BYTES = Number(process.env.TEMP_DISK_MAX_GB || Math.max(16, DEFAULT_MAX_FILE_GB * 2)) * GB;
 const DEFAULT_RESERVE_BYTES = Number(process.env.TEMP_DISK_RESERVE_MB || 256) * MB;
 const DEFAULT_FILES_PER_USER = 10;
 const DEFAULT_FILES_TOTAL = 50;

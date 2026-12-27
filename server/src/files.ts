@@ -10,7 +10,7 @@ import { createRateLimiter, requireAuth } from "./auth.js";
 import { getSharedBotClient, withFloodWaitOnce } from "./telegram/client.js";
 import { parseSingleRange, streamTelegramFile } from "./streamDownload.js";
 import { deleteFileSafely } from "./deleteFile.js";
-import { encryptFileChunked, getFileEncryptionMasterKey } from "./cryptoFile.js";
+import { encryptFileRangeChunked, getFileEncryptionMasterKey } from "./cryptoFile.js";
 import { claimTempSpace, releaseTempSpace } from "./diskSpace.js";
 import { FairQueue, QueueFullError } from "./fairQueue.js";
 
@@ -21,7 +21,9 @@ const telegramUploadQueue = new FairQueue<number>({
   waitingPerUser: 10,
 });
 
-const MAX_FILE_SIZE = 2 * 1024 * 1024 * 1024; // 2 GB in v1
+const MAX_FILE_SIZE_GB = Math.max(1, Number(process.env.MAX_FILE_SIZE_GB || 8));
+const MAX_FILE_SIZE = MAX_FILE_SIZE_GB * 1024 * 1024 * 1024; // Configurable, default 8 GB
+const PART_PLAIN_SIZE = 1900 * 1024 * 1024; // 1,900 MiB per Telegram document (safe below 2,000 MiB bot limit)
 const CHUNK_SIZE = 4 * 1024 * 1024; // 4 MiB per HTTP chunk
 const DISK_SAFETY_MARGIN = 64 * 1024 * 1024; // keep 64 MiB free buffer
 const UPLOAD_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
@@ -284,7 +286,10 @@ async function runTelegramSaveJob(
   },
 ): Promise<void> {
   activeJobs.add(row.id);
-  const encryptedTempPath = `${row.temp_path}.enc`;
+  const uploadedMainIds: number[] = [];
+  const uploadedBackupIds: number[] = [];
+  let currentPartEncPath: string | null = null;
+  let clientRef: Awaited<ReturnType<typeof getSharedBotClient>> | null = null;
   try {
     const st = await fsp.stat(row.temp_path);
     if (st.size !== row.total_size) {
@@ -299,77 +304,111 @@ async function runTelegramSaveJob(
     const sha256 = await computeFileSha256(row.temp_path);
     const mimeType = await detectMimeFromMagicBytes(row.temp_path);
 
-    // Encrypt the file in 1 MiB AES-256-GCM chunks before uploading to Telegram.
     const masterKey = getFileEncryptionMasterKey(config.dbBackupKey);
-    const { encryptedSize } = await encryptFileChunked(
-      row.temp_path,
-      encryptedTempPath,
-      masterKey,
-    );
-
-    db.prepare(
-      "UPDATE uploads SET stage = 'uploading_main', tg_uploaded_bytes = 0 WHERE id = ?",
-    ).run(row.id);
-
     const client = await getSharedBotClient(config);
-    // Opaque filename and caption — real filename and email never go to Telegram.
-    // Downloads restore the original filename from SQLite.
-    const opaqueFileName = `sl_u${row.user_id}_f${row.file_id}_p0.bin`;
-    const opaqueTag = `SkyLocker · User #${row.user_id} · File #${row.file_id} · Part 0\n#u${row.user_id} #f${row.file_id}`;
-    const customFile = new tgUploads.CustomFile(
-      opaqueFileName,
-      encryptedSize,
-      encryptedTempPath,
-    );
+    clientRef = client;
 
+    // Split files larger than 1,900 MiB into multiple Telegram documents so 8 GB+ files
+    // stay within Telegram's 2,000 MiB per-message limit and stream back seamlessly.
+    const totalParts = Math.max(1, Math.ceil(st.size / PART_PLAIN_SIZE));
+    const insertedParts: Array<{ index: number; mainId: number; backupId: number; size: number }> = [];
+    let completedPlainBytes = 0;
     let lastReportedBytes = -1;
-    const mainMessage = await withFloodWaitOnce("upload", () =>
-      client.sendFile(config.mainChannelId, {
-        file: customFile,
-        forceDocument: true,
-        caption: opaqueTag,
-        progressCallback: (fraction) => {
-          const clamped = Math.max(0, Math.min(1, Number(fraction) || 0));
-          const bytes = Math.round(clamped * st.size);
-          if (bytes > lastReportedBytes) {
-            lastReportedBytes = bytes;
-            db.prepare("UPDATE uploads SET tg_uploaded_bytes = ? WHERE id = ?").run(
-              bytes,
-              row.id,
-            );
-          }
-        },
-      }),
-    );
 
-    if (!mainMessage?.id || !mainMessage.media) {
-      throw new Error("Telegram did not confirm the uploaded file.");
-    }
+    // Remove any stale partial rows from an earlier failed attempt for this file_id.
+    db.prepare("DELETE FROM parts WHERE file_id = ?").run(row.file_id);
 
-    db.prepare(
-      "UPDATE uploads SET stage = 'copying_backup', tg_uploaded_bytes = ? WHERE id = ?",
-    ).run(st.size, row.id);
+    for (let partIndex = 0; partIndex < totalParts; partIndex++) {
+      const partOffset = partIndex * PART_PLAIN_SIZE;
+      const partPlainSize = Math.min(PART_PLAIN_SIZE, st.size - partOffset);
+      currentPartEncPath = `${row.temp_path}.p${partIndex}.enc`;
 
-    const mainMedia = mainMessage.media;
-    const backupMessage = await withFloodWaitOnce("backup copy", () =>
-      client.sendFile(config.backupChannelId, {
-        file: mainMedia,
-        caption: opaqueTag,
-      }),
-    );
+      const { encryptedSize } = await encryptFileRangeChunked(
+        row.temp_path,
+        partOffset,
+        partPlainSize,
+        currentPartEncPath,
+        masterKey,
+      );
 
-    if (!backupMessage?.id) {
-      await client
-        .deleteMessages(config.mainChannelId, [mainMessage.id], { revoke: true })
-        .catch(() => {});
-      throw new Error("Telegram did not confirm the backup copy.");
+      db.prepare(
+        "UPDATE uploads SET stage = 'uploading_main', tg_uploaded_bytes = ? WHERE id = ?",
+      ).run(completedPlainBytes, row.id);
+
+      // Opaque filename and caption — real filename and email never go to Telegram.
+      const opaqueFileName = `sl_u${row.user_id}_f${row.file_id}_p${partIndex}.bin`;
+      const opaqueTag =
+        totalParts === 1
+          ? `SkyLocker · User #${row.user_id} · File #${row.file_id} · Part 0\n#u${row.user_id} #f${row.file_id}`
+          : `SkyLocker · User #${row.user_id} · File #${row.file_id} · Part ${partIndex + 1}/${totalParts}\n#u${row.user_id} #f${row.file_id}`;
+      const customFile = new tgUploads.CustomFile(
+        opaqueFileName,
+        encryptedSize,
+        currentPartEncPath,
+      );
+
+      const mainMessage = await withFloodWaitOnce(`upload part ${partIndex}`, () =>
+        client.sendFile(config.mainChannelId, {
+          file: customFile,
+          forceDocument: true,
+          caption: opaqueTag,
+          progressCallback: (fraction) => {
+            const clamped = Math.max(0, Math.min(1, Number(fraction) || 0));
+            const bytes = completedPlainBytes + Math.round(clamped * partPlainSize);
+            if (bytes > lastReportedBytes) {
+              lastReportedBytes = bytes;
+              db.prepare("UPDATE uploads SET tg_uploaded_bytes = ? WHERE id = ?").run(
+                bytes,
+                row.id,
+              );
+            }
+          },
+        }),
+      );
+
+      if (!mainMessage?.id || !mainMessage.media) {
+        throw new Error(`Telegram did not confirm uploaded part ${partIndex + 1}/${totalParts}.`);
+      }
+      uploadedMainIds.push(mainMessage.id);
+
+      db.prepare(
+        "UPDATE uploads SET stage = 'copying_backup', tg_uploaded_bytes = ? WHERE id = ?",
+      ).run(completedPlainBytes + partPlainSize, row.id);
+
+      const mainMedia = mainMessage.media;
+      const backupMessage = await withFloodWaitOnce(`backup copy part ${partIndex}`, () =>
+        client.sendFile(config.backupChannelId, {
+          file: mainMedia,
+          caption: opaqueTag,
+        }),
+      );
+
+      if (!backupMessage?.id) {
+        throw new Error(`Telegram did not confirm backup copy for part ${partIndex + 1}/${totalParts}.`);
+      }
+      uploadedBackupIds.push(backupMessage.id);
+
+      // Delete this part's encrypted temp file right away to keep disk usage bounded.
+      await fsp.rm(currentPartEncPath, { force: true }).catch(() => {});
+      currentPartEncPath = null;
+
+      insertedParts.push({
+        index: partIndex,
+        mainId: mainMessage.id,
+        backupId: backupMessage.id,
+        size: partPlainSize,
+      });
+      completedPlainBytes += partPlainSize;
     }
 
     db.exec("BEGIN IMMEDIATE");
-    db.prepare(
+    const insertPartStmt = db.prepare(
       `INSERT INTO parts (file_id, "index", main_message_id, backup_message_id, size)
-       VALUES (?, 0, ?, ?, ?)`,
-    ).run(row.file_id, mainMessage.id, backupMessage.id, st.size);
+       VALUES (?, ?, ?, ?, ?)`,
+    );
+    for (const p of insertedParts) {
+      insertPartStmt.run(row.file_id, p.index, p.mainId, p.backupId, p.size);
+    }
     db.prepare(
       "UPDATE files SET status = 'saved', sha256 = ?, mime_type = ?, encrypted = 1 WHERE id = ?",
     ).run(sha256, mimeType, row.file_id);
@@ -384,8 +423,22 @@ async function runTelegramSaveJob(
     } catch {
       // ignore
     }
+    // Clean up any partial messages sent to Telegram so failed multi-part uploads leave no orphans.
+    if (clientRef) {
+      if (uploadedMainIds.length > 0) {
+        await clientRef
+          .deleteMessages(config.mainChannelId, uploadedMainIds, { revoke: true })
+          .catch(() => {});
+      }
+      if (uploadedBackupIds.length > 0) {
+        await clientRef
+          .deleteMessages(config.backupChannelId, uploadedBackupIds, { revoke: true })
+          .catch(() => {});
+      }
+    }
     const message =
       err instanceof Error ? err.message : "Upload to Telegram failed. No file was saved.";
+    db.prepare("DELETE FROM parts WHERE file_id = ?").run(row.file_id);
     db.prepare("UPDATE files SET status = 'failed' WHERE id = ?").run(row.file_id);
     db.prepare("UPDATE uploads SET stage = 'failed', error_message = ? WHERE id = ?").run(
       message,
@@ -396,7 +449,9 @@ async function runTelegramSaveJob(
     activeJobs.delete(row.id);
     releaseTempSpace(row.id);
     await fsp.rm(row.temp_path, { force: true }).catch(() => {});
-    await fsp.rm(encryptedTempPath, { force: true }).catch(() => {});
+    if (currentPartEncPath) {
+      await fsp.rm(currentPartEncPath, { force: true }).catch(() => {});
+    }
   }
 }
 
@@ -815,7 +870,7 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
       return;
     }
     if (size > MAX_FILE_SIZE) {
-      res.status(400).json({ error: "File is larger than the 2 GB limit in v1." });
+      res.status(400).json({ error: `File is larger than the ${MAX_FILE_SIZE_GB} GB limit.` });
       return;
     }
 
@@ -1270,17 +1325,21 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
       return;
     }
 
-    const part = db
+    const parts = db
       .prepare(
-        `SELECT main_message_id, backup_message_id
+        `SELECT "index", size, main_message_id, backup_message_id
          FROM parts
          WHERE file_id = ?
-         ORDER BY "index" ASC
-         LIMIT 1`,
+         ORDER BY "index" ASC`,
       )
-      .get(fileId) as { main_message_id: number; backup_message_id: number } | undefined;
+      .all(fileId) as Array<{
+      index: number;
+      size: number;
+      main_message_id: number;
+      backup_message_id: number;
+    }>;
 
-    if (!part) {
+    if (parts.length === 0) {
       res.status(404).json({ error: "File data is missing." });
       return;
     }
@@ -1299,7 +1358,7 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
       config,
       fileName: fileRow.name,
       totalSize,
-      part,
+      parts,
       parsedRange,
       encrypted: Boolean(fileRow.encrypted),
       inline: true,
@@ -1334,17 +1393,21 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
       return;
     }
 
-    const part = db
+    const parts = db
       .prepare(
-        `SELECT main_message_id, backup_message_id
+        `SELECT "index", size, main_message_id, backup_message_id
          FROM parts
          WHERE file_id = ?
-         ORDER BY "index" ASC
-         LIMIT 1`,
+         ORDER BY "index" ASC`,
       )
-      .get(fileId) as { main_message_id: number; backup_message_id: number } | undefined;
+      .all(fileId) as Array<{
+      index: number;
+      size: number;
+      main_message_id: number;
+      backup_message_id: number;
+    }>;
 
-    if (!part) {
+    if (parts.length === 0) {
       res.status(404).json({ error: "File data is missing." });
       return;
     }
@@ -1363,7 +1426,7 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
       config,
       fileName: fileRow.name,
       totalSize,
-      part,
+      parts,
       parsedRange,
       encrypted: Boolean(fileRow.encrypted),
     });

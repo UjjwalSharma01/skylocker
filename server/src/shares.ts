@@ -697,16 +697,20 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
       return;
     }
 
-    const part = db
+    const parts = db
       .prepare(
-        `SELECT main_message_id, backup_message_id
+        `SELECT "index", size, main_message_id, backup_message_id
          FROM parts
          WHERE file_id = ?
-         ORDER BY "index" ASC
-         LIMIT 1`,
+         ORDER BY "index" ASC`,
       )
-      .get(fileRow.id) as { main_message_id: number; backup_message_id: number } | undefined;
-    if (!part) {
+      .all(fileRow.id) as Array<{
+      index: number;
+      size: number;
+      main_message_id: number;
+      backup_message_id: number;
+    }>;
+    if (parts.length === 0) {
       res.status(404).json({ error: "File data is missing." });
       return;
     }
@@ -749,7 +753,7 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
       config,
       fileName: fileRow.name,
       totalSize,
-      part,
+      parts,
       parsedRange,
       encrypted: Boolean(fileRow.encrypted),
     });
@@ -805,17 +809,21 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
       return;
     }
 
-    const part = db
+    const parts = db
       .prepare(
-        `SELECT main_message_id, backup_message_id
+        `SELECT "index", size, main_message_id, backup_message_id
          FROM parts
          WHERE file_id = ?
-         ORDER BY "index" ASC
-         LIMIT 1`,
+         ORDER BY "index" ASC`,
       )
-      .get(row.file_id) as { main_message_id: number; backup_message_id: number } | undefined;
+      .all(row.file_id) as Array<{
+      index: number;
+      size: number;
+      main_message_id: number;
+      backup_message_id: number;
+    }>;
 
-    if (!part) {
+    if (parts.length === 0) {
       res.status(404).json({ error: "File data is missing." });
       return;
     }
@@ -872,7 +880,7 @@ export function createSharesRouter(db: DatabaseSync, config: AppConfig): Router 
       config,
       fileName: row.name,
       totalSize,
-      part,
+      parts,
       parsedRange,
       encrypted: Boolean(row.encrypted),
     });

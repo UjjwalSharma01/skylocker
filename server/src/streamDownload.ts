@@ -56,6 +56,55 @@ export function parseSingleRange(
 export interface PartRef {
   main_message_id: number;
   backup_message_id: number;
+  size?: number;
+  index?: number;
+}
+
+export interface PlannedPartRead<T extends PartRef> {
+  part: T;
+  localStart: number;
+  localEnd: number;
+  partPlainSize: number;
+}
+
+/**
+ * Maps a logical byte range [start, end] across ordered multi-part Telegram slices.
+ * Handles single-part files and arbitrary cross-part HTTP Range requests cleanly.
+ */
+export function planPartReads<T extends PartRef>(
+  parts: T[],
+  start: number,
+  end: number,
+  fallbackTotalSize: number,
+): PlannedPartRead<T>[] {
+  const plan: PlannedPartRead<T>[] = [];
+  let cursor = 0;
+
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i]!;
+    const partPlainSize =
+      typeof part.size === "number" && part.size > 0
+        ? part.size
+        : parts.length === 1
+          ? fallbackTotalSize
+          : 0;
+    const partStart = cursor;
+    const partEnd = partStart + partPlainSize - 1;
+    cursor += partPlainSize;
+
+    if (partPlainSize <= 0) continue;
+    if (partEnd < start) continue;
+    if (partStart > end) break;
+
+    plan.push({
+      part,
+      localStart: Math.max(0, start - partStart),
+      localEnd: Math.min(partPlainSize - 1, end - partStart),
+      partPlainSize,
+    });
+  }
+
+  return plan;
 }
 
 export async function streamTelegramFile(options: {
@@ -64,7 +113,8 @@ export async function streamTelegramFile(options: {
   config: AppConfig;
   fileName: string;
   totalSize: number;
-  part: PartRef;
+  part?: PartRef;
+  parts?: PartRef[];
   parsedRange: { start: number; end: number } | null;
   encrypted?: boolean;
   inline?: boolean;
@@ -79,6 +129,7 @@ export async function streamTelegramFile(options: {
     fileName,
     totalSize,
     part,
+    parts,
     parsedRange,
     encrypted = false,
     inline = false,
@@ -87,6 +138,12 @@ export async function streamTelegramFile(options: {
     onBeforeStream,
   } = options;
 
+  const orderedParts = parts && parts.length > 0 ? parts : part ? [part] : [];
+  if (orderedParts.length === 0) {
+    if (!res.headersSent) res.status(404).json({ error: "File data is missing." });
+    return;
+  }
+
   const abortController = new AbortController();
   req.on("close", () => {
     if (!res.writableEnded) abortController.abort();
@@ -94,27 +151,35 @@ export async function streamTelegramFile(options: {
 
   try {
     const client = await getSharedBotClient(config);
-
-    // Always re-fetch message by ID so Telegram file references stay fresh.
-    const mainFetched = await withFloodWaitOnce("getMessages main", () =>
-      client.getMessages(config.mainChannelId, { ids: [part.main_message_id] }),
-    );
-    let msg = mainFetched[0];
-    if (!msg || !msg.media) {
-      const backupFetched = await withFloodWaitOnce("getMessages backup", () =>
-        client.getMessages(config.backupChannelId, { ids: [part.backup_message_id] }),
-      );
-      msg = backupFetched[0];
-    }
-    if (!msg || !msg.media) {
-      throw new Error("Could not find file message in Telegram.");
-    }
-
-    onBeforeStream?.();
-
     const start = parsedRange ? parsedRange.start : 0;
     const end = parsedRange ? parsedRange.end : totalSize - 1;
     const contentLength = end - start + 1;
+
+    const planned = planPartReads(orderedParts, start, end, totalSize);
+    if (planned.length === 0) {
+      throw new Error("Requested byte range does not match stored file parts.");
+    }
+
+    // Fetch Telegram messages for each touched part (main first, backup fallback).
+    const resolved: Array<{ slice: PlannedPartRead<PartRef>; msg: any }> = [];
+    for (const slice of planned) {
+      const mainFetched = await withFloodWaitOnce("getMessages main", () =>
+        client.getMessages(config.mainChannelId, { ids: [slice.part.main_message_id] }),
+      );
+      let msg = mainFetched[0];
+      if (!msg || !msg.media) {
+        const backupFetched = await withFloodWaitOnce("getMessages backup", () =>
+          client.getMessages(config.backupChannelId, { ids: [slice.part.backup_message_id] }),
+        );
+        msg = backupFetched[0];
+      }
+      if (!msg || !msg.media) {
+        throw new Error("Could not find file part message in Telegram.");
+      }
+      resolved.push({ slice, msg });
+    }
+
+    onBeforeStream?.();
 
     res.setHeader("Accept-Ranges", "bytes");
     res.setHeader("Content-Type", contentType);
@@ -138,8 +203,8 @@ export async function streamTelegramFile(options: {
       res.status(200);
     }
 
-    const writeWithBackpressure = async (slice: Buffer) => {
-      if (!res.write(slice)) {
+    const writeWithBackpressure = async (buf: Buffer) => {
+      if (!res.write(buf)) {
         await new Promise<void>((resolve) => {
           const onDrain = () => {
             res.removeListener("close", onClose);
@@ -155,7 +220,7 @@ export async function streamTelegramFile(options: {
       }
     };
 
-    const readExactRange = async (offset: number, length: number): Promise<Buffer> => {
+    const readExactRange = async (msg: any, offset: number, length: number): Promise<Buffer> => {
       const aligned = Math.floor(offset / 4096) * 4096;
       let toSkip = offset - aligned;
       let left = length;
@@ -166,76 +231,81 @@ export async function streamTelegramFile(options: {
         signal: abortController.signal,
       })) {
         if (abortController.signal.aborted || left <= 0) break;
-        let slice = chunk;
+        let data = chunk;
         if (toSkip > 0) {
-          if (slice.length <= toSkip) {
-            toSkip -= slice.length;
+          if (data.length <= toSkip) {
+            toSkip -= data.length;
             continue;
           }
-          slice = slice.subarray(toSkip);
+          data = data.subarray(toSkip);
           toSkip = 0;
         }
-        if (slice.length > left) {
-          slice = slice.subarray(0, left);
+        if (data.length > left) {
+          data = data.subarray(0, left);
         }
-        chunks.push(slice);
-        left -= slice.length;
+        chunks.push(data);
+        left -= data.length;
       }
       return Buffer.concat(chunks);
     };
 
-    if (encrypted) {
-      const headerBuf = await readExactRange(0, ENC_HEADER_SIZE);
-      const header = parseEncHeader(headerBuf);
-      const key = deriveFileKey(
-        getFileEncryptionMasterKey(config.dbBackupKey),
-        header.salt,
-      );
+    for (const { slice, msg } of resolved) {
+      if (abortController.signal.aborted) break;
+      const { localStart, localEnd, partPlainSize } = slice;
 
-      const firstChunk = Math.floor(start / header.chunkPlainSize);
-      const lastChunk = Math.floor(end / header.chunkPlainSize);
+      if (encrypted) {
+        const headerBuf = await readExactRange(msg, 0, ENC_HEADER_SIZE);
+        const header = parseEncHeader(headerBuf);
+        const key = deriveFileKey(
+          getFileEncryptionMasterKey(config.dbBackupKey),
+          header.salt,
+        );
 
-      for (let idx = firstChunk; idx <= lastChunk; idx++) {
-        if (abortController.signal.aborted) break;
-        const info = encryptedChunkRange(idx, totalSize, header.chunkPlainSize);
-        const encChunk = await readExactRange(info.offset, info.length);
-        let plainChunk = decryptChunk(key, header, idx, encChunk);
+        const firstChunk = Math.floor(localStart / header.chunkPlainSize);
+        const lastChunk = Math.floor(localEnd / header.chunkPlainSize);
 
-        const chunkPlainStart = idx * header.chunkPlainSize;
-        const sliceStart = Math.max(0, start - chunkPlainStart);
-        const sliceEnd = Math.min(plainChunk.length, end - chunkPlainStart + 1);
-        if (sliceStart > 0 || sliceEnd < plainChunk.length) {
-          plainChunk = plainChunk.subarray(sliceStart, sliceEnd);
-        }
-        await writeWithBackpressure(plainChunk);
-      }
-    } else {
-      const alignedOffset = Math.floor(start / 4096) * 4096;
-      let toSkip = start - alignedOffset;
-      let remaining = contentLength;
+        for (let idx = firstChunk; idx <= lastChunk; idx++) {
+          if (abortController.signal.aborted) break;
+          const info = encryptedChunkRange(idx, partPlainSize, header.chunkPlainSize);
+          const encChunk = await readExactRange(msg, info.offset, info.length);
+          let plainChunk = decryptChunk(key, header, idx, encChunk);
 
-      for await (const chunk of client.iterDownload(msg, {
-        offset: alignedOffset,
-        limit: remaining + toSkip,
-        signal: abortController.signal,
-      })) {
-        if (abortController.signal.aborted || remaining <= 0) break;
-
-        let slice = chunk;
-        if (toSkip > 0) {
-          if (slice.length <= toSkip) {
-            toSkip -= slice.length;
-            continue;
+          const chunkPlainStart = idx * header.chunkPlainSize;
+          const sliceStart = Math.max(0, localStart - chunkPlainStart);
+          const sliceEnd = Math.min(plainChunk.length, localEnd - chunkPlainStart + 1);
+          if (sliceStart > 0 || sliceEnd < plainChunk.length) {
+            plainChunk = plainChunk.subarray(sliceStart, sliceEnd);
           }
-          slice = slice.subarray(toSkip);
-          toSkip = 0;
+          await writeWithBackpressure(plainChunk);
         }
-        if (slice.length > remaining) {
-          slice = slice.subarray(0, remaining);
-        }
+      } else {
+        const alignedOffset = Math.floor(localStart / 4096) * 4096;
+        let toSkip = localStart - alignedOffset;
+        let remaining = localEnd - localStart + 1;
 
-        remaining -= slice.length;
-        await writeWithBackpressure(slice);
+        for await (const chunk of client.iterDownload(msg, {
+          offset: alignedOffset,
+          limit: remaining + toSkip,
+          signal: abortController.signal,
+        })) {
+          if (abortController.signal.aborted || remaining <= 0) break;
+
+          let data = chunk;
+          if (toSkip > 0) {
+            if (data.length <= toSkip) {
+              toSkip -= data.length;
+              continue;
+            }
+            data = data.subarray(toSkip);
+            toSkip = 0;
+          }
+          if (data.length > remaining) {
+            data = data.subarray(0, remaining);
+          }
+
+          remaining -= data.length;
+          await writeWithBackpressure(data);
+        }
       }
     }
 
