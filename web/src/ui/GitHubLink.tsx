@@ -68,7 +68,7 @@ export function GitHubSidebarLink() {
         target="_blank"
         rel="noopener noreferrer"
         aria-label="Support SkyLocker via UPI"
-        className="group flex items-center justify-between gap-2 rounded-[10px] border border-[#0A66F5]/20 bg-[#0A66F5]/[0.07] px-3 py-1.5 text-xs text-[#8BB6FF] hover:border-[#0A66F5]/40 hover:bg-[#0A66F5]/[0.12] transition-colors"
+        className="group flex items-center justify-between gap-2 rounded-[10px] border border-[#222228] bg-[#121216] px-3 py-1.5 text-xs text-[#9A9AA2] hover:border-[#34343D] hover:text-[#F4F4F5] transition-colors"
       >
         <span className="inline-flex items-center gap-2 min-w-0">
           <svg viewBox="0 0 24 24" fill="currentColor" className="h-3 w-3 shrink-0" aria-hidden="true">
@@ -76,7 +76,7 @@ export function GitHubSidebarLink() {
           </svg>
           <span className="truncate font-medium">Support via UPI</span>
         </span>
-        <span className="shrink-0 text-[11px] opacity-75 group-hover:opacity-100" aria-hidden="true">
+        <span className="shrink-0 text-[11px] text-[#7A7A84] group-hover:text-[#F4F4F5] transition-colors" aria-hidden="true">
           ↗
         </span>
       </a>
