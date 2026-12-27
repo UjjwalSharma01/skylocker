@@ -429,13 +429,13 @@ export default function Landing({ onOpenLogin, onOpenLegal }: LandingProps) {
           <div className="sl-grain absolute inset-0 pointer-events-none opacity-80" aria-hidden="true" />
           <div className="relative z-10 max-w-5xl mx-auto text-center space-y-6">
             <h1
-              className="sl-hero-title font-display font-semibold text-[#F2F2F2] leading-[0.95] tracking-[-0.04em]"
-              style={{ fontSize: "clamp(48px, 9vw, 132px)" }}
-              aria-label="Your files. In your locker."
+              className="sl-hero-title font-display font-semibold text-[#F2F2F2] leading-[0.98] tracking-[-0.04em]"
+              style={{ fontSize: "clamp(38px, 7.6vw, 108px)" }}
+              aria-label="The Cloud Storage That’s actually free."
             >
-              Your files.
+              The Cloud Storage
               <br />
-              In your locker.
+              That&rsquo;s actually free.
             </h1>
             <p className="sl-hero-sub text-base sm:text-xl text-[#F2F2F2]/90 max-w-xl mx-auto font-normal leading-relaxed">
               Upload, preview and share{" "}
