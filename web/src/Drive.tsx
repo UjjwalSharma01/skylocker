@@ -59,6 +59,7 @@ import { DEFAULT_FOLDER_NAMES, matchAutoFolderName } from "./ui/autoFolders.ts";
 import { ContextMenu, type ContextMenuState } from "./ui/ContextMenu.tsx";
 import { LoadingDots } from "./ui/LoadingDots.tsx";
 import { CreateFolderModal, UnlockFolderView } from "./ui/EncryptedFolderModals.tsx";
+import { FolderCardArt, formatRelativeTime, getExtBadge } from "./ui/FolderCardArt.tsx";
 
 const DRAG_FILE_MIME = "application/x-skylocker-file-id";
 
@@ -157,7 +158,7 @@ export default function Drive({
 
   const [searchQuery, setSearchQuery] = useState("");
   const [sortMode, setSortMode] = useState<SortMode>("newest");
-  const [viewMode, setViewMode] = useState<ViewMode>("list");
+  const [viewMode, setViewMode] = useState<ViewMode>("grid");
   const [isDragging, setIsDragging] = useState(false);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [previewFile, setPreviewFile] = useState<FileItem | null>(null);
@@ -2394,26 +2395,31 @@ export default function Drive({
 
           {/* Pinned folder cards (only folders explicitly pinned appear here; sidebar holds all folders) */}
           {selectedFolder === "all" && !searchQuery.trim() && visibleFolders.some((f) => f.pinned) ? (
-            <section className="space-y-2.5">
-              <div className="flex items-center justify-between px-1">
-                <h2 className="text-xs font-medium uppercase tracking-wider text-[var(--color-muted)]">
-                  Pinned folders
+            <section className="space-y-3">
+              <div className="flex items-center justify-between px-0.5">
+                <h2 className="font-display font-semibold text-xl text-[var(--color-ink)]">
+                  Folders
                 </h2>
                 <button
                   type="button"
                   onClick={handleCreateFolder}
-                  className="text-xs font-medium text-[#CFC6FF] hover:text-[#F2F2F2] cursor-pointer"
+                  className="rounded-full border border-[var(--color-border-subtle)] bg-[#111111] px-3.5 py-1.5 text-xs font-medium text-[var(--color-ink)] hover:bg-[#1E1E1E] transition-colors cursor-pointer"
                 >
-                  + New folder
+                  New folder
                 </button>
               </div>
-              <div className="grid gap-3 grid-cols-2 sm:grid-cols-3 lg:grid-cols-4">
+              <div className="grid gap-3.5 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3">
                 {visibleFolders.filter((f) => f.pinned).map((folder) => {
                   const isDropTarget = dropTargetKey === `card-${folder.id}`;
+                  const folderFiles = files.filter((it) => it.folderId === folder.id);
+                  const folderBytes = folderFiles.reduce((sum, it) => sum + (it.size || 0), 0);
+                  const latestTs = folderFiles.reduce(
+                    (max, it) => (it.createdAt > max ? it.createdAt : max),
+                    folder.createdAt,
+                  );
                   return (
-                    <button
+                    <div
                       key={folder.id}
-                      type="button"
                       onClick={() => setSelectedFolder(folder.id)}
                       onContextMenu={(e) => {
                         e.preventDefault();
@@ -2429,29 +2435,52 @@ export default function Drive({
                         setDropTargetKey((k) => (k === `card-${folder.id}` ? null : k))
                       }
                       onDrop={(e) => void handleFolderDrop(e, folder.id, folder.name)}
-                      className={`group rounded-[18px] border p-4 text-left transition-all cursor-pointer ${
+                      className={`group relative rounded-[16px] border px-4 py-3.5 flex items-center gap-4 text-left transition-colors cursor-pointer ${
                         isDropTarget
-                          ? "border-[#0A66F5] bg-[#0A66F5]/20 ring-2 ring-[#0A66F5] scale-[1.02]"
-                          : "border-[var(--color-border-subtle)] bg-[var(--color-panel)] hover:bg-[#1E1E1E] hover:-translate-y-0.5"
+                          ? "border-[#0A66F5] bg-[#0A66F5]/18 ring-2 ring-[#0A66F5]"
+                          : "border-[#222222] bg-[#0F0F0F] hover:bg-[#161616] hover:border-[#303030]"
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-2 mb-3">
-                        <span className="inline-flex h-9 w-9 items-center justify-center rounded-[12px] bg-[#0A66F5]/15 text-[#6BA5FF]">
-                          <svg viewBox="0 0 24 24" fill="currentColor" className="h-5 w-5" aria-hidden="true">
-                            <path d="M3 7a2 2 0 0 1 2-2h4.2a2 2 0 0 1 1.4.6l1.4 1.4H19a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" />
-                          </svg>
-                        </span>
-                        <span className="text-xs text-[var(--color-muted)] tabular-nums">
-                          {folder.fileCount}
-                        </span>
+                      <FolderCardArt
+                        name={folder.name}
+                        encrypted={folder.encrypted}
+                        className="h-[62px] w-[82px] shrink-0"
+                      />
+                      <div className="min-w-0 flex-1 pr-10 space-y-0.5">
+                        <p className="font-semibold text-[15px] text-[#F2F2F2] truncate">
+                          {folder.name}
+                        </p>
+                        <p className="text-xs text-[#9A9A9A] tabular-nums">
+                          {isDropTarget
+                            ? "Drop to move here"
+                            : `${folder.fileCount} ${folder.fileCount === 1 ? "file" : "files"}`}
+                        </p>
+                        <p className="text-[11px] text-[#6E6E6E] tabular-nums truncate">
+                          {formatSize(folderBytes)} · {formatRelativeTime(latestTs)}
+                        </p>
                       </div>
-                      <p className="font-medium text-sm text-[var(--color-ink)] truncate">
-                        {folder.name}
-                      </p>
-                      <p className="text-[11px] text-[var(--color-muted)] mt-0.5">
-                        {isDropTarget ? "Drop to move here" : `${folder.fileCount} ${folder.fileCount === 1 ? "file" : "files"}`}
-                      </p>
-                    </button>
+                      <div
+                        className="absolute top-2.5 right-2.5 flex items-center gap-0.5"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <button
+                          type="button"
+                          aria-label={folder.pinned ? "Unpin folder" : "Pin folder"}
+                          title={folder.pinned ? "Unpin from main" : "Pin to main"}
+                          onClick={() => void handleTogglePinFolder(folder)}
+                          className="inline-flex h-6 w-6 items-center justify-center rounded-[7px] text-[#8A8A8A] hover:bg-[#242424] hover:text-[#F2F2F2] transition-colors cursor-pointer"
+                        >
+                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className="h-3.5 w-3.5" aria-hidden="true">
+                            <path strokeLinecap="round" strokeLinejoin="round" d="m12 3 2.7 5.5 6 .9-4.35 4.25 1 6L12 16.8l-5.35 2.85 1-6L3.3 9.4l6-.9L12 3Z" />
+                          </svg>
+                        </button>
+                        <DriveMenu
+                          compact
+                          items={buildFolderMenuItems(folder)}
+                          label={`More actions for ${folder.name}`}
+                        />
+                      </div>
+                    </div>
                   );
                 })}
               </div>
@@ -2490,11 +2519,12 @@ export default function Drive({
               onAction={!isTrashView && !searchQuery.trim() ? () => fileInputRef.current?.click() : undefined}
             />
           ) : viewMode === "grid" ? (
-            <section className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
+            <section className="grid gap-3.5 grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
               {visibleFiles.map((file) => {
                 const masked = isFileMasked(file);
                 const previewKind = !isTrashView && !masked && !file.clientEncrypted ? getPreviewKind(file) : null;
                 const isSelected = selectedIds.includes(file.id);
+                const badgeText = masked || file.clientEncrypted ? "ENC" : getExtBadge(file.name);
                 return (
                   <div
                     key={file.id}
@@ -2512,118 +2542,136 @@ export default function Drive({
                         items: buildFileMenuItems(file),
                       });
                     }}
-                    className={`group rounded-[20px] border bg-[var(--color-panel)] overflow-hidden flex flex-col justify-between transition-all duration-200 hover:-translate-y-0.5 ${
+                    className={`group rounded-[14px] border bg-[#101010] overflow-hidden flex flex-col transition-colors ${
                       masked ? "cursor-pointer" : "cursor-grab active:cursor-grabbing"
                     } ${
                       draggedFileId === file.id ? "opacity-50 scale-[0.98]" : ""
                     } ${
                       isSelected
                         ? "border-[#0A66F5] ring-2 ring-[#0A66F5]"
-                        : "border-[var(--color-border-subtle)]"
+                        : "border-[#222222] hover:border-[#343434]"
                     }`}
                   >
-                    {masked ? (
-                      <button
-                        type="button"
-                        onClick={() => file.folderId !== null && setSelectedFolder(file.folderId)}
-                        className="h-40 bg-[#0B0B0B]/70 flex items-center justify-center cursor-pointer"
-                        aria-label="Encrypted file"
+                    <div className="relative aspect-[4/3] w-full bg-[#0A0A0A] overflow-hidden">
+                      <label
+                        onClick={(e) => e.stopPropagation()}
+                        className={`absolute top-2 left-2 z-10 inline-flex h-5 w-5 items-center justify-center rounded-[6px] bg-[#0B0B0B]/70 backdrop-blur-[2px] cursor-pointer transition-opacity ${
+                          isSelected ? "opacity-100" : "opacity-0 group-hover:opacity-100"
+                        }`}
                       >
-                        <span className="inline-flex h-12 w-12 items-center justify-center rounded-[14px] border border-[#0A66F5]/30 bg-[#0A66F5]/12 text-[#6BA5FF]">
-                          <svg viewBox="0 0 24 24" fill="currentColor" className="h-5 w-5" aria-hidden="true">
-                            <path d="M12 2a5 5 0 0 0-5 5v3H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-1V7a5 5 0 0 0-5-5Zm-3 8V7a3 3 0 1 1 6 0v3H9Z" />
-                          </svg>
-                        </span>
-                      </button>
-                    ) : previewKind ? (
-                      <button
-                        type="button"
-                        onClick={() => setPreviewFile(file)}
-                        aria-label={`Preview ${file.name}`}
-                        className="block w-full h-40 bg-[#0B0B0B]/70 overflow-hidden cursor-pointer text-left"
-                      >
-                        {previewKind === "image" ? (
-                          <ProgressiveImageThumb
-                            cacheKey={`cloud:img:${file.id}:${file.size}`}
-                            src={`/api/files/${file.id}/preview`}
-                            alt={file.name}
-                            variant="grid"
-                          />
-                        ) : previewKind === "video" ? (
-                          <VideoPosterThumb
-                            cacheKey={`cloud:vid:${file.id}:${file.size}`}
-                            src={`/api/files/${file.id}/preview`}
-                            name={file.name}
-                            mimeType={file.mimeType}
-                            variant="grid"
-                          />
-                        ) : (
-                          <div className="w-full h-40 flex items-center justify-center">
-                            <FileIcon name={file.name} mimeType={file.mimeType} size="lg" />
-                          </div>
-                        )}
-                      </button>
-                    ) : (
-                      <div className="h-40 bg-[#0B0B0B]/60 flex items-center justify-center">
-                        <FileIcon name={file.name} mimeType={file.mimeType} size="lg" />
-                      </div>
-                    )}
-                    <div className="p-4 space-y-3">
-                      <div className="flex items-start gap-2.5 min-w-0">
                         <input
                           type="checkbox"
-                          aria-label={`Select ${file.name}`}
+                          aria-label={masked ? "Select encrypted file" : `Select ${file.name}`}
                           checked={isSelected}
                           onChange={() => toggleSelected(file.id)}
-                          className="mt-1 shrink-0 accent-[#0A66F5]"
+                          className="accent-[#0A66F5] h-3.5 w-3.5 cursor-pointer"
                         />
-                        <div className="min-w-0 flex-1">
-                          {masked ? (
-                            <button
-                              type="button"
-                              onClick={() => file.folderId !== null && setSelectedFolder(file.folderId)}
-                              className="font-medium text-sm text-[#9CC2FF] hover:text-[#F2F2F2] truncate block max-w-full text-left cursor-pointer"
-                            >
-                              Encrypted file
-                            </button>
-                          ) : previewKind ? (
-                            <button
-                              type="button"
-                              onClick={() => setPreviewFile(file)}
-                              className="font-medium text-sm text-[var(--color-ink)] hover:text-[#CFC6FF] truncate block max-w-full text-left cursor-pointer"
-                              title={file.name}
-                            >
-                              {file.name}
-                            </button>
-                          ) : (
-                            <p className="font-medium text-sm text-[var(--color-ink)] truncate flex items-center gap-1.5" title={file.name}>
-                              <span className="truncate">{file.name}</span>
-                              {file.clientEncrypted ? (
-                                <span className="shrink-0 rounded-full border border-[#0A66F5]/40 bg-[#0A66F5]/15 px-1.5 py-0.5 text-[10px] font-medium text-[#9CC2FF]">
-                                  Locked
-                                </span>
-                              ) : null}
-                            </p>
-                          )}
-                          <p className="text-xs text-[var(--color-muted)] tabular-nums mt-0.5">
-                            {formatSize(file.size)} · {formatDate(file.createdAt)}
-                          </p>
-                        </div>
-                        <DriveMenu items={buildFileMenuItems(file)} label={masked ? "More actions for encrypted file" : `More actions for ${file.name}`} />
-                      </div>
+                      </label>
 
-                      {!isTrashView && !masked ? (
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            disabled={download !== null}
-                            onClick={() => void handleDownloadFile(file)}
-                            className="w-full rounded-[10px] border border-[var(--color-border-subtle)] bg-[var(--color-page)] px-3 py-1.5 text-xs font-medium text-[var(--color-ink)] hover:bg-[#242424] disabled:opacity-50 cursor-pointer"
-                          >
-                            Download
-                          </button>
+                      {masked ? (
+                        <button
+                          type="button"
+                          onClick={() => file.folderId !== null && setSelectedFolder(file.folderId)}
+                          className="w-full h-full flex items-center justify-center cursor-pointer"
+                          aria-label="Encrypted file"
+                        >
+                          <span className="inline-flex h-11 w-11 items-center justify-center rounded-[12px] border border-[#0A66F5]/30 bg-[#0A66F5]/12 text-[#6BA5FF]">
+                            <svg viewBox="0 0 24 24" fill="currentColor" className="h-5 w-5" aria-hidden="true">
+                              <path d="M12 2a5 5 0 0 0-5 5v3H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-1V7a5 5 0 0 0-5-5Zm-3 8V7a3 3 0 1 1 6 0v3H9Z" />
+                            </svg>
+                          </span>
+                        </button>
+                      ) : previewKind ? (
+                        <button
+                          type="button"
+                          onClick={() => setPreviewFile(file)}
+                          aria-label={`Preview ${file.name}`}
+                          className="block w-full h-full overflow-hidden cursor-pointer text-left"
+                        >
+                          {previewKind === "image" ? (
+                            <ProgressiveImageThumb
+                              cacheKey={`cloud:img:${file.id}:${file.size}`}
+                              src={`/api/files/${file.id}/preview`}
+                              alt={file.name}
+                              variant="grid"
+                            />
+                          ) : previewKind === "video" ? (
+                            <VideoPosterThumb
+                              cacheKey={`cloud:vid:${file.id}:${file.size}`}
+                              src={`/api/files/${file.id}/preview`}
+                              name={file.name}
+                              mimeType={file.mimeType}
+                              variant="grid"
+                            />
+                          ) : (
+                            <div className="w-full h-full flex items-center justify-center bg-[#141414]">
+                              <FileIcon name={file.name} mimeType={file.mimeType} size="lg" />
+                            </div>
+                          )}
+                        </button>
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center bg-[#141414]">
+                          {file.clientEncrypted ? (
+                            <span className="inline-flex h-11 w-11 items-center justify-center rounded-[12px] border border-[#0A66F5]/30 bg-[#0A66F5]/12 text-[#6BA5FF]">
+                              <svg viewBox="0 0 24 24" fill="currentColor" className="h-5 w-5" aria-hidden="true">
+                                <path d="M12 2a5 5 0 0 0-5 5v3H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-1V7a5 5 0 0 0-5-5Zm-3 8V7a3 3 0 1 1 6 0v3H9Z" />
+                              </svg>
+                            </span>
+                          ) : (
+                            <FileIcon name={file.name} mimeType={file.mimeType} size="lg" />
+                          )}
                         </div>
-                      ) : null}
+                      )}
+
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute bottom-2 left-2 rounded-[5px] bg-[#F4F4F5]/90 px-1.5 py-0.5 text-[9px] font-bold tracking-wide text-[#18181B] shadow-sm"
+                      >
+                        {badgeText}
+                      </span>
+                    </div>
+
+                    <div className="px-3 py-2.5 space-y-1">
+                      {masked ? (
+                        <button
+                          type="button"
+                          onClick={() => file.folderId !== null && setSelectedFolder(file.folderId)}
+                          className="font-medium text-[13px] text-[#9CC2FF] hover:text-[#F2F2F2] truncate block max-w-full text-left cursor-pointer"
+                        >
+                          Encrypted file
+                        </button>
+                      ) : previewKind ? (
+                        <button
+                          type="button"
+                          onClick={() => setPreviewFile(file)}
+                          className="font-medium text-[13px] text-[#F2F2F2] hover:text-[#9CC2FF] truncate block max-w-full text-left cursor-pointer"
+                          title={file.name}
+                        >
+                          {file.name}
+                        </button>
+                      ) : (
+                        <p className="font-medium text-[13px] text-[#F2F2F2] truncate" title={file.name}>
+                          {file.name}
+                        </p>
+                      )}
+                      <div className="flex items-center justify-between gap-1.5">
+                        <p className="text-[11px] text-[#7E7E7E] tabular-nums truncate">
+                          {masked
+                            ? "Locked"
+                            : `${formatSize(file.size)} · ${formatRelativeTime(file.createdAt)}`}
+                        </p>
+                        <div className="shrink-0" onClick={(e) => e.stopPropagation()}>
+                          <DriveMenu
+                            compact
+                            items={buildFileMenuItems(file)}
+                            label={
+                              masked
+                                ? "More actions for encrypted file"
+                                : `More actions for ${file.name}`
+                            }
+                          />
+                        </div>
+                      </div>
                     </div>
                   </div>
                 );

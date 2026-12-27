@@ -39,7 +39,7 @@ export function ProgressiveImageThumb({
     <div
       className={`relative overflow-hidden bg-[#121212] ${
         variant === "grid"
-          ? "w-full h-40"
+          ? "w-full h-full"
           : "h-10 w-10 shrink-0 rounded-[10px] border border-[var(--color-border-subtle)]"
       }`}
     >
@@ -228,7 +228,7 @@ export function VideoPosterThumb({
     <div
       className={`relative overflow-hidden bg-[#0F0F14] flex items-center justify-center ${
         variant === "grid"
-          ? "w-full h-40"
+          ? "w-full h-full"
           : "h-10 w-10 shrink-0 rounded-[10px] border border-[var(--color-border-subtle)]"
       }`}
     >
