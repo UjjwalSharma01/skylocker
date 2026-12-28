@@ -245,5 +245,3 @@ Copyright (c) 2026 Tanmay Verma. SkyLocker is licensed under the GNU Affero Gene
 **Additional permission under AGPL section 7:** you may link or combine SkyLocker with GSAP and its plugins, and convey the combined work, without applying the AGPL to GSAP itself. GSAP stays under its own license.
 
 **About GSAP, in simple words:** SkyLocker uses [GSAP](https://gsap.com) for animations. No worries: you can use, change and share SkyLocker with GSAP included. Just remember that GSAP is not AGPL; its own [license terms](https://gsap.com/standard-license) apply to it.
-
-Versions released earlier under the MIT License remain available under MIT.
