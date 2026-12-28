@@ -80,18 +80,18 @@ export default function Admin({ onBack, onLogout, loggingOut }: AdminProps) {
   }
 
   function handleChangeQuota(user: AdminUser) {
-    const currentGb = Math.max(1, Math.round(user.quotaBytes / (1024 * 1024 * 1024)));
+    const currentGb = user.quotaBytes <= 0 ? 0 : Math.max(1, Math.round(user.quotaBytes / (1024 * 1024 * 1024)));
     setModal({
       mode: "prompt",
       title: `Change quota for ${user.email}`,
-      description: "Enter a new storage limit in GB (1–1000).",
+      description: "Enter 0 for unlimited storage, or a limit in GB (1–1000).",
       initialValue: String(currentGb),
-      placeholder: "e.g. 20",
+      placeholder: "0 for unlimited",
       confirmLabel: "Update quota",
       onSubmit: async (raw) => {
         const quotaGb = Number(raw);
-        if (!Number.isFinite(quotaGb) || quotaGb < 1 || quotaGb > 1000) {
-          setError("Quota must be between 1 and 1000 GB.");
+        if (!Number.isFinite(quotaGb) || quotaGb < 0 || quotaGb > 1000) {
+          setError("Quota must be 0 (unlimited) or between 1 and 1000 GB.");
           return;
         }
         setError(null);
@@ -99,7 +99,11 @@ export default function Admin({ onBack, onLogout, loggingOut }: AdminProps) {
         setBusy(true);
         try {
           await adminSetUserQuota(user.id, quotaGb);
-          setNotice(`Updated quota for ${user.email} to ${quotaGb} GB.`);
+          setNotice(
+            quotaGb === 0
+              ? `Set ${user.email} to unlimited storage.`
+              : `Updated quota for ${user.email} to ${quotaGb} GB.`,
+          );
           await load();
         } catch (err) {
           setError(err instanceof Error ? err.message : "Could not update quota.");
@@ -311,7 +315,7 @@ export default function Admin({ onBack, onLogout, loggingOut }: AdminProps) {
                           {u.fileCount}
                         </td>
                         <td className="px-4 py-2 text-[var(--color-muted)] whitespace-nowrap tabular-nums">
-                          {formatSize(u.usedBytes)} / {formatSize(u.quotaBytes)}
+                          {formatSize(u.usedBytes)} / {u.quotaBytes <= 0 ? "Unlimited" : formatSize(u.quotaBytes)}
                         </td>
                         <td className="px-4 py-2">
                           {u.blocked ? (

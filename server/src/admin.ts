@@ -100,11 +100,11 @@ export function createAdminRouter(db: DatabaseSync, config: AppConfig): Router {
       res.status(400).json({ error: "Invalid user ID." });
       return;
     }
-    if (!Number.isFinite(quotaGb) || quotaGb < 1 || quotaGb > 1000) {
-      res.status(400).json({ error: "Quota must be between 1 and 1000 GB." });
+    if (!Number.isFinite(quotaGb) || quotaGb < 0 || quotaGb > 1000) {
+      res.status(400).json({ error: "Quota must be 0 (unlimited) or between 1 and 1000 GB." });
       return;
     }
-    const quotaBytes = Math.round(quotaGb * 1024 * 1024 * 1024);
+    const quotaBytes = quotaGb === 0 ? 0 : Math.round(quotaGb * 1024 * 1024 * 1024);
     const result = db
       .prepare("UPDATE users SET quota_bytes = ? WHERE id = ?")
       .run(quotaBytes, targetId);

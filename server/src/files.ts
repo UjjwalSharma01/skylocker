@@ -135,7 +135,9 @@ export function getUserStorageStats(
   const trashBytes = Number(trashRow.trashBytes ?? 0);
   const pendingBytes = Number(pendingRow.pendingBytes ?? 0);
   const usedBytes = savedBytes + trashBytes + pendingBytes;
-  const remainingBytes = Math.max(0, quotaBytes - usedBytes);
+  // quotaBytes <= 0 means unlimited storage (no per-user cap).
+  const remainingBytes =
+    quotaBytes > 0 ? Math.max(0, quotaBytes - usedBytes) : Number.MAX_SAFE_INTEGER;
 
   return {
     savedBytes,
@@ -1210,7 +1212,7 @@ export function createFilesRouter(db: DatabaseSync, config: AppConfig): Router {
 
       db.exec("BEGIN IMMEDIATE");
       const stats = getUserStorageStats(db, user.id, user.quota_bytes);
-      if (size > stats.remainingBytes) {
+      if (user.quota_bytes > 0 && size > stats.remainingBytes) {
         db.exec("ROLLBACK");
         releaseTempSpace(uploadId);
         await fsp.rm(tempPath, { force: true }).catch(() => {});

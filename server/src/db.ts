@@ -16,7 +16,7 @@ export function openDatabase(dataDir: string): DatabaseSync {
       email TEXT NOT NULL UNIQUE COLLATE NOCASE,
       password_hash TEXT NOT NULL,
       role TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('owner', 'user')),
-      quota_bytes INTEGER NOT NULL DEFAULT 10737418240,
+      quota_bytes INTEGER NOT NULL DEFAULT 0,
       blocked INTEGER NOT NULL DEFAULT 0,
       created_at INTEGER NOT NULL
     );
